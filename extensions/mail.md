@@ -1,6 +1,6 @@
 # Extension: offline messages (`mail`)
 
-**Status:** draft 0.2 (2026-11-20, audited). Not implemented. Optional in wire version 1.
+**Status:** draft 0.4 (2026-11-26, audited three times). Not implemented. Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.1, §10.3, §13.1, §13.2; [`friend.md`](friend.md) §1; [`chat.md`](chat.md). § = that document unless this one is named; "§n here" = this document.
 **Capability:** none. Record kind 16 `MAIL`. One field in `Store`, two in `KadAnswer`; `mb` in `ed3k:friend` links.
 **Required of every `ROUTER`:** storing and returning the record kind `MAIL` (§4 here). The rest is optional.
@@ -50,7 +50,7 @@ target = H("ed3k v1 mail target", b(1) ‖ bucket(2) ‖ period(8))[0..16)     p
   `b` + 1 (same `box`, so the recipient's sub-bucket); same outcome there → `b` + 2. Never
   beyond 16: `b` = 15 spills to 16 only, `b` = 16 not at all. Recipient fetches the `b` + 1 and
   `b` + 2 targets when any node answering for the `b` target, in the lookup or a search, set
-  `spill` (`Protocol.md` §10.8).
+  `spill` (`Protocol.md` §10.8); the lookup is of kind `MAIL` (§5 here), so answers carry it.
 
 ## 2. The record
 
@@ -99,14 +99,15 @@ can't reseal a signed message to a third key and pass it off as sent there.
 1. Drops `sealed` not 1,024 B, failing tag, `len` above 962, `MailPart` not parsing.
 2. Drops part with `msg` not 16 B, `count` 0 or above 64, `index` ≥ `count`, `head` on
    `index` ≠ 0 or missing on 0.
-3. Collects parts by `msg` for up to 8 days *(initial)*; first part with a (`msg`, `index`)
+3. Collects parts by `msg` for up to 9 days *(initial)*; first part with a (`msg`, `index`)
    wins, later copies ignored. Part whose `count` differs from the first part kept for that
    `msg` → part dropped.
 4. All `count` parts present → payload = `data` in `index` order. Drops message when length ≠
    `size`, hash fails, `from` not 32 B, `sigs` not valid under `from` per `Protocol.md` §10.7
-   **Signatures**, `type` above 64 B, `reply` above 16, `sent` more than 8 days old or 1 h
-   *(initial)* ahead.
-5. Shows / hands on each (`from`, `msg`) once. Remembers delivered (`from`, `msg`) 9 days.
+   **Signatures**, `type` above 64 B, `reply` above 16, `sent` more than 9 days old (the fetch
+   window, §5 here) or 1 h *(initial)* ahead.
+5. Shows / hands on each (`from`, `msg`) once. Remembers delivered (`from`, `msg`) 10 days:
+   longer than the `sent` window plus clock allowance, so a late copy is never shown twice.
 
 Which senders it accepts: local policy, as for chat.
 
@@ -129,8 +130,10 @@ Further types: names without `.` are registered in this table only; others are w
 ### 3.1 Chat
 
 A `Chat` that can't be sent (no connection to the friend, [`friend.md`](friend.md) §4) MAY go
-by mail. Receiver shows it as chat from the node `from` (§3 here). Same `id` by chat and mail → shown once
-(`chat.md` §2, remembered 9 days for mail).
+by mail, also one sent online without `ChatAck` back (it may have arrived). Receiver shows it
+as chat from the node `from` (§3 here). Same `id` by chat and mail → shown once: a node
+taking mail remembers `id`s of chats taken online, as of mailed ones, 10 days (8 B each;
+`chat.md` §2 keeps them 10 min).
 
 ### 3.2 Acknowledgement
 
@@ -160,8 +163,10 @@ message MailFile {
 }
 ```
 
-Recipient downloads the root as any file (sources: sender, while online), opens it, handles it
-as a payload of `type`. Sender shares it until acked, or 7 days.
+Sender shares the sealed file as any file, publishing `SOURCE` records for its root
+(`Protocol.md` §10.3), until acked or 7 days; `from` may be a key no one can dial. Recipient
+downloads the root as any file, opens it, handles it as a payload of `type`. Needs the sender
+online while the recipient downloads.
 
 ## 4. Storing node
 
@@ -198,6 +203,9 @@ Every `ROUTER` stores, checks and returns `MAIL` (`Protocol.md` §10.3). Unsigne
 - **Search:** of a `Query` only `offset` read. Answer: up to 256 *(initial)* records from
   `offset` on in arrival order, `more` when further ones remain; `mail_epoch` always set.
   Deviates from the paging order of `Protocol.md` §10.3, as this document may.
+- **Pages:** a node answers every page of a `MAIL` target asked for (16 for a full one),
+  within its request rate (`Protocol.md` §10.3): a recipient reads the whole bucket, a node
+  stopping early hides mail.
 - Index node ([`Protocol.md`](../Protocol.md) §11): keeps `MAIL` no longer than its lifetime.
 
 **What it learns:** a sender's connection (node ID, address), a bucket's daily volume, a
@@ -226,8 +234,9 @@ timing and the storing connection (§7 here).
 1. Fetches at start and every 30 min *(initial)* while online: every bucket target of the last
    9 days (a record stored on its target's last day lives 8 days more), for each `b` announced
    in the last 7 days and `b` = 8 (§1 here), spill targets where flagged. Per target: a lookup
-   with `kind` = `NONE` (contacts only, `Protocol.md` §10.3), then searches of kind `MAIL` at 3
-   *(initial)* nodes of the closest set.
+   with `kind` = `MAIL`, no `search` (contacts only, with `spill`, `Protocol.md` §10.3), then
+   searches of kind `MAIL` at every node of the closest set (R = 4): a store succeeds on one
+   `STORED` (`Protocol.md` §10.8), so a record may sit at one of them only.
 2. Per (node, target) remembers `mail_epoch` and records read. Same epoch → asks with `offset`
    = records read; other epoch → from 0. Pages on while `more`. Merges records of all nodes by
    their bytes.

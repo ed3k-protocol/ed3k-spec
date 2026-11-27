@@ -110,6 +110,7 @@ Every participant is a **node**, announcing what it does with capability bits in
 | 19 | `ROOM` | Ext.: takes part in rooms with many members ([`extensions/room.md`](extensions/room.md)) |
 | 20 | `NAMES` | Ext.: answers friends asking what a name stands for ([`extensions/name.md`](extensions/name.md)) |
 | 21 | `MARKET` | Ext.: takes market messages for stores it acts for ([`extensions/market.md`](extensions/market.md)) |
+| 22 | `GATEWAY` | Ext.: holds room membership for thin clients ([`extensions/gateway.md`](extensions/gateway.md)) |
 
 `caps` travels in `Hello` only (§5.5), not in compact Kad contacts or source records: a node
 learns a peer's capabilities after connecting. A bit or policy changing during a connection
@@ -489,7 +490,7 @@ A frame header does not parse when `tag` or `len` is a varint > 10 bytes, `len` 
 byte holds no header: it failed (§5.2); connection stays open. A varint longer
 than its value needs is accepted (§0).
 
-Types 1–63 keep the tag at one byte.
+Types 1–63 keep the tag at one byte; 64 and up take two.
 
 | Type | Message | Direction | Section |
 |---|---|---|---|
@@ -533,6 +534,8 @@ Types 1–63 keep the tag at one byte.
 | 46 | `Market` | request | optional, §13.1 |
 | 47 | `MarketAck` | answer | optional, §13.1 |
 | 48–63 | reserved | | §10.6 |
+| 64 | `GwRequest` | thin client → gateway | optional, §13.1 |
+| 65 | `GwEvent` | gateway → thin client | optional, §13.1 |
 
 ### 5.2 Exchange patterns
 
@@ -1272,6 +1275,9 @@ initiator I                        relay R                          target T
    ended at `Error{BUSY}`, or no relay of T is left to ask. I tries up to 3 times *(initial)*,
    preferring for the next try a relay the last try did not ask. Then T is marked unreachable for 30 min
    *(initial)*; at once after a declining answer of T (**Class and family**).
+   **Address change.** Every 30 min mark of this section on T ends early when I's own address
+   changes: its local address or the endpoint it adopted (§9.2), in either family. The failure
+   may have been I's network (a phone moving between networks); old marks would lock it out.
 
 **Who may ask.** A forwarded `Punch` (`seen` not 0) whose `seen` is not 1 or 2 is
 `Error{MALFORMED}`, wherever it arrives. T acts on any other forwarded `Punch` only if it arrives
@@ -1705,7 +1711,7 @@ Rules:
 - **Keyword and note records are signed** by their publisher (§10.7). Content is still a claim;
   the signature fixes who made it.
 - Lifetimes *(initial)*: `SOURCE`, `ANON` and `FRIEND` 5 h, `GATE` 1 h, `KEYWORD` 24 h, `NOTE` 24 h, `MEMBER`, `ALIAS` and `CLAIM` 24 h, `LIVE` 10 min, `SUB` 60 min, `HEAD`, `HIDDEN`, `PART`
-  and `NAME` up to 7 days, `MAIL` until 7 days after its target's day. Republish before expiry; how long before is local policy where the kind
+  and `NAME` up to 7 days, `MAIL` 8 days after its target's first record at that node. Republish before expiry; how long before is local policy where the kind
   names no interval.
 - A `Store` holds at most 256 *(initial)* records, all record fields together; every record after
   the 256th is `REJECTED`, yet still counts as held: a `Store` whose only record of `kind` comes
@@ -2619,7 +2625,7 @@ A media layout made for playing, fragmented MP4 with its index at the start:
 
 Optional, each announced by a capability bit, none required: browsing a peer's shared files, chat,
 rooms, HTTP sources, file sets, live streams, publish and subscribe, finding nodes in the local
-network, a market. Optional w/o bit of their own (adding file formats, links, five record kinds): hidden
+network, a market, a room gateway for thin clients. Optional w/o bit of their own (adding file formats, links, five record kinds): hidden
 sets, sets with several authors, other names of a file, torrents and Usenet posts as file sets,
 videos named on a chain, shared filter lists, first contact, finding a known node, offline
 messages. Readable names
@@ -2661,6 +2667,7 @@ separate program next to an ordinary node, no further role (§11).
 | Readable names | bit 20, `NAMES` | message types 44, 45; record kinds 14, 15; two fields in `Record`, one in `Store` and `KadAnswer`; name list file format; `ed3k:name` links; DNS record and file at a web server; local web server for websites | [`extensions/name.md`](extensions/name.md) |
 | Offline messages | none | record kind 16; field in `Store`, two in `KadAnswer`; `mb` in `ed3k:friend` links | [`extensions/mail.md`](extensions/mail.md) |
 | Market | bit 21, `MARKET` | message types 46, 47; profile, listing and rating file formats; one `TopicType`; mail payload type | [`extensions/market.md`](extensions/market.md) |
+| Room gateway | bit 22, `GATEWAY` | message types 64, 65; field in `RoomItem`, `RoomJoin`, two in `RoomState` | [`extensions/gateway.md`](extensions/gateway.md) |
 
 A node without the capability answers the message types with `Error{UNSUPPORTED}` (§5.2) and
 ignores the fields (§16); one exception (§10.3): a `ROUTER` stores, checks and returns records of
@@ -3017,7 +3024,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Filter lists: list file max, sets of lists followed, list files per set, list files read in all | 4 MiB, 32, 64, 64 MiB |
 | First contact: saved contacts, fetch lists when fewer than N answered / max per first contact, list max, redirects followed, `created` max old (default, configurable; shipped list none), nodes per family, sources shipped / fetched, nodes taken per list, self-lookup after N answered (max half from one list, for max), listed nodes reachable for; nodes taken per list from one site / block; first LAN round over after first announces | 200, 10 / 1 per 6 h, 32 KiB, 3, 30 days, 200, 4 / 2, 50, 4 (30 s), 24 h; 2 / 8; 2 s |
 | Finding known node: friends, open links, request stored every / for, request place searched every, records per target (per host / site), `sealed` **(wire)**, `issued` of record or request max ahead, record stored every, lookup of friend max, sealed values opened per search max | 64, 4, 4 h / 7 days, 30 min, 32 (8 / 16), 384 B, 1 h, 4 h, 1 per 30 min, 256 |
-| Offline messages: record `sealed` **(wire)**, message part max, parts per message, bucket width default / range, bucket aim records per day, `b` change at most once per / old `b` fetched for, records per target (per host / site), records per search answer, lifetime after a target's first record at a node, sender store spread / re-store every, recipient fetch every / days back / nodes per target, parts kept for, `sent` max age / ahead, delivered ids kept, ack collected for, `MailFile` shared for | 1,024 B, 962 B, 64, 8 / 0–16, 64–1,024, 7 days / 7 days, 4,096 (256 / 512), 256, 8 days, 1 h / 12 h, 30 min / 9 / 3, 8 days, 8 days / 1 h, 9 days, 1 h, 7 days |
+| Offline messages: record `sealed` **(wire)**, message part max, parts per message, bucket width default / range, bucket aim records per day, `b` change at most once per / old `b` fetched for, records per target (per host / site), records per search answer, lifetime after a target's first record at a node, sender store spread / re-store every, recipient fetch every / days back, parts kept for, `sent` max age / ahead, delivered ids kept, ack collected for, `MailFile` shared for | 1,024 B, 962 B, 64, 8 / 0–16, 64–1,024, 7 days / 7 days, 4,096 (256 / 512), 256, 8 days, 1 h / 12 h, 30 min / 9, 9 days, 9 days / 1 h, 10 days, 1 h, 7 days |
 | Market: profile / listing / rating file max, listings per order together, nodes per profile, sections per order, section time ahead, store unreachable before mail after | 64 KiB / 256 KiB / 16 KiB, 512 KiB, 8, 64, 1 h, 2 min |
 | Links at hosters: per `FileStatus`, per source record, per Kad answer, per member of set; results until link is dropped; streams per hoster and account | 8, 3, 16, 4; 3; 1 |
 | Credits: tranche, priority slots max, time for payment (from `FileStatus` with `price` or `due`), bid raise (a lower bid any time), ledger read valid for | 4 MiB, 2/3, 30 s, 1 per 10 min, 10 min |
@@ -3052,7 +3059,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
   tag, keys of private channels, hop session, pair key of friend records; of rooms: names,
   proofs, keys and a sealed post; of readable names: targets, a delegation, a `NAME` and a
   `CLAIM` record; of offline messages: box, bucket targets and a two-part sealed message; of the
-  market: a listing, an order with its id and frame, a chain to `FULFILL` and a rating; and credit
+  market: a listing, an order with its id and frame, a chain to `FULFILL`, its `MarketAck` and a rating; and credit
   signatures of a bid and a receipt, under a test domain: chain ID and contract of the public
   network not assigned yet
   ([`extensions/credit.md`](extensions/credit.md) §7.1).

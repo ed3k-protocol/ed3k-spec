@@ -27,6 +27,7 @@
 //  41 KeyAnswer      42 RoomJoin        43 RoomState       44 NameQuery
 //  45 NameAnswer      46 Market          47 MarketAck
 //  48–63 reserved (Protocol.md §10.6)
+//  64 GwRequest       65 GwEvent         (two-byte tags from 64 on)
 //
 // Messages without a type are file formats or sub-messages carried inside another message.
 
@@ -800,6 +801,7 @@ message RoomItem {
   bytes body = 1;             // a serialised RoomBody, verified over exactly these bytes   room.md §2
   bytes key = 2;              // 32 B signer
   repeated Signature sigs = 3;    // over "ed3k v1 room item" ‖ room(16) ‖ body
+  GwDelegation delegation = 4;    // body is a presence signed by delegation.gateway   gateway.md §3.2
 }
 
 message RoomBody {            // exactly one field is set                      room.md §2
@@ -885,6 +887,7 @@ message RoomJoin {            // type 42
   bytes  proof = 5;           // private and closed room: 16 B, H("ed3k v1 room join", k ‖ joiner's node ID ‖ peer's node ID)[0..16)
   uint64 since = 6;           // my clock when I last had a neighbour of this room; 0 = never   room.md §4.3
   uint64 info_seq = 7;        // seq of the room info I hold; 0 = none
+  bool   gw = 8;              // I take delegated items                       gateway.md §3.3
 }
 
 message RoomState {           // type 43
@@ -895,6 +898,8 @@ message RoomState {           // type 43
   bytes  member = 5;          // closed room: 32 B, my member key             room.md §4.2
   RoomProof member_proof = 6; // with `member`
   bool   synced = 7;          // the last RoomState of my first answer, or of my catch-up as joiner   room.md §4.3
+  bool   gw = 8;              // I take delegated items                       gateway.md §3.3
+  GwDelegation delegation = 9;    // with member and member_proof: proof signed by the gateway   gateway.md §3.2
 }
 
 message RoomProof {
@@ -1360,14 +1365,16 @@ message Market {              // type 46, request
   repeated Section sections = 5;  // new sections, in chain order
   bool    who = 6;            // ask which keys the node acts for; nothing else set
   bool    resend = 7;         // ask the receiver for the sections of `order` it has
-  uint32  skip = 8;           // resend: sections the asker already holds, from ORDER on
+  uint32  skip = 8;           // resend: further sections left out, to go on after an answer that filled a frame
+  bytes   head = 9;           // 32 B chain hash of the last section of `order` the sender holds, `sections` included; empty = none   market.md §4.1
 }
 
 message MarketAck {           // type 47, answer
   repeated bytes stores = 1;  // answer to `who`: 32 B keys this node acts for
   uint32  have = 2;           // sections of `order` the receiver now holds
   string  error = 3;          // section refused: reason, at most 256 B; nothing appended
-  repeated Section sections = 4;  // answer to `resend`: from index `skip` on, chain order, as many as fit the frame
+  repeated Section sections = 4;  // answer to `resend` (market.md §4.2): chain order, as many as fit the frame
+  bytes   head = 5;           // 32 B chain hash of the last section of `order` held (market.md §4.2); empty = none
 }
 
 message Section {
@@ -1391,7 +1398,7 @@ message Order {
   repeated Item items = 3;
   PayMethod method = 4;
   string coin = 5;
-  bytes  moderator = 6;       // 32 B, MODERATED only; one of the listing's `moderators`
+  bytes  moderator = 6;       // 32 B, MODERATED only; in `moderators` of every listing quoted
   bytes  chain = 7;           // coin-specific: buyer's escrow key, refund address (§5)
   string ship_to = 8;         // address text; the order travels sealed
   string contact = 9;
@@ -1463,4 +1470,68 @@ message Rating {
   bytes  buyer = 13;          // optional 32 B buyer key, not anonymous
   bytes  buyer_sig = 14;      // by `buyer` over "ed3k v1 market rating buyer" ‖ rating key(32)
   bytes  listing = 15;        // 32 B listing hash of the item
+}
+
+// ---------------------------------------------------------------------------------------
+// Room gateway (gateway.md)
+// ---------------------------------------------------------------------------------------
+
+message GwRequest {           // type 64, thin client → gateway; exactly one of 2–8 set   gateway.md §2
+  uint32       seq = 1;       // echoed in the answer's `re`; 0 = no answer wanted
+  GwHello      hello = 2;
+  GwHold       hold = 3;
+  bytes        release = 4;   // 16 B room
+  GwPost       post = 5;
+  GwSince      since = 6;
+  bytes        members = 7;   // 16 B room: answer carries held presences
+  GwKeyAck     key_ack = 8;
+}
+
+message GwHello {
+  fixed64 nonce = 1;          // puzzle solution, gateway.md §1.1; 0 = none
+  uint32  epoch = 2;
+  string  agent = 3;          // at most 64 B
+  string  push = 4;           // UnifiedPush endpoint URL, at most 512 B; empty = none   gateway.md §5
+}
+
+message GwHold {              // also renews: a hold of a held room replaces delegation and nick
+  bytes  key = 1;             // 32 B room key
+  bytes  id = 2;              // 1–16 B
+  bytes  k = 3;               // 32 B, private and closed room (room.md §1.2); never `s`
+  GwDelegation delegation = 4;
+  string nick = 5;            // at most 64 B, for delegated presence
+  uint64 since = 6;           // client's last post time of this room; history after it follows
+}
+
+message GwPost {
+  bytes    room = 1;          // 16 B
+  RoomItem item = 2;          // a post, signed by the member key on the client
+}
+
+message GwSince { bytes room = 1; uint64 time = 2; }
+message GwKeyAck { bytes room = 1; uint64 gen = 2; }   // closed room: client holds g of `gen`
+
+message GwEvent {             // type 65, gateway → thin client
+  uint32 re = 1;              // seq of the request answered; 0 = pushed
+  GwLimits limits = 2;
+  bytes  room = 3;            // 16 B, with items
+  repeated RoomItem items = 4;    // anything a room neighbour would send
+  repeated bytes removed = 5; // 16 B post ids dropped (ban, room.md §2.3)
+  Error  error = 6;           // a refused request
+  string bye = 7;             // account dropped; reason, at most 128 B
+}
+
+message GwLimits {
+  uint32 rooms_max = 1;
+  uint32 rate = 2;            // posts per minute
+  uint32 puzzle_bits = 3;     // 0 = no puzzle asked
+}
+
+message GwDelegation {        // gateway.md §3
+  bytes  room = 1;            // 16 B (room.md §1.2)
+  bytes  member = 2;          // 32 B member key
+  bytes  gateway = 3;         // 32 B gateway's node key
+  uint64 issued = 4;
+  uint64 not_after = 5;       // ≤ issued + 7 d (initial)
+  repeated Signature sigs = 6;    // by `member`, over "ed3k v1 room delegation" ‖ room(16) ‖ member(32) ‖ gateway(32) ‖ issued(8) ‖ not_after(8)
 }

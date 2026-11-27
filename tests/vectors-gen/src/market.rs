@@ -50,9 +50,12 @@ pub fn run(pk1: &[u8], seed1: &[u8], pk2: &[u8], seed2: &[u8]) {
     let fulfill = cat(&[&fm(1, &delivery), &fb(4, &rksig)]);
     let (flen, fsig, fsec, p4) = section(seed1, pk1, &p3, 6, t + 3600, &fulfill);
 
-    // Market frame of the ORDER, buyer → store
+    // Market frame of the ORDER, buyer → store; head = chain hash of the ORDER = order id (§4.2)
     let mid: u64 = 0x1112131415161718;
-    let frame = cat(&[&f64x(1, mid), &fb(2, pk2), &fb(3, pk1), &fb(4, &order_id), &fm(5, &osec)]);
+    let frame = cat(&[&f64x(1, mid), &fb(2, pk2), &fb(3, pk1), &fb(4, &order_id), &fm(5, &osec), &fb(9, &order_id)]);
+
+    // buyer's answer to the FULFILL: 4 sections held, head = chain hash of the FULFILL (§4.1, §4.2)
+    let ack = cat(&[&fv(2, 4), &fb(5, &p4)]);
 
     // rating file (§6), signed by the rating key
     let rating = cat(&[&fb(1, pk1), &fb(2, &order_id), &fb(4, &rksig), &fb(5, b"mug"), &fv(6, 5), &fb(11, b"good mug"), &fv(12, t + 86400), &fb(15, &lhash)]);
@@ -105,7 +108,8 @@ Section     = {}
               ({} bytes)
 ```
 
-**Market frame** carrying the `ORDER`, `id` `{mid:016x}`, from the buyer to the store:
+**Market frame** carrying the `ORDER`, `id` `{mid:016x}`, from the buyer to the store; `head` = the
+chain hash of the `ORDER`, which is the order id:
 
 ```
 Market      = {}
@@ -144,6 +148,14 @@ Section     = {}
 next prev   = {}
 ```
 
+Buyer's `MarketAck` on taking the `FULFILL`: `have` 4, `head` = the chain hash of the `FULFILL`
+(the `next prev` above). The vendor acts on it once `head` is that value (market.md §4.2):
+
+```
+MarketAck   = {}
+              ({} bytes)
+```
+
 **Rating** of item 0, `overall` 5, `review` `good mug`, `issued` one day after the sample time,
 `listing` the listing hash, signed by the rating key (market.md §6):
 
@@ -162,5 +174,6 @@ file        = {}
         hx(&confirm), clen, sig2(&csig), w(&hx(&csec), 14), csec.len(),
         hx(&p2), hx(&payment), plen, sig2(&psig), w(&hx(&psec), 14), psec.len(),
         hx(&p3), rkpre.len(), sig2(&rksig), w(&hx(&fulfill), 14), flen, sig2(&fsig), w(&hx(&fsec), 14), fsec.len(), hx(&p4),
+        w(&hx(&ack), 14), ack.len(),
         w(&hx(&rating), 14), rating.len(), hx(&rmagic), rpre.len(), sig2(&rsig), w(&hx(&rfile), 14), rfile.len());
 }

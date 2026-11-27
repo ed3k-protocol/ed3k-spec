@@ -1,10 +1,10 @@
 # Extension: market (`market`)
 
-**Status:** draft 0.2 (2026-11-20, audited). Not implemented. Optional in wire version 1.
+**Status:** draft 0.4 (2026-11-26, audited three times). Not implemented. Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §13; [`file-set.md`](file-set.md) §5; [`pubsub.md`](pubsub.md) §1; [`mail.md`](mail.md) §3; [`friend.md`](friend.md) §2; [`name.md`](name.md). § = this document unless a document is named.
 **Capability:** bit 21, `MARKET`. Message types 46 and 47. Three file formats. One `TopicType`. Mail payload type `market`.
 **Test vectors:** [`tests/vectors-v1.md`](../tests/vectors-v1.md), *Market*.
-**Required of every `ROUTER`:** nothing. Uses record kinds every `ROUTER` already stores (`HEAD`, `KEYWORD`, `MEMBER`, `SUB`, `FRIEND`, `MAIL`, `NAME`).
+**Required of every `ROUTER`:** nothing. Uses record kinds every `ROUTER` already stores (`SOURCE`, `HEAD`, `KEYWORD`, `MEMBER`, `SUB`, `FRIEND`, `MAIL`, `NAME`, `CLAIM`).
 
 A peer-to-peer market after OpenBazaar: stores, listings, orders under a Ricardian contract,
 escrow with a moderator, ratings. ed3k carries **everything but the money**: payment, escrow
@@ -227,15 +227,17 @@ message Market {              // type 46, request
   bytes   order = 4;          // 32 B order id (§4.2); empty for `who`
   repeated Section sections = 5;  // new sections, in chain order
   bool    who = 6;            // ask which keys the node acts for; nothing else set
-  bool    resend = 7;         // ask the receiver for the sections of `order` it has
-  uint32  skip = 8;           // resend: sections the asker already holds, from ORDER on
+  bool    resend = 7;         // ask the receiver for the sections of `order` it has (§4.2)
+  uint32  skip = 8;           // resend: further sections left out, to go on after an answer that filled a frame
+  bytes   head = 9;           // 32 B chain hash of the last section of `order` the sender holds, `sections` included; empty = none
 }
 
 message MarketAck {           // type 47, answer
   repeated bytes stores = 1;  // answer to `who`: 32 B keys this node acts for
   uint32  have = 2;           // sections of `order` the receiver now holds
   string  error = 3;          // section refused: reason, at most 256 B; nothing appended
-  repeated Section sections = 4;  // answer to `resend`: from index `skip` on, chain order, as many as fit the frame
+  repeated Section sections = 4;  // answer to `resend` (§4.2): chain order, as many as fit the frame
+  bytes   head = 5;           // 32 B chain hash of the last section of `order` held (§4.2); empty = none
 }
 ```
 
@@ -247,9 +249,15 @@ message MarketAck {           // type 47, answer
   payload = serialised `Market`): `MailHead.from` MUST equal `Market.from`, or be listed in its
   profile's `nodes`.
 - Repeated (`from`, `id`) → `MarketAck`, handled once. Rate limits: as chat.
+- `head` set in every `Market` about an order: by mail no `MarketAck` comes back, so a party
+  learns the other's `head` from the `Market`s it gets. A `Market` with no `sections` and no
+  `resend` only tells `head`.
+- By mail a `resend` is answered by a mailed `Market` whose `sections` are those the
+  `MarketAck` would carry, `head` set.
 - Frame ≤ 1 MiB (`Protocol.md` §5.2); `Order.listings` together ≤ 512 KiB, so an `ORDER`
   fits. `resend` answer longer than a frame: asker asks again with `skip` raised. By mail ≤ 64
-  parts, larger → `MailFile` ([`mail.md`](mail.md) §3.3).
+  parts, larger → `MailFile` ([`mail.md`](mail.md) §3.3). An `ORDER` quoting whole listings
+  mostly is larger: buyer stays online until the vendor has fetched it, or orders online.
 
 ### 4.2 The contract
 
@@ -285,17 +293,31 @@ prev     = 32 zero bytes for ORDER; order id for the section after ORDER;
 - `ORDER`'s `time` = `Order.issued`. Every later `time` ≥ the `time` before it and ≤ receiver's
   clock + 1 h *(initial)*.
 - Receiver appends a section only when: signature valid (`Protocol.md` §10.7 rules), `key` is
-  the party the kind allows (table §4.3), kind allowed after the chain's state for the order's
-  `method`, `time` as above, `prev` matches. Else `MarketAck.error`, nothing appended. Missing
-  earlier sections → `resend`.
+  the party the kind allows (table §4.3), kind allowed after the state before it for the order's
+  `method`, `time` as above, `prev` = chain hash of a held section (order id for the second).
+  `prev` of the last held → appended; of an earlier one → a fork, decided by **Race** below.
+  Else `MarketAck.error`, nothing appended. `prev` unknown → `resend`. A section already held
+  (same chain hash) → ignored, no `error`: copies arriving again, by mail days later, are
+  harmless. `ORDER` also passes the order checks (§4.3).
+- **Equivocation.** A fork section whose `key` already signed a held section after its `prev`
+  → refused (`error`), not raced: its signer built on the other branch and now signs against
+  it. Receiver keeps both as proof for the moderator and a rating reader.
+- **Resend answer**: the sections after the asker's `head` when the receiver holds that
+  section on its chain; else, the asker on another fork or `head` empty, from `ORDER` on. Then
+  `skip` more left out. Asker adds them by the rules above.
 - **State** = kind of the last section. Kinds marked *end* close the chain; nothing follows.
-- **Race**: two valid sections with the same `prev` (buyer `CANCEL`, vendor `CONFIRM`) → the one
-  whose chain hash (the `prev` it gives the next section) is lower wins, at every party; a
-  party holding the other drops it and everything after it. Parties learn by `resend` and end
-  on the same chain. Money moves only on chain (§5): a party acts on a section once the
-  other's `MarketAck.have` counts it.
+- **Race**: two valid sections with the same `prev` (buyer `CANCEL`, vendor `CONFIRM`), neither
+  an equivocation → the one whose chain hash (the `prev` it gives the next section) is lower
+  wins, at every party; a party holding the other drops it and everything after it. Parties
+  learn by `resend` and end on the same chain. Money moves only on chain (§5): a party acts on
+  a section once the other's `head` (`MarketAck` or `Market`) is that section's chain hash or
+  one after it; `have`, a count, can't tell two forks of one length apart. Once the other
+  signed a section after it, that branch is its own: forking it back is an equivocation.
 - **Escrow time** of an order = the highest `escrow_hours` of its listings (0 → coin
-  default), counted from the `time` of its first `FULFILL`.
+  default), counted from the `time` of its `PAYMENT`: when the buyer funds the escrow, as the
+  coin's timelock (§5) counts. **Escrow time over** = that `time` + escrow time. It is also
+  the moderator's deadline: after it the vendor can claim alone on the coin, so `FINALIZED`
+  may follow an open dispute. `time` is the signer's, so a back-dated `DISPUTE` gains nothing.
 
 ### 4.3 Sections
 
@@ -312,8 +334,8 @@ Allowed after the state; D = `DIRECT`, O = `OFFLINE`, M = `MODERATED`, none name
 | `FULFILL` | vendor | `PAYMENT` (D, M); `CONFIRM` (O); `FULFILL` | `Fulfill` |
 | `COMPLETE` | buyer | `FULFILL` | `Complete`; *end* |
 | `REFUND` | vendor | `PAYMENT` (D, M); `CONFIRM` (O); `FULFILL` | `Payment`; *end* |
-| `FINALIZED` | vendor | `FULFILL` (M), `time` ≥ escrow time over | `Payment`; *end* |
-| `DISPUTE` | buyer or vendor | `PAYMENT`, `FULFILL` (M only) | `MarketNote` |
+| `FINALIZED` | vendor | `FULFILL`, `DISPUTE`, `DISPUTE_UPDATE` (M), `time` ≥ escrow time over | `Payment`; *end* |
+| `DISPUTE` | buyer or vendor | `PAYMENT`, `FULFILL` (M only), `time` < escrow time over | `MarketNote` |
 | `DISPUTE_UPDATE` | moderator | `DISPUTE` | `MarketNote`: moderator has both chains |
 | `RESOLUTION` | moderator | `DISPUTE`, `DISPUTE_UPDATE` | `Resolution` |
 | `ACCEPT` | buyer or vendor | `RESOLUTION`; `ACCEPT` by the other party | `Payment` (release signatures); the second *ends* |
@@ -329,7 +351,7 @@ message Order {
   repeated Item items = 3;
   PayMethod method = 4;
   string coin = 5;
-  bytes  moderator = 6;       // 32 B, MODERATED only; one of the listing's `moderators`
+  bytes  moderator = 6;       // 32 B, MODERATED only; in `moderators` of every listing quoted
   bytes  chain = 7;           // coin-specific: buyer's escrow key, refund address (§5)
   string ship_to = 8;         // address text; the order travels sealed
   string contact = 9;
@@ -388,6 +410,22 @@ message Resolution {
 
 message MarketNote { string text = 1; }   // at most 4 KiB
 ```
+
+**Order checks.** Vendor, and moderator on a dispute, refuse an `ORDER` (`MarketAck.error`)
+unless:
+
+- each entry of `listings` is a valid listing file (§2.2) whose `key` = `vendor`, not expired
+  at `issued`; at most 512 KiB together;
+- 1 to 64 *(initial)* items; each `listing` is the hash (§2.3) of one of `listings`, every
+  listing quoted by an item; `quantity` ≥ 1; `choice` one index per option, each within its
+  values; `shipping` names a `Shipping`/`Service` of that listing (`PHYSICAL`), else empty;
+- `rating_key` 32 B, distinct across items;
+- `method` set; `coin` accepted by every listing (`coins`, else the profile's);
+- `MODERATED`: `moderator` 32 B and in `moderators` of *every* listing quoted; else empty.
+
+Vendor's further checks (stock, coupons, `total`) are its own; it answers with `REJECT`.
+`FULFILL` with `rating_sigs` not one per item (first `FULFILL`) or not empty (later ones) is
+refused.
 
 ## 5. Payment
 

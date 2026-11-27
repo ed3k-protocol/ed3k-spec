@@ -1617,7 +1617,8 @@ Section     = 08011298020a20d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af02
               (395 bytes)
 ```
 
-**Market frame** carrying the `ORDER`, `id` `1112131415161718`, from the buyer to the store:
+**Market frame** carrying the `ORDER`, `id` `1112131415161718`, from the buyer to the store; `head` = the
+chain hash of the `ORDER`, which is the order id:
 
 ```
 Market      = 09181716151413121112203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c1a20d75a98
@@ -1630,8 +1631,9 @@ Market      = 09181716151413121112203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4
               813710013220cb340cda6596a2a200ab67a24fac09b486a72790e0eb1f09875097579243175220012a034254436080e9
               b5d6066a0a0a0355534410e20918021a203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af466
               0c2244080112407c509a9795d9b1ea9898d5e0ac74c34ac8e54ade9a9066016791aa0b4feb6d9798dc3b3823077da77a
-              f11a5debda4cf111ade314898786d7720389fd7cf49a0d2880e9b5d606
-              (509 bytes)
+              f11a5debda4cf111ade314898786d7720389fd7cf49a0d2880e9b5d6064a201788bab6c441684f18e6dac77c9034ba06
+              5b98389adcd9b9216d5b03692c29fa
+              (543 bytes)
 ```
 
 **The chain on.** Each section signed over `"ed3k v1 market section" ‖ prev ‖ kind ‖ time ‖ body`;
@@ -1679,6 +1681,14 @@ Section     = 080612520a0e0a04506f73741206545241434b3122401516f9aa6381654c1100cb
 next prev   = 28d26ed98e427467581219b776226d90f29f7e4dccaa33b3235f43caae84718b
 ```
 
+Buyer's `MarketAck` on taking the `FULFILL`: `have` 4, `head` = the chain hash of the `FULFILL`
+(the `next prev` above). The vendor acts on it once `head` is that value (market.md §4.2):
+
+```
+MarketAck   = 10042a2028d26ed98e427467581219b776226d90f29f7e4dccaa33b3235f43caae84718b
+              (36 bytes)
+```
+
 **Rating** of item 0, `overall` 5, `review` `good mug`, `issued` one day after the sample time,
 `listing` the listing hash, signed by the rating key (market.md §6):
 
@@ -1699,4 +1709,62 @@ file        = 6564336b726174010abf010a20d75a980182b10ab7d54bfed3c964073a0ee172f3
               1240be5072f258505009f63b6fce8cac97e519fedbe9afdaa23b65eb1d82d290fdc62fa055ad0c3642e353285722b812
               ec271baa272a5a754423376e454a810f440c
               (306 bytes)
+```
+
+## Room gateway (gateway.md §1.1, §2, §3)
+
+The room is the private room of *Rooms*. The thin client's member key, and its node key, is the
+second key; the gateway is the node of the sample key, `cf617f4479e97358c9d31741900a90ae`. The sample
+key is the room key there as well; the reuse is for the vectors only. Sample time as in *Rooms*,
+day 20739, epoch 691.
+
+**Delegation** (gateway.md §3), signed by the member key:
+
+```
+signed       = "ed3k v1 room delegation" ‖ room ‖ member key ‖ gateway key ‖ issued ‖ not_after      (119 bytes)
+issued       = 000000006acd7480
+not_after    = 000000006ad6af00      issued + 7 d
+signature    = 5df5830f7062ebe04f554b993d84421eeaaf24449ca7d69d7677ad96f38acf7e
+               58fb24935b8239064f00dda5d594a90af7bfdc61542489ab90687378df92c303
+GwDelegation = 0a10d867a3bb17dd844da2d0a0a09594560f12203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f1
+               2af4660c1a20d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a2080e9b5d6062880deda
+               d6063244080112405df5830f7062ebe04f554b993d84421eeaaf24449ca7d69d7677ad96f38acf7e58fb24935b823906
+               4f00dda5d594a90af7bfdc61542489ab90687378df92c303
+               (168 bytes)
+```
+
+**Delegated presence** (gateway.md §3.2). `Presence { issued = time, expires = time + 15 min,
+nick "phone" }`, signed by the gateway's key; `key` is the member key:
+
+```
+RoomBody     = 22130880e9b5d6061084f0b5d6061a0570686f6e65
+signed       = "ed3k v1 room item" ‖ room ‖ RoomBody      (54 bytes)
+signature    = a8517a4b3b74397408eae005dcb8e8f678090b68f2eb288458ebafcf4e66ed33
+               3aa4bca1078fc244e883d29eb8c0105663d4a884804cac15c7feacda57b08000
+RoomItem     = 0a1522130880e9b5d6061084f0b5d6061a0570686f6e6512203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec496
+               8cc0cd55f12af4660c1a4408011240a8517a4b3b74397408eae005dcb8e8f678090b68f2eb288458ebafcf4e66ed333a
+               a4bca1078fc244e883d29eb8c0105663d4a884804cac15c7feacda57b0800022a8010a10d867a3bb17dd844da2d0a0a0
+               9594560f12203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c1a20d75a980182b10ab7
+               d54bfed3c964073a0ee172f3daa62325af021a68f707511a2080e9b5d6062880dedad6063244080112405df5830f7062
+               ebe04f554b993d84421eeaaf24449ca7d69d7677ad96f38acf7e58fb24935b8239064f00dda5d594a90af7bfdc615424
+               89ab90687378df92c303
+               (298 bytes)
+```
+
+**Account puzzle** (gateway.md §1.1), at 13 bits:
+
+```
+password = account key ‖ gateway node ID ‖ 000002b3 ‖ nonce      (60 bytes)
+salt     = "ed3k v1 gw puzzle", t = 1, m = 65536 KiB, p = 1, 32 bytes out, Argon2id version 0x13
+
+nonce 0000000000000000: out = 6d528dddc0b71d3a232cb6aa2b913dd38f9e376852c0cd50d669079866fa7ba5      1 zero bits, not valid
+nonce 00000000000019a9: out = 0003a31a626f17e8c399b2edae10837f27f01984b79b1d0c74c7ddd3a6cbde34      14 zero bits, valid
+```
+
+The second nonce is the lowest one, counted as a big-endian number from 1, that gives 13 zero
+bits. The first `GwRequest` with it, `{ seq = 1, hello { nonce, epoch } }`, as a frame; type 64
+takes a two-byte tag (Protocol.md §5.1):
+
+```
+frame        = 8001100801120c09a91900000000000010b305
 ```
