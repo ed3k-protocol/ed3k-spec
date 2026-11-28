@@ -654,7 +654,7 @@ message HopLookupAnswer {     // type 31
   name last hop as source. Likewise refuses a `store` with a signed record and no `signer`,
   which would be counted under its own key. Searches of any kind go over a path; which stores do
   follows from these refusals: every other store passes, e.g. `HEAD`, `HIDDEN`, `PART` and
-  `MEMBER` with `signer`.
+  `MEMBER` with `signer`, and `MAIL` ([`mail.md`](mail.md) §5, counted at the last hop's address).
 - It answers `Error{DENIED}` to a `HopLookup` of kind `NONE`. A node under its anonymous key keeps
   no routing table (§1) and takes its hops from its own lookups (§2.1).
 - It allows 20 *(initial)* lookups per minute and path; `Error{BUSY}` above that.

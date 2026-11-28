@@ -13,7 +13,7 @@ members: [`room.md`](room.md).
 message Chat {
   string text = 1;            // at most 4,096 bytes in UTF-8
   fixed64 id = 2;             // random per message, the same again when it is repeated: a replay id, not a request id (§5.2)
-  string subject = 3;         // optional, at most 64 B: thread the message belongs to, e.g. a market order id in hex (market.md §4.2)
+  string subject = 3;         // optional, at most 64 B: thread the message belongs to, e.g. a market order id in lower-case hex (market.md §4.2)
 }
 
 message ChatAck { }

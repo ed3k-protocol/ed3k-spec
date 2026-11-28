@@ -32,9 +32,9 @@ contract StakeTest is Base {
 
     function test_constructorRefusesBadParams() public {
         vm.expectRevert(CreditLedger.BadParam.selector);
-        new CreditLedger(ops, REWARD, STAKE_RATE, 365 days + 1);
+        newLedger(ops, REWARD, STAKE_RATE, 365 days + 1);
         vm.expectRevert(CreditLedger.BadParam.selector);
-        new CreditLedger(ops, REWARD, uint256(type(uint128).max) + 1, STAKE_DELAY);
+        newLedger(ops, REWARD, uint256(type(uint128).max) + 1, STAKE_DELAY);
     }
 
     // ───────── burn ─────────

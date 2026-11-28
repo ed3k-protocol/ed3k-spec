@@ -7,6 +7,7 @@
 // with Foundry on 2026-10-18 (tests/contracts). The contract is immutable
 // and has no owner: a fault cannot be fixed after deployment. It needs an external audit first.
 // The numbers marked (initial) were not simulated.
+// Licenses, conversion cap and gas grant (credit.md §6.6–§6.8) added 2026-11-28, tested the same way.
 // Creates its stake token (StakeToken.sol, credit.md §6.7) at deployment.
 pragma solidity ^0.8.24;
 
@@ -18,7 +19,8 @@ interface INativeMinter {
 }
 
 /// The operator contract of the chain (credit.md §7.2). Not specified yet.
-/// After a vote of two thirds it calls CreditLedger.setStakeParams (credit.md §6.7).
+/// After a vote of two thirds it calls the setters of CreditLedger marked "the operator contract only"
+/// (credit.md §6.6–§6.8).
 interface IOperators {
     /// True for the one credit address of each operator.
     function isRoot(address account) external view returns (bool);
@@ -50,6 +52,11 @@ contract CreditLedger {
     uint256 public constant UPLOADER_SHARE_PCT = 10; // of spent credits; the rest is burned
     uint256 public constant CALLER_REWARD_PCT = 60;
     uint256 public constant MAX_STAKE_DELAY = 365 days; // bound on what the operators can set (credit.md §6.7)
+    uint256 public constant MAX_LIC_GRACE = 30 days; // bound on licGrace (credit.md §6.8)
+    uint256 public constant LIC_MIN_AGE = 7 days; // floors of the licensed maturity (credit.md §6.8)
+    uint64 public constant LIC_MIN_KIB = 256 << 10;
+    uint16 public constant LIC_MIN_ISSUERS = 2;
+    uint256 public constant MAX_GAS_GRANT = 1e18; // bound on gasGrant, wei (credit.md §6.6)
 
     INativeMinter public constant MINTER = INativeMinter(0x0200000000000000000000000000000000000001);
     /// Gas for one mintNativeCoin: an error of a precompile burns all gas it is given.
@@ -63,6 +70,7 @@ contract CreditLedger {
         keccak256("Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)");
     bytes32 public constant HOLD_TYPEHASH =
         keccak256("Hold(address payer,address payee,uint256 amount,uint256 nonce,uint256 deadline)");
+    bytes32 public constant LICENSE_TYPEHASH = keccak256("License(address account,uint64 until,uint64 serial)");
     bytes32 private constant DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
 
@@ -91,6 +99,13 @@ contract CreditLedger {
         uint64 inflow; // KiB credited for, from mature issuers
         uint16 issuers; // distinct mature issuers among them
         bool overdrawn;
+        bool granted; // gas grant paid (credit.md §6.6); before graceEnd to fill the second slot
+        // third slot: read only past the free grace, for licenses and for burns
+        uint64 graceEnd; // end of grace, fixed when lastActive is set (credit.md §6.5)
+        uint32 burnDay; // day of the newest burn (credit.md §6.7)
+        uint64 burnedToday; // µ burned on burnDay
+        uint64 licenseUntil; // credit.md §6.8; 0 = none
+        bool revoked; // activation refused while set
     }
 
     struct AccountView {
@@ -164,6 +179,42 @@ contract CreditLedger {
     /// Id of the next burn; starts at 1, so 0 is never a claim.
     uint256 public nextClaimId = 1;
 
+    /// µ one address may burn for stake per day (credit.md §6.7); 0 = no burns. Set by the operators.
+    uint64 public convCap;
+
+    /// Values of a licensed address (credit.md §6.8). Set by the operators.
+    struct LicensedParams {
+        uint64 matureAge; // seconds, LIC_MIN_AGE .. MATURE_AGE
+        uint64 matureKib; // LIC_MIN_KIB .. MATURE_KIB
+        uint16 matureIssuers; // LIC_MIN_ISSUERS .. MATURE_ISSUERS
+        uint64 stakeDelay; // licStakeDelay, at most stakeDelay
+        uint64 convCap; // licConvCap µ per day, at least convCap
+        uint64 grace; // licGrace, GRACE .. MAX_LIC_GRACE
+        uint32 daily; // licenseDaily: activations per day over the chain; 0 = none
+    }
+
+    LicensedParams private _licensed;
+    /// Key of the selling site (credit.md §6.8); 0 = no license can be activated. Set by the operators.
+    address public licenseSigner;
+    mapping(uint64 => bool) public serialUsed;
+    uint32 private _licDay;
+    uint32 private _licToday;
+
+    /// Gas grant (credit.md §6.6): amount, grants per day over the chain, per source and day.
+    uint128 private _grantAmount; // one slot with the four below: read once per transaction
+    uint32 private _grantDaily;
+    uint32 private _grantPerSource;
+    uint32 private _grantDay;
+    uint32 private _grantsToday;
+
+    struct DayCount {
+        uint32 day;
+        uint32 n;
+    }
+
+    /// issuer of the receipts or sender of the transfers → grants it caused on `day`
+    mapping(address => DayCount) private _grantSrc;
+
     event Transfer(address indexed from, address indexed to, uint256 value);
     event Approval(address indexed owner, address indexed spender, uint256 value);
     event Registered(address indexed account);
@@ -175,6 +226,14 @@ contract CreditLedger {
     );
     event StakeClaimed(uint256 indexed id, address indexed to, uint256 amount);
     event StakeParams(uint256 rate, uint256 delay);
+    event ConvCap(uint256 cap);
+    event LicensedParamsSet(LicensedParams p);
+    event LicenseSigner(address indexed signer);
+    event Licensed(address indexed account, uint64 until, uint64 indexed serial);
+    event LicenseRevoked(address indexed account);
+    event RevokeCleared(address indexed account);
+    event GasGrantParams(uint256 amount, uint256 daily, uint256 perSource);
+    event GasGranted(address indexed account, uint256 amount);
 
     error AmountTooLarge();
     error OutOfGas();
@@ -193,17 +252,42 @@ contract CreditLedger {
     error NotReady();
     error NoClaim();
     error BadParam();
+    error ConvCapReached();
+    error SerialUsed();
+    error Expired();
+    error NotLater();
+    error Revoked();
+    error DailyLimit();
 
     // ───────────────────────────── construction ──────────────────────────
 
-    /// `stakeRate_` and `stakeDelay_` are the initial stake parameters (credit.md §6.7: 1e18, 30 days).
-    constructor(IOperators operators_, uint256 gasReward_, uint256 stakeRate_, uint256 stakeDelay_) {
+    /// Every value the operators can change later starts as a constructor argument (credit.md §6.6–§6.8).
+    /// Initial values of the spec: stake 1e18, 30 days, 10,000 credits; licensed 15 days, 512 MiB, 2,
+    /// 15 days, 20,000 credits, 14 days, 1,000 a day; grant 20 settlements' gas, 10,000 and 4 a day.
+    /// No license signer yet: the operators set one by vote.
+    constructor(
+        IOperators operators_,
+        uint256 gasReward_,
+        uint256 stakeRate_,
+        uint256 stakeDelay_,
+        uint256 convCap_,
+        LicensedParams memory licensed_,
+        uint256 grantAmount_,
+        uint32 grantDaily_,
+        uint32 grantPerSource_
+    ) {
         operators = operators_;
         gasReward = gasReward_;
         _chainId = block.chainid;
         _domainSeparator = _buildDomainSeparator();
         stakeToken = new StakeToken();
+        // set both first: each checks its bounds against the other
+        _licensed.stakeDelay = licensed_.stakeDelay;
+        _licensed.convCap = licensed_.convCap;
         _setStakeParams(stakeRate_, stakeDelay_);
+        _setConvCap(convCap_);
+        _setLicensedParams(licensed_);
+        _setGasGrant(grantAmount_, grantDaily_, grantPerSource_);
     }
 
     // ────────────────────────────── settlement ───────────────────────────
@@ -214,8 +298,13 @@ contract CreditLedger {
         if (receipts.length != sigs.length) revert LengthMismatch();
         uint32 today = uint32(block.timestamp / 1 days);
         for (uint256 i = 0; i < receipts.length; ++i) {
+            (bool useful, bool reward) = _settleOne(receipts[i], sigs[i], today);
+            if (!useful) continue;
             // one reward per (issuer, holder, day), in this call or a later one (credit.md §6.6)
-            if (_settleOne(receipts[i], sigs[i], today)) _reward(msg.sender, receipts[i].holder);
+            if (reward) _reward(msg.sender, receipts[i].holder);
+            // source of both grants: the issuer, whose signature is free (credit.md §6.6)
+            _grant(receipts[i].issuer, receipts[i].issuer, today);
+            _grant(receipts[i].holder, receipts[i].issuer, today);
         }
     }
 
@@ -250,11 +339,45 @@ contract CreditLedger {
     /// Whether receipts signed by `account` mint (credit.md §6.3).
     function isMature(address account) public view returns (bool) {
         Account storage a = _accounts[account];
-        if (
-            a.registeredAt != 0 && block.timestamp >= uint256(a.registeredAt) + MATURE_AGE
-                && a.inflow >= MATURE_KIB && a.issuers >= MATURE_ISSUERS
-        ) return true;
+        uint256 reg = a.registeredAt;
+        if (reg != 0) {
+            if (block.timestamp >= reg + MATURE_AGE && a.inflow >= MATURE_KIB && a.issuers >= MATURE_ISSUERS) {
+                return true;
+            }
+            // licensed: the licensed values (credit.md §6.8), read at settlement
+            if (a.licenseUntil > block.timestamp) {
+                LicensedParams storage p = _licensed;
+                if (block.timestamp >= reg + p.matureAge && a.inflow >= p.matureKib && a.issuers >= p.matureIssuers) {
+                    return true;
+                }
+            }
+        }
         return _isRoot(account);
+    }
+
+    /// License of `account`: licensed while `until` is after now (credit.md §6.8).
+    function licenseOf(address account) external view returns (uint64 until, bool revoked) {
+        Account storage a = _accounts[account];
+        return (a.licenseUntil, a.revoked);
+    }
+
+    function licensedParams() external view returns (LicensedParams memory) {
+        return _licensed;
+    }
+
+    /// µ burned by `account` today (credit.md §6.7).
+    function burnedToday(address account) external view returns (uint64) {
+        Account storage a = _accounts[account];
+        return a.burnDay == uint32(block.timestamp / 1 days) ? a.burnedToday : 0;
+    }
+
+    /// credit.md §6.6
+    function gasGrant() external view returns (uint256 amount, uint32 daily, uint32 perSource) {
+        return (_grantAmount, _grantDaily, _grantPerSource);
+    }
+
+    function granted(address account) external view returns (bool) {
+        return _accounts[account].granted;
     }
 
     function DOMAIN_SEPARATOR() public view returns (bytes32) {
@@ -352,6 +475,15 @@ contract CreditLedger {
         if (amount == 0) revert ZeroAmount();
         Account storage a = _accounts[msg.sender];
         if (a.overdrawn) revert IsOverdrawn();
+        // conversion cap per address and day, licensed values at the burn (credit.md §6.7, §6.8)
+        (uint256 cap, uint256 delay) = _convValues(a);
+        {
+            uint32 day = uint32(block.timestamp / 1 days);
+            uint256 used = a.burnDay == day ? a.burnedToday : 0;
+            if (value > cap || used > cap - value) revert ConvCapReached();
+            a.burnDay = day;
+            a.burnedToday = uint64(used + value);
+        }
         _touch(a, msg.sender);
         // as a transfer: what is held for bids stays, decay margin included (credit.md §6.5)
         if (uint256(a.earned) + a.received < value + _reserve(_heldTotal[msg.sender])) revert InsufficientBalance();
@@ -360,7 +492,7 @@ contract CreditLedger {
         emit Transfer(msg.sender, address(0), value);
 
         id = nextClaimId++;
-        uint64 readyAt = uint64(block.timestamp + stakeDelay);
+        uint64 readyAt = uint64(block.timestamp + delay);
         stakeClaims[id] = StakeClaim({to: to, readyAt: readyAt, amount: amount});
         emit StakeBurned(id, msg.sender, to, value, amount, readyAt);
     }
@@ -375,31 +507,163 @@ contract CreditLedger {
         emit StakeClaimed(id, c.to, c.amount);
     }
 
-    /// Only the operator contract, after its vote. Applies to later burns only.
+    /// Only the operator contract, after its vote. Applies to later burns only (credit.md §6.7).
     function setStakeParams(uint256 rate, uint256 delay) external {
-        if (msg.sender != address(operators)) revert NotOperators();
+        _onlyOperators();
         _setStakeParams(rate, delay);
+    }
+
+    /// Only the operator contract: µ per address and day (credit.md §6.7).
+    function setConvCap(uint256 cap) external {
+        _onlyOperators();
+        _setConvCap(cap);
+    }
+
+    // ────────────────────────────── licenses ─────────────────────────────
+
+    /// Activates a license signed by `licenseSigner` (credit.md §6.8). Anyone may send it.
+    /// Registers a new account, so its licensed maturity age runs from the activation.
+    function activateLicense(address account, uint64 until, uint64 serial, bytes calldata sig) external {
+        if (account == address(0)) revert ZeroAddress();
+        if (until <= block.timestamp) revert Expired();
+        Account storage a = _accounts[account];
+        if (a.revoked) revert Revoked();
+        if (until <= a.licenseUntil) revert NotLater();
+        if (serialUsed[serial]) revert SerialUsed();
+        address signer = licenseSigner;
+        bytes32 digest = _digest(keccak256(abi.encode(LICENSE_TYPEHASH, account, until, serial)));
+        if (signer == address(0) || _recoverSig(digest, sig) != signer) revert BadSignature();
+        uint32 today = uint32(block.timestamp / 1 days);
+        uint32 n = _licDay == today ? _licToday : 0;
+        if (n >= _licensed.daily) revert DailyLimit();
+        _licDay = today;
+        _licToday = n + 1;
+        serialUsed[serial] = true;
+        a.licenseUntil = until;
+        _register(a, account);
+        emit Licensed(account, until, serial);
+    }
+
+    /// Only the operator contract: ends a license now and refuses activations (chargeback, fraud).
+    function revokeLicense(address account) external {
+        _onlyOperators();
+        Account storage a = _accounts[account];
+        a.licenseUntil = 0;
+        a.revoked = true;
+        emit LicenseRevoked(account);
+    }
+
+    /// Only the operator contract.
+    function clearRevoke(address account) external {
+        _onlyOperators();
+        _accounts[account].revoked = false;
+        emit RevokeCleared(account);
+    }
+
+    /// Only the operator contract. Licenses signed by an earlier key and not yet activated are refused.
+    function setLicenseSigner(address signer) external {
+        _onlyOperators();
+        licenseSigner = signer;
+        emit LicenseSigner(signer);
+    }
+
+    /// Only the operator contract.
+    function setLicensedParams(LicensedParams calldata p) external {
+        _onlyOperators();
+        _setLicensedParams(p);
+    }
+
+    /// Only the operator contract (credit.md §6.6); any value 0 turns the grant off.
+    function setGasGrant(uint256 amount, uint32 daily, uint32 perSource) external {
+        _onlyOperators();
+        _setGasGrant(amount, daily, perSource);
     }
 
     // ────────────────────────────── internals ────────────────────────────
 
+    function _onlyOperators() private view {
+        if (msg.sender != address(operators)) revert NotOperators();
+    }
+
+    /// Refused when the licensed values would no longer be the better ones (credit.md §6.8).
+    function _setLicensedParams(LicensedParams memory p) private {
+        if (
+            p.matureAge < LIC_MIN_AGE || p.matureAge > MATURE_AGE || p.matureKib < LIC_MIN_KIB
+                || p.matureKib > MATURE_KIB || p.matureIssuers < LIC_MIN_ISSUERS || p.matureIssuers > MATURE_ISSUERS
+                || p.stakeDelay > stakeDelay || p.convCap < convCap || p.grace < GRACE || p.grace > MAX_LIC_GRACE
+        ) revert BadParam();
+        _licensed = p;
+        emit LicensedParamsSet(p);
+    }
+
+    function _setGasGrant(uint256 amount, uint32 daily, uint32 perSource) private {
+        if (amount > MAX_GAS_GRANT) revert BadParam();
+        _grantAmount = uint128(amount);
+        _grantDaily = daily;
+        _grantPerSource = perSource;
+        emit GasGrantParams(amount, daily, perSource);
+    }
+
+    /// Conversion cap and stake delay of an account now. convCap 0 refuses licensed burns too.
+    function _convValues(Account storage a) private view returns (uint256 cap, uint256 delay) {
+        cap = convCap;
+        delay = stakeDelay;
+        if (a.licenseUntil > block.timestamp) {
+            LicensedParams storage p = _licensed;
+            if (cap != 0) cap = p.convCap;
+            delay = p.stakeDelay;
+        }
+    }
+
+    /// The gas grant of a new address, once ever, within the numbers per day over the chain and
+    /// per source (credit.md §6.6). Past them the address gets it at its next qualifying event.
+    function _grant(address who, address source, uint32 today) private {
+        uint256 amount = _grantAmount;
+        if (amount == 0) return;
+        Account storage a = _accounts[who];
+        if (a.granted) return;
+        uint32 n = _grantDay == today ? _grantsToday : 0;
+        if (n >= _grantDaily) return;
+        DayCount storage src = _grantSrc[source];
+        uint32 m = src.day == today ? src.n : 0;
+        if (m >= _grantPerSource) return;
+        _grantDay = today;
+        _grantsToday = n + 1;
+        src.day = today;
+        src.n = m + 1;
+        a.granted = true;
+        _mintCoin(who, amount);
+        emit GasGranted(who, amount);
+    }
+
+    /// Refused when the licensed delay would no longer be the shorter one (credit.md §6.7).
     function _setStakeParams(uint256 rate, uint256 delay) private {
-        if (rate > type(uint128).max || delay > MAX_STAKE_DELAY) revert BadParam();
+        if (rate > type(uint128).max || delay > MAX_STAKE_DELAY || delay < _licensed.stakeDelay) revert BadParam();
         stakeRate = uint128(rate);
         stakeDelay = uint64(delay);
         emit StakeParams(rate, delay);
     }
 
-    /// Returns whether the receipt earns the gas reward: it minted or took at least 1 credit,
-    /// and no earlier receipt of its pair and day did.
-    function _settleOne(Receipt calldata r, bytes calldata sig, uint32 today) private returns (bool) {
-        if (r.issuer == r.holder || r.issuer == address(0) || r.holder == address(0)) return false;
-        if (r.day > today || uint256(r.day) + WINDOW_DAYS < today) return false;
-        if (r.kib > MAX_RECEIPT_KIB) return false;
-        if (_recoverSig(receiptDigest(r), sig) != r.issuer) return false;
+    /// Refused above the licensed cap (credit.md §6.7).
+    function _setConvCap(uint256 cap) private {
+        if (cap > type(uint64).max || cap > _licensed.convCap) revert BadParam();
+        convCap = uint64(cap);
+        emit ConvCap(cap);
+    }
+
+    /// Returns whether the receipt minted or took at least 1 credit (`useful`, for the gas grant),
+    /// and whether it earns the gas reward: useful, and no earlier receipt of its pair and day was.
+    function _settleOne(Receipt calldata r, bytes calldata sig, uint32 today)
+        private
+        returns (bool useful, bool reward)
+    {
+        if (r.issuer == r.holder || r.issuer == address(0) || r.holder == address(0)) return (false, false);
+        if (r.day > today || uint256(r.day) + WINDOW_DAYS < today) return (false, false);
+        if (r.kib > MAX_RECEIPT_KIB) return (false, false);
+        if (_recoverSig(receiptDigest(r), sig) != r.issuer) return (false, false);
 
         Settled storage st = settled[r.issuer][r.holder][r.day];
-        if (r.kib < st.kib || r.spent < st.spent) return false;
+        if (r.kib < st.kib || r.spent < st.spent) return (false, false);
 
         Account storage issuer = _accounts[r.issuer];
         Account storage holder = _accounts[r.holder];
@@ -422,11 +686,11 @@ contract CreditLedger {
         if (minted != 0 || taken != 0) emit Settle(r.issuer, r.holder, r.day, minted, taken);
 
         // 4. gas reward, once per pair and day
-        if ((minted >= UNIT || taken >= UNIT) && !st.rewarded) {
+        useful = minted >= UNIT || taken >= UNIT;
+        if (useful && !st.rewarded) {
             st.rewarded = true;
-            return true;
+            reward = true;
         }
-        return false;
     }
 
     function _register(Account storage a, address who) private {
@@ -576,7 +840,13 @@ contract CreditLedger {
         // Decay up to now is written first. Then the activity counts from today, the day
         // of settlement, so the grace runs from it (credit.md §6.2).
         _touch(holder, r.holder);
-        if (minted >= UNIT) holder.lastActive = today;
+        if (minted >= UNIT && holder.lastActive != today) {
+            // set once a day: a later mint the same day keeps the grace fixed then
+            holder.lastActive = today;
+            // grace by the license state now, fixed for this idle period (credit.md §6.5)
+            holder.graceEnd =
+                uint64(uint256(today) * 1 days + (holder.licenseUntil > block.timestamp ? _licensed.grace : GRACE));
+        }
 
         holder.earned += uint128(minted);
         totalSupply += minted;
@@ -636,6 +906,7 @@ contract CreditLedger {
         totalSupply -= burned;
         emit Transfer(from, to, delivered);
         if (burned != 0) emit Transfer(from, address(0), burned);
+        if (delivered >= UNIT) _grant(to, from, uint32(block.timestamp / 1 days));
     }
 
     /// Takes up to `amount`, from `received` first. Returns what was taken.
@@ -666,12 +937,18 @@ contract CreditLedger {
     /// Balances after decay, and the time up to which decay is then applied.
     /// A partial day is kept for later, so no day is lost or counted twice.
     /// While the account holds something, `received` below UNIT is not cut to 0: holds stay covered.
+    /// Grace ends at `graceEnd`, fixed with `lastActive` (credit.md §6.5); never before the free
+    /// grace, so its slot is read only past that.
     function _decayed(Account storage a, bool held) private view returns (uint256 e, uint256 r, uint64 until) {
         uint256 now_ = block.timestamp;
         e = a.earned;
         r = a.received;
         until = a.decayedUntil;
         uint256 start = uint256(a.lastActive) * 1 days + GRACE;
+        if (now_ > start) {
+            uint256 g = a.graceEnd;
+            if (g > start) start = g;
+        }
         uint256 from = until > start ? until : start;
         if (now_ <= from) return (e, r, until);
 

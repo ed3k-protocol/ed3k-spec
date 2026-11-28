@@ -52,7 +52,7 @@ statement of the rules, and a history anyone can re-check.
 
 | | Pro | Con |
 |---|---|---|
-| **Operators admitted by vote** (chosen) | no token with a price; no key of the project after genesis; stock software | permissioned; someone has to find the first operators |
+| **Operators admitted by vote** (chosen) | no token with a price; no key of the project after genesis over rules (the license signer, below, only signs licenses); stock software | permissioned; someone has to find the first operators |
 | Proof of stake in a token of the chain | anyone may validate | the token needs a market value to secure anything, which makes the project an issuer; a cheap token is a cheap takeover |
 | Stake in credits | no second token | credits decay and are farmable within limits; the ledger would secure itself with what it defines |
 | Stake in E3S, the stake token made from burned credits (§10) | the token exists; anyone who uploaded can get it | no staking contract yet; the token has a market price, so the con of the second row holds; farmed credits become stake |
@@ -67,6 +67,14 @@ contract that may come later. Until one exists, validators stay operators admitt
   They can censor: leave transactions out.
 - Two thirds of them set the rate and the delay of the stake token (§10). A change applies to
   later burns only.
+- Two thirds of them set the conversion cap per address and day, the gas grant for new
+  addresses, the licensed values within their floors and bounds, and the license signer; they
+  revoke a license and clear a revoke ([`credit.md`](../extensions/credit.md) §6.6–6.8).
+- **The license signer is a key outside the vote**, held by the site selling licenses. It
+  cannot change a rule or move credits; it makes addresses licensed: mature sooner, shorter
+  stake delay, higher conversion cap, longer grace, at most `licenseDaily` a day. A leak is
+  bounded so, until a vote replaces the key. This is the one key after genesis; it was taken
+  so a license can be sold without a vote per buyer.
 - **They cannot forge a receipt or a transfer.** Those need the signature of a credit key, and
   every node that follows the chain checks it. A chain with forged entries is rejected by
   honest nodes and by anyone who re-checks it.
@@ -228,8 +236,11 @@ farming lower the rate for later burns, or set it to 0.
 
 **Why the operators set the values.** The ledger has no owner (§3), and a key of the project
 after genesis was rejected. The operator contract already admits and removes validators by a
-vote of two thirds; the same vote sets the rate and the delay. The delay is bounded at 365
-days, so a vote cannot lock claims away for longer.
+vote of two thirds of all current operators; the same vote sets the rate, the delay and the
+conversion cap per address and day. The delay is bounded at 365 days, so a vote cannot lock
+claims away for longer. A license ([`credit.md`](../extensions/credit.md) §6.8) shortens the
+delay and raises the cap for one address, signed by the license signer (§3), within bounds the
+vote sets.
 
 **Why a bridge.** Only the operator contract deploys on the L1, so the L1 has no exchange. The
 operators deploy the home contract of Avalanche Interchain Token Transfer (ICTT), and E3S is

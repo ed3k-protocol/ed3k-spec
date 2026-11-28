@@ -205,13 +205,14 @@ and completing a file without a hash.
 | Waiting | connection closed after 2 min idle; downloader asks again every 20 min | uploader decides: stay, or come back after 30 min to 4 h (§12.5) |
 | Granting a slot | the uploader dials the downloader | the same: `SlotOffer` (§12.5) |
 | Queue entry expiry | none found | 30 min after the time to come back |
-| Turn | 18 MB when someone waits | 16 MiB, at most 1 h |
-| Speed aimed at per slot | 8 KB/s | 9 to 55 KiB/s |
+| Turn | 18 MB when someone waits | 16 MiB or 1 min, whichever is longer, at most 1 h |
+| Speed aimed at per slot | 8 KB/s | 9 KiB/s to 5 MiB/s |
 | Minimum slots | 2 | 2 |
 | Source exchange between peers | none | `FileStatus.sources` |
 | End of a download | up to 5 sources planned for one range | not stated; local |
 
-- **Turn, slot speed and minimum slot count agree** with what ed3k chose in §12.5.
+- **Turn size, the low end of slot speed and minimum slot count agree** with what ed3k chose in
+  §12.5; ed3k lets a slot run up to 5 MiB/s and gives a fast turn at least 1 min.
 - **The adaptive request count is not needed.** NeoShare starts at 1 MB outstanding because its
   requests are 64 KB. ed3k's 16 × 256 KiB cover about 40 MiB/s at 100 ms round trip.
 - **The draw instead of a queue** is a scoring policy and stays local in ed3k. A draw gives a

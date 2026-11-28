@@ -15,7 +15,7 @@ Result: two new extensions, [`mail.md`](../extensions/mail.md) (offline messages
 |---|---|---|
 | Peer ID (libp2p Ed25519) | node identity | node key (`Protocol.md` §6.1) |
 | Same key signs store | identity = store | separate store key ([`market.md`](../extensions/market.md) §1) |
-| secp256k1 BIP 32 master key, `bitcoinSig` in `ID` | escrow keys derived per order | per-order chain keys in opaque `chain` bytes; no derivation in ed3k |
+| secp256k1 BIP 32 master key, `bitcoinSig` in `ID` | escrow keys derived per order | per-order chain keys in opaque `chain` bytes, base per coin in profile `CoinChain`, buyer's random `Order.seed` (as OpenBazaar's chaincode); no derivation in ed3k |
 | IPNS root: `profile.json`, `listings.json`, `listings/`, `ratings/`, `posts/` | mutable directory | store file set, `HEAD` record ([`file-set.md`](../extensions/file-set.md) §5) |
 | Handle (`@name`, blockchain/DNS) | readable name | `NAME`/`CLAIM`, DNS TXT ([`name.md`](../extensions/name.md)) |
 | `SignedListing` JSON | one file per listing | `.ed3klst` file, signed by store key |

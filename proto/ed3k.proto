@@ -148,6 +148,7 @@ enum Kind {
   NAME = 14;                  // name.md §3.2
   CLAIM = 15;                 // name.md §4.2
   MAIL = 16;                  // mail.md §4
+  PROXY = 17;                 // proxy.md §9
 }
 
 message KadRequest {          // type 3
@@ -190,6 +191,7 @@ message Store {
   repeated Signed names = 13;     // NAME or CLAIM                             name.md §3.2, §4.2
   repeated string file_names = 14;  // SOURCE: name the publisher gives the file, for `target` then each target of `also`; each at most 255 B   Protocol.md §10.3
   repeated bytes mail = 15;   // MAIL: each exactly 1,024 B; any other length: REJECTED   mail.md §4
+  Signed   proxy = 16;        // PROXY: the signed ad, with `source` giving its address; checked under the connection's key   proxy.md §9
 }
 
 message Note {
@@ -224,6 +226,7 @@ message KadAnswer {           // type 4
   repeated string file_names = 23;  // SOURCE search: one per entry of `sources`, the name its publisher gave the file; empty = none   Protocol.md §10.3
   repeated bytes  mail = 24;  // answer to a search of kind MAIL; arrival order   mail.md §4
   fixed64 mail_epoch = 25;    // MAIL search: random, fixed while this node holds the target; 0 = none held
+  repeated Signed proxies = 26;   // PROXY search: one ad per entry of `sources`, in order   proxy.md §9
 }
 
 enum StoreResult {
@@ -254,6 +257,7 @@ message Record {
   Alias    alias = 11;        // ALIAS                                         alias.md §1
   Name     name = 12;         // NAME                                          name.md §3.2
   Claim    claim = 13;        // CLAIM                                         name.md §4.2
+  ProxyAd  proxy = 14;        // PROXY                                         proxy.md §9
 }
 
 message Signature {
@@ -283,6 +287,7 @@ message FileRequest {         // type 5
   bool   want_members = 8;    // on the stream of a manifest: tell me which members you have   file-set.md §4.1
   CreditBid credit = 9;       // credit.md §4.1
   bytes  room = 10;           // 16 B: media of this room, served from a neighbour of it only   room.md §4.6
+  ProxyAsk proxy = 11;        // fetch this hoster link for me; root = link id or the file's root   proxy.md §4
 }
 
 message FileStatus {          // type 6
@@ -299,6 +304,7 @@ message FileStatus {          // type 6
   CreditOffer credit = 11;    // credit.md §4.1
   repeated HttpSource links = 12; // links at file hosters; 8 per message      hoster.md §2
   bool   ping = 13;           // answer this message with a FileRequest within 30 s   Protocol.md §12.5
+  ProxyState proxy = 14;      // on a proxy stream                             proxy.md §4
 }
 
 message SlotOffer {           // type 17
@@ -349,7 +355,7 @@ message BrowseAnswer {        // type 15
 message Chat {                // type 16
   string  text = 1;           // at most 4,096 bytes in UTF-8                  chat.md §1
   fixed64 id = 2;             // random per message, the same again when it is repeated: a replay id, not a request id
-  string  subject = 3;        // optional, at most 64 B: thread, e.g. market order id in hex   chat.md §1
+  string  subject = 3;        // optional, at most 64 B: thread, e.g. market order id in lower-case hex   chat.md §1
 }
 
 message ChatAck {             // type 18
@@ -1259,7 +1265,7 @@ message MailFile {
   bytes  root = 1;            // 32 B root of the sealed file
   uint64 size = 2;            // size of the sealed file, nonce included; at most 2^38 + 12 (hidden-set.md §4.2)
   bytes  key = 3;             // 32 B key it is sealed with
-  string type = 4;            // payload type of the opened file, as MailHead.type
+  string type = 4;            // payload type of the opened file, as MailHead.type, or `blob`; not `file` or `ack`
   string name = 5;            // optional, at most 255 B
 }
 
@@ -1289,6 +1295,12 @@ message Profile {
   repeated string contact = 12;  // free-form contact lines, each at most 256 B, at most 8
   bool   nsfw = 13;
   uint64 updated = 14;        // Unix time in seconds
+  repeated CoinChain chain = 15;  // vendor's escrow key base per coin (market.md §5)
+}
+
+message CoinChain {
+  string coin = 1;            // ticker (market.md §5)
+  bytes  chain = 2;           // coin-specific: public key or base the per-order escrow keys follow from
 }
 
 message MailBox {
@@ -1302,6 +1314,7 @@ message Moderator {
   Price  fee_fixed = 3;       // optional
   uint32 fee_permille = 4;    // of the disputed amount
   repeated string coins = 5;  // coins it moderates
+  repeated CoinChain chain = 6;  // moderator's escrow key base per coin
 }
 
 message Listing {
@@ -1406,6 +1419,7 @@ message Order {
   string link = 11;           // optional open friend link of the buyer's node
   uint64 issued = 12;         // = ORDER section's time
   Price  total = 13;          // as the buyer computed it
+  bytes  seed = 14;           // 32 B random, OFFLINE and MODERATED: per-order escrow keys follow from it (market.md §5); else empty
 }
 
 message Item {
@@ -1440,7 +1454,7 @@ message RatingKeySig { repeated Signature sigs = 1; }   // Protocol.md §10.7
 message Delivery {
   string carrier = 1;
   string tracking = 2;
-  MailFile file = 3;          // DIGITAL: sealed file, mail.md §3.3
+  MailFile file = 3;          // DIGITAL: sealed file, mail.md §3.3; `type` = `blob`
   string text = 4;            // SERVICE / CRYPTO: what was done or sent
 }
 
@@ -1536,4 +1550,46 @@ message GwDelegation {        // gateway.md §3
   uint64 issued = 4;
   uint64 not_after = 5;       // ≤ issued + 7 d (initial)
   repeated Signature sigs = 6;    // by `member`, over "ed3k v1 room delegation" ‖ room(16) ‖ member(32) ‖ gateway(32) ‖ issued(8) ‖ not_after(8)
+}
+
+// ---------------------------------------------------------------------------------------
+// Hoster proxy (proxy.md)
+// ---------------------------------------------------------------------------------------
+
+message ProxyAsk {            // in FileRequest                                proxy.md §4
+  string link = 1;            // the hoster link as pasted, ≤ 1,024 B; first FileRequest of the stream only
+  optional uint64 size = 2;   // size the buyer expects; absent = unknown
+  bool   rooted = 3;          // FileRequest.root is the file's root, not the link id
+  bool   share = 4;           // proxy may publish the link once it holds the file; default: held back   proxy.md §6.3
+}
+
+message ProxyState {          // in FileStatus                                 proxy.md §4
+  State  state = 1;
+  Reason reason = 2;          // REFUSED only
+  uint64 quota = 3;           // bytes sellable today, whole pieces; hint      proxy.md §3
+  bool   resumable = 4;       // hoster resumes at an offset                   proxy.md §8
+  uint64 resume_at = 5;       // PAUSED: Unix seconds when budget returns; else 0
+  repeated PieceCommit commits = 6;  // at most 64 per FileStatus; only pieces not yet committed on this stream
+  bytes  root = 7;            // 32 B; once the proxy holds the whole file and knows its root
+  uint32 keep = 8;            // days fetched pieces are kept after the last paid one
+  string checksum = 9;        // hoster's checksum from Check, "md5:", "sha1:" or "sha256:" + lower-case hex; a claim; empty = none
+
+  enum State { STATE_NONE = 0; CHECKING = 1; FETCHING = 2; READY = 3; PAUSED = 4; REFUSED = 5; CHANGED = 6; }
+  enum Reason { REASON_NONE = 0; NO_ACCOUNT = 1; NO_RESOLVER = 2; GONE = 3; TOO_LARGE = 4; FILTERED = 5; NOT_RESUMABLE = 6; BUSY = 7; LIMIT = 8; }
+}
+
+message PieceCommit {         // proxy.md §6.2
+  uint32 index = 1;           // piece number, offset = index × 4 MiB
+  bytes  cv = 2;              // 32 B, BLAKE3 chaining value of the piece; the root for a file of one piece or less
+  bytes  blocks = 3;          // n × 32 B, chaining values of its blocks (16, the last piece fewer)
+  bytes  sig = 4;             // 64 B, Ed25519 by the proxy's node key over "ed3k v1 proxy commit" ‖ link id(32) ‖ size(8) ‖ index(4) ‖ day(4) ‖ cv(32)
+  uint32 day = 5;             // day the piece was fetched from the hoster, Unix time / 86,400
+}
+
+message ProxyAd {             // Record.proxy, kind PROXY                      proxy.md §9
+  string host = 1;            // canonical host, 1 to 253 B; H("ed3k v1 proxy", host)[0..16) = target
+  uint64 floor = 2;           // µ per MiB, lowest bid taken
+  uint64 max_size = 3;        // bytes; 0 = no limit
+  uint64 quota = 4;           // hint
+  bool   resumable = 5;       // hoster resumes, as the proxy's resolver knows it
 }

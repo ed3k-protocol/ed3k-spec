@@ -73,7 +73,7 @@ abstract contract Base is Test {
         MockMinter m = new MockMinter();
         vm.etch(MINTER_ADDR, address(m).code);
         minter = MockMinter(MINTER_ADDR);
-        L = new CreditLedger(IOperators(address(ops)), REWARD, STAKE_RATE, STAKE_DELAY);
+        L = newLedger(IOperators(address(ops)), REWARD, STAKE_RATE, STAKE_DELAY);
         root = vm.addr(rootPk);
         root2 = vm.addr(root2Pk);
         root3 = vm.addr(root3Pk);
@@ -84,6 +84,17 @@ abstract contract Base is Test {
         ops.set(root, true);
         ops.set(root2, true);
         ops.set(root3, true);
+    }
+
+    /// Licensed values of the spec (credit.md §6.8), but licStakeDelay 0, so the stake tests can set
+    /// any delay (stakeDelay ≥ licStakeDelay). License.t.sol sets the spec's 15 days.
+    function licInit() internal pure returns (CreditLedger.LicensedParams memory) {
+        return CreditLedger.LicensedParams(15 days, 512 << 10, 2, 0, uint64(20_000 * UNIT), 14 days, 1000);
+    }
+
+    /// Initial values of the spec, gas grant off: the reward tests count minter calls.
+    function newLedger(IOperators o, uint256 reward, uint256 rate, uint256 delay) internal returns (CreditLedger) {
+        return new CreditLedger(o, reward, rate, delay, 10_000 * UNIT, licInit(), 0, 10_000, 4);
     }
 
     // ───────── helpers ─────────

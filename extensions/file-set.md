@@ -257,7 +257,7 @@ and lets a slot holder open a file stream for another file and keep the slot: a 
 are fetched one after another within one turn. Holds for every node; doesn't need `SETS`.
 
 - Downloader sets `brief`: it has size and name from the manifest.
-- A turn stays 16 MiB or 1 h, so a set gets no more than a single file does.
+- A turn stays 16 MiB or 1 min, whichever is longer, at most 1 h (`Protocol.md` §12.5), so a set gets no more than a single file does.
 
 Member of at most one block (256 KiB) needs no hash exchange (`Protocol.md` §7.2): one
 `FileRequest`, one `BlockRequest`, the data.

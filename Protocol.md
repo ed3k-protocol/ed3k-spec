@@ -111,6 +111,7 @@ Every participant is a **node**, announcing what it does with capability bits in
 | 20 | `NAMES` | Ext.: answers friends asking what a name stands for ([`extensions/name.md`](extensions/name.md)) |
 | 21 | `MARKET` | Ext.: takes market messages for stores it acts for ([`extensions/market.md`](extensions/market.md)) |
 | 22 | `GATEWAY` | Ext.: holds room membership for thin clients ([`extensions/gateway.md`](extensions/gateway.md)) |
+| 23 | `PROXY` | Ext.: fetches hoster links for others with its premium accounts, paid in credits ([`extensions/proxy.md`](extensions/proxy.md)) |
 
 `caps` travels in `Hello` only (§5.5), not in compact Kad contacts or source records: a node
 learns a peer's capabilities after connecting. A bit or policy changing during a connection
@@ -1339,6 +1340,7 @@ Comparison: [`docs/nat-traversal-comparison.md`](docs/nat-traversal-comparison.m
 | `NAME` | `H("ed3k v1 name", zone ‖ label)[0..16)`; zone's root key, a name in it ([`extensions/name.md`](extensions/name.md) §3.2) |
 | `CLAIM` | `H("ed3k v1 name claim", name)[0..16)`; a global name ([`extensions/name.md`](extensions/name.md) §4.2) |
 | `MAIL` | `H("ed3k v1 mail target", b(1) ‖ bucket(2) ‖ period(8))[0..16)`; bucket of recipients' mailbox keys, day number ([`extensions/mail.md`](extensions/mail.md) §1) |
+| `PROXY` | `H("ed3k v1 proxy", host)[0..16)`; canonical host of a file hoster ([`extensions/proxy.md`](extensions/proxy.md) §9) |
 | `KEYWORD` | `H("ed3k v1 keyword", level(1) ‖ word)[0..16)`; `word` = one keyword of the file name in UTF-8, defined below. `level`: one byte, 0 on Kad in version 1, 0 to 15 at an index node (§10.8, §11) |
 
 File hashes, node IDs and keyword keys come from one function, cut to the same 128 bits: one
@@ -1469,7 +1471,7 @@ One Kad request: always asks for closer nodes; optionally carries an operation t
 performs if responsible for the target.
 
 ```protobuf
-enum Kind { NONE = 0; SOURCE = 1; KEYWORD = 2; NOTE = 3; HEAD = 4; MEMBER = 5; LIVE = 6; SUB = 7; HIDDEN = 8; PART = 9; FRIEND = 10; ANON = 11; GATE = 12; ALIAS = 13; NAME = 14; CLAIM = 15; MAIL = 16; }
+enum Kind { NONE = 0; SOURCE = 1; KEYWORD = 2; NOTE = 3; HEAD = 4; MEMBER = 5; LIVE = 6; SUB = 7; HIDDEN = 8; PART = 9; FRIEND = 10; ANON = 11; GATE = 12; ALIAS = 13; NAME = 14; CLAIM = 15; MAIL = 16; PROXY = 17; }
 
 message KadRequest {
   bytes  target = 1;          // 16 B
@@ -1510,6 +1512,7 @@ message Store {
   // field 13 belongs to the optional extension for readable names (§13.1)
   repeated string file_names = 14;  // SOURCE: name the publisher gives the file, for `target` then each target of `also`; optional (below)
   // field 15 belongs to the optional extension for offline messages (§13.1)
+  // field 16 belongs to the optional hoster proxy extension (§13.1)
 }
 
 message Note {
@@ -1541,6 +1544,7 @@ message KadAnswer {
   // fields 21 and 22 belong to the optional extension for anonymous paths (§13.1)
   repeated string file_names = 23;  // SOURCE search: one per entry of `sources`, the name its publisher gave the file; empty = none
   // fields 24 and 25 belong to the optional extension for offline messages (§13.1)
+  // field 26 belongs to the optional hoster proxy extension (§13.1)
 }
 
 enum StoreResult {
@@ -1656,6 +1660,11 @@ Rules:
   recipients. Unsigned; storing node checks size only, keeps records in arrival order, all of
   a target expiring together. Every `ROUTER` MUST store and return it
   ([`extensions/mail.md`](extensions/mail.md) §4).
+- **`PROXY`**: nodes fetching a file hoster's links for others, under the hoster's host. A
+  source record (`source`, bound to the connection as below) with a signed ad in `Store.proxy`,
+  returned in `sources` with `KadAnswer.proxies`; `signer` ignored. Every `ROUTER` MUST store,
+  check and return it, whether or not it sets `PROXY`
+  ([`extensions/proxy.md`](extensions/proxy.md) §9).
 - **`ANON`** and **`GATE`**: a node hiding its address behind other nodes. `ANON` names it as a file
   source by node ID alone; `GATE` says through which nodes it is reached. Both signed. A `SOURCE`
   search also returns node IDs of the target's `ANON` records, in `anon`, paged after `sources`
@@ -1710,7 +1719,7 @@ Rules:
   by the dial limits of [`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.5.
 - **Keyword and note records are signed** by their publisher (§10.7). Content is still a claim;
   the signature fixes who made it.
-- Lifetimes *(initial)*: `SOURCE`, `ANON` and `FRIEND` 5 h, `GATE` 1 h, `KEYWORD` 24 h, `NOTE` 24 h, `MEMBER`, `ALIAS` and `CLAIM` 24 h, `LIVE` 10 min, `SUB` 60 min, `HEAD`, `HIDDEN`, `PART`
+- Lifetimes *(initial)*: `SOURCE`, `ANON` and `FRIEND` 5 h, `GATE` 1 h, `KEYWORD` 24 h, `NOTE` 24 h, `MEMBER`, `ALIAS`, `CLAIM` and `PROXY` 24 h, `LIVE` 10 min, `SUB` 60 min, `HEAD`, `HIDDEN`, `PART`
   and `NAME` up to 7 days, `MAIL` 8 days after its target's first record at that node. Republish before expiry; how long before is local policy where the kind
   names no interval.
 - A `Store` holds at most 256 *(initial)* records, all record fields together; every record after
@@ -1748,7 +1757,7 @@ Rules:
 - `store` answered per record in `results`, ordered by `Store` field number, within a repeated
   field by its order; then one per `also` target. Record fields:
   `source` (1), `files` (2), `note` (3), `head` (5), `members` (7), `sealed` (9), `anon` (10),
-  `aliases` (11), `names` (13), `mail` (15). `http` (4), `links` (12) and `file_names` (14) belong to the `source` record, no
+  `aliases` (11), `names` (13), `mail` (15). `http` (4), `links` (12), `file_names` (14) and `proxy` (16) belong to the `source` record, no
   entry; nor `signer` and `also` themselves. Shorter list reads `STORED` for missing
   entries, like an absent list; extra entries ignored. `sites` shorter than the list it counts
   reads 0 for missing entries. Record failing a check (§10.7) or not of `kind` →
@@ -1900,6 +1909,7 @@ message Record {
   // field 10 belongs to the optional extension for anonymous paths (§13.1)
   // field 11 belongs to the optional extension for other names of a file (§13.1)
   // fields 12 and 13 belong to the optional extension for readable names (§13.1)
+  // field 14 belongs to the optional hoster proxy extension (§13.1)
 }
 
 message Signature {
@@ -1933,7 +1943,8 @@ the day: `HIDDEN` ([`extensions/hidden-set.md`](extensions/hidden-set.md) §3).
   ([`extensions/file-set.md`](extensions/file-set.md) §5.2) and a last hop stores for a hiding
   node ([`extensions/hops.md`](extensions/hops.md) §4.2). Source records, bound to the
   connection, never use it: `signer` in a `Store` of `SOURCE`, of a kind stored like it (`LIVE`,
-  `SUB`, §10.3), of `FRIEND` or of `MAIL` is ignored. In a `KadAnswer` the key is `keys[key]`, sent once per
+  `SUB`, §10.3), of `FRIEND`, of `MAIL` or of `PROXY` is ignored; a `PROXY` ad is checked under
+  the connection's key. In a `KadAnswer` the key is `keys[key]`, sent once per
   publisher.
 - `sigs` is a list from version 1 on. At most one signature per algorithm; a second of the same
   `alg`, or one with `alg` = 0, makes the record invalid.
@@ -1968,7 +1979,7 @@ the day: `HIDDEN` ([`extensions/hidden-set.md`](extensions/hidden-set.md) §3).
 
 Record failing a check on the storing node → `REJECTED` in `results` (§10.3). `Store.signer`
 not 32 bytes makes a request of a kind using it `Error{MALFORMED}` (§0); for `SOURCE`, `LIVE`,
-`SUB`, `FRIEND` and `MAIL` ignored whatever its length.
+`SUB`, `FRIEND`, `MAIL` and `PROXY` ignored whatever its length.
 **Newer.** Every signed kind keeps one record per publisher and file, target or root (over all
 publishers a keyword file, a `MEMBER` set, an `ALIAS` root and a `CLAIM` zone keep at most 3,
 §10.8 and their documents), except `HEAD`, `HIDDEN`, `GATE` and `NAME`: one record per target
@@ -2198,6 +2209,7 @@ message FileRequest {
   // field 8 belongs to the optional file set extension (§13.1)
   // field 9 belongs to the optional credit extension (§13.1)
   // field 10 belongs to the optional rooms extension (§13.1)
+  // field 11 belongs to the optional hoster proxy extension (§13.1)
 }
 
 message FileStatus {
@@ -2214,6 +2226,7 @@ message FileStatus {
   // field 11 belongs to the optional credit extension (§13.1)
   // field 12 belongs to the optional extension for links at file hosters (§13.1)
   bool   ping = 13;           // answer this message with a FileRequest within 30 s (§12.5)
+  // field 14 belongs to the optional hoster proxy extension (§13.1)
 }
 
 message SlotOffer {
@@ -2544,12 +2557,15 @@ kept 30 min *(initial)* for downloader to come back, then removed.
 
 **Length of a slot.** A slot is one turn at an uploader.
 
-- An uploader SHOULD transfer 16 MiB *(initial)* (4 pieces) to a downloader before taking the
-  slot away, as long as downloader keeps requesting.
+- An uploader SHOULD transfer 16 MiB *(initial)* (4 pieces) to a downloader, and serve it at
+  least 1 min *(initial)*, whichever ends later, before taking the slot away, as long as
+  downloader keeps requesting. The minimum time keeps a fast slot's turn worth its offer and
+  queue round (up to 30 s, below).
 - An uploader SHOULD take the slot away after 1 h *(initial)* even if less was sent, so a
   low-bandwidth downloader doesn't hold it. Bytes count from the `FileStatus` that granted the
   slot.
-- After 16 MiB, or after 1 h, uploader MAY go on while nobody else is waiting.
+- After the turn (16 MiB and 1 min), or after 1 h, uploader MAY go on while nobody else is
+  waiting.
 - A slot with no outstanding range for 30 s *(initial)* is taken away.
 - A slot outlives its stream only by a hold: when downloader closes or resets the stream
   holding its slot, or uploader answers the `FileRequest` on a `SlotOffer` exchange with
@@ -2570,10 +2586,12 @@ kept 30 min *(initial)* for downloader to come back, then removed.
 - Uploader answers the new `FileRequest` with `rank` = 0, or `Error{NOT_FOUND}`; after
   `NOT_FOUND` the slot stays on the old stream, or is held as above when there is none.
 - Downloader SHOULD set `brief` when it knows size and name.
-- A turn stays 16 MiB or 1 h, so several files give no more than one.
+- A turn stays one turn (16 MiB or 1 min, whichever is longer, at most 1 h), so several files
+  give no more than one.
 
-**Number of slots.** An uploader SHOULD choose its upload slot count so 16 MiB take 5 to 30 min
-*(initial)* in each, ~9 to 55 KiB/s per slot. It SHOULD offer at least 2 *(initial)* slots;
+**Number of slots.** An uploader SHOULD choose its upload slot count so each slot gets ~9 KiB/s
+to 5 MiB/s *(initial)*; 16 MiB then take ~3 s to 30 min, so a turn lasts 1 to 30 min (up to
+~300 MiB at 5 MiB/s, by the minimum time). It SHOULD offer at least 2 *(initial)* slots;
 below ~18 KiB/s of upload that minimum comes first and a turn takes longer.
 
 Comparison with eMule's reask and alternatives:
@@ -2605,9 +2623,9 @@ uploader sends in the order asked (§12.3). Left: downloader's block choice, whi
   arrive.
 - **Keeping the slots.** A slot with no outstanding range for 30 s is taken away (§12.5); a
   paused client keeps downloading outside the window, keeping its slots.
-- **What limits it.** Playback needs as many slots as media rate / one slot's rate. At 9 to
-  55 KiB/s per slot (§12.5), 1080p at 5 Mbit/s needs some 11 to 70 sources at once. A seek waits
-  at least for one 256 KiB block from one source, 5 to 28 s at those rates. Before holding slots
+- **What limits it.** Playback needs as many slots as media rate / one slot's rate. At 9 KiB/s
+  to 5 MiB/s per slot (§12.5), 1080p at 5 Mbit/s needs some 1 to 70 sources at once. A seek waits
+  at least for one 256 KiB block from one source, under 0.1 s to 28 s at those rates. Before holding slots
   a client is queued as for any download; HTTP sources
   ([`extensions/http-source.md`](extensions/http-source.md)), links at hosters
   ([`extensions/hoster.md`](extensions/hoster.md)), local-network peers and the priority slots
@@ -2631,7 +2649,7 @@ sets, sets with several authors, other names of a file, torrents and Usenet post
 videos named on a chain, shared filter lists, first contact, finding a known node, offline
 messages. Readable names
 for keys (websites among things named) are optional: two record kinds, a link, a bit. Links at file hosters are
-a further source kind, with own bit.
+a further source kind, with own bit; fetching such links for others, paid in credits, another bit.
 
 **Other networks and data sources are joined under the root, never beside it.** An outside name
 leads to a root through one record kind, `ALIAS`; rules for every such extension:
@@ -2669,11 +2687,12 @@ separate program next to an ordinary node, no further role (§11).
 | Offline messages | none | record kind 16; field in `Store`, two in `KadAnswer`; `mb` in `ed3k:friend` links | [`extensions/mail.md`](extensions/mail.md) |
 | Market | bit 21, `MARKET` | message types 46, 47; profile, listing and rating file formats; one `TopicType`; mail payload type | [`extensions/market.md`](extensions/market.md) |
 | Room gateway | bit 22, `GATEWAY` | message types 64, 65; field in `RoomItem`, `RoomJoin`, two in `RoomState` | [`extensions/gateway.md`](extensions/gateway.md) |
+| Hoster proxy | bit 23, `PROXY` | field in `FileRequest`, `FileStatus`, `Record`, `Store`, `KadAnswer`; record kind 17 | [`extensions/proxy.md`](extensions/proxy.md) |
 
 A node without the capability answers the message types with `Error{UNSUPPORTED}` (§5.2) and
 ignores the fields (§16); one exception (§10.3): a `ROUTER` stores, checks and returns records of
 every kind in this table, and `Store` fields of a source record (HTTP sources, links at hosters),
-whether or not it sets the bit. So version-1 record kinds are 1 to 16; the documents above define
+whether or not it sets the bit. So version-1 record kinds are 1 to 17; the documents above define
 their checks.
 
 ### 13.2 Links
@@ -2970,8 +2989,8 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Queue: early return for address or relay change, for another file, or for changed bid (short slots not counted) | 1 per 30 min, all together |
 | Slot offer: wait, failures before offers stop; entry told to stay connected kept after failed offer | 30 s, 2; 30 min |
 | Upload slots, recommended minimum | 2 |
-| Slot: data per turn, longest turn | 16 MiB, 1 h |
-| Slot: time aimed at for one turn | 5–30 min |
+| Slot: data per turn, shortest turn (whichever ends later), longest turn | 16 MiB, 1 min, 1 h |
+| Slot: rate aimed at per slot; time of one turn then | 9 KiB/s to 5 MiB/s; 1–30 min |
 | Slot: held without stream (old stream closed, or `NOT_FOUND`), taken away when no range is outstanding for | 30 s, 30 s |
 | Later `FileRequest` for sources answered max; sources per `FileStatus` max | 1 per 10 min; 50 |
 | New connections accepted per minute: per node ID, per host address | 10, 30 |
@@ -3026,16 +3045,20 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | First contact: saved contacts, fetch lists when fewer than N answered / max per first contact, list max, redirects followed, `created` max old (default, configurable; shipped list none), nodes per family, sources shipped / fetched, nodes taken per list, self-lookup after N answered (max half from one list, for max), listed nodes reachable for; nodes taken per list from one site / block; first LAN round over after first announces | 200, 10 / 1 per 6 h, 32 KiB, 3, 30 days, 200, 4 / 2, 50, 4 (30 s), 24 h; 2 / 8; 2 s |
 | Finding known node: friends, open links, request stored every / for, request place searched every, records per target (per host / site), `sealed` **(wire)**, `issued` of record or request max ahead, record stored every, lookup of friend max, sealed values opened per search max | 64, 4, 4 h / 7 days, 30 min, 32 (8 / 16), 384 B, 1 h, 4 h, 1 per 30 min, 256 |
 | Offline messages: record `sealed` **(wire)**, message part max, parts per message, bucket width default / range, bucket aim records per day, `b` change at most once per / old `b` fetched for, records per target (per host / site), records per search answer, lifetime after a target's first record at a node, sender store spread / re-store every, failed store retry after / max, profile `b` read within, recipient fetch every / days back, recipient search closest set / further nodes, parts kept for / incomplete messages held, `sent` max age / ahead, delivered ids kept, chat ids kept per sender, ack collected for, `MailFile` shared for | 1,024 B, 962 B, 64, 8 / 0–16, 64–1,024, 7 days / 16 days, 4,096 (256 / 512), 256, 8 days, 1 h / 12 h, 10 min / 3, 24 h, 30 min / 9, 8 / 4, 9 days / 4,096, 9 days / 1 h, 10 days, 4,096, 1 h, 9 days after `sent` |
-| Market: profile / listing / rating file max, listings per order together, items per order, nodes per profile, sections per order / `FULFILL` of them, section max / `ORDER` max, `ORDER` time off the vendor's clock (online) / mail's `sent`, section time ahead, store unreachable before mail after | 64 KiB / 256 KiB / 16 KiB, 512 KiB, 64, 8, 64 / 8, 56 KiB / 576 KiB, 1 h / 1 h, 1 h, 2 min |
+| Market: profile / listing / rating file max, listings per order together, items per order, nodes per profile, sections per order / `FULFILL` of them, section max / `ORDER` max, `ORDER` time off the vendor's clock (online) / mail's `sent`, section time ahead, store unreachable before mail after, `Delivery.file` shared at most after `FULFILL` | 64 KiB / 256 KiB / 16 KiB, 512 KiB, 64, 8, 64 / 8, 56 KiB / 576 KiB, 1 h / 1 h, 1 h, 2 min, 9 days |
 | Links at hosters: per `FileStatus`, per source record, per Kad answer, per member of set; results until link is dropped; streams per hoster and account | 8, 3, 16, 4; 3; 1 |
+| Hoster proxy: share of `trafficMax` sold / reserve / day cap if unlimited, account read every, `PROXY` record lifetime, records per target (per host / site), Checks per buyer node, Check answered within, commits per `FileStatus`, pieces pinned for (`keep`), cache cap (LRU), rootless single-proxy download max, samples per proxy | 50 % / 0 / 40 GiB, 10 min, 24 h, 64 (4 / 8), 10 per h, 60 s, 64, 7 days, 50 GiB, 4 GiB, 1 per 64 pieces (≥ 1) |
 | Credits: tranche, priority slots max, time for payment (from `FileStatus` with `price` or `due`), bid raise (a lower bid any time), ledger read valid for | 4 MiB, 2/3, 30 s, 1 per 10 min, 10 min |
 | Credits: void bids before priority is withheld (per node ID), withheld for | 2, 24 h |
 | Credits: bid ends turn that has more left than, rate measured over; uploader's share of payment | 60 s, 10 s; 10 % |
-| Credits, ledger: grace, decay, floor, burned on transfer, settle within (no payment / with payment) | 3 days, 10 % per day, 10 credits, 10 %, 48 h / before the hold's `until` |
+| Credits, ledger: grace (licensed), decay, floor, burned on transfer, settle within (no payment / with payment) | 3 days (14 days), 10 % per day, 10 credits, 10 %, 48 h / before the hold's `until` |
 | Credits: receipts / holds per `CreditRelay`, `floor` min, `tick`, gas reward (paid once per (issuer, holder, day) entry, to its first receipt that earns); open payments of client max | 32 / 8, 1,000,000 µ per MiB, 10,000 µ per MiB, 2 × the gas of a `settle` of the first receipt of a pair and day (accounts and weeks known), minter included; 80 % of the balance |
 | Credits, ledger: receipt age at settlement, hold for bid, `kib` per receipt, minted per issuer and 7 days, minted per issuer and holder and 7 days, maturity (age, contribution, issuers) | 7 days, 6 h, 50 GiB, 100 GiB, 10 GiB, 30 days / 1 GiB / 3 |
 | Credits, hold: amount min, `until` ahead min, renewed every, deadline of signed hold max, stream kept open for bidder's first receipt | 16 × `max_price` µ, 2 h, 3 h, 10 min, 30 s |
 | Credits, ledger: short payment sets `overdrawn` up to | 1 day after the receipt's `day` |
+| Credits, stake token: rate, delay (max), conversion cap per address and day | 1 E3S per credit, 30 days (365 days), 10,000 credits |
+| Credits, gas grant: amount, per day over the chain, per issuer or sender and day | gas of 20 `settle` calls of one receipt, 10,000, 4 |
+| Credits, license: maturity age / contribution / issuers (floors), stake delay, conversion cap, grace (bounds), activations per day over the chain | 15 days / 512 MiB / 2 (7 days / 256 MiB / 2), 15 days, 20,000 credits, 14 days (3–30 days), 1,000 |
 | Paid subscriptions: season length, horizon on online nodes, pass length max (recommended), pass `issued` ahead max, offer `issued` ahead max, proof clock tolerance, span of sighting minutes in share report, requests for missing tip per scope | about 30 days, 7 days, 7 days, 1 h, 1 h, 10 min, 80 min, 1 per day |
 | Paid subscriptions: next epoch counts as current in last, key requests answered per holder key, `devices` when 0, proofs counted over, reports per holder key and scope | 10 % of an epoch (at most 10 min), 6 per hour, 3, 1 h, 1 per day |
 | Paid subscriptions, seasons: chain steps per message max, chain `base` ahead of clock max, planned season's chain accepted before epoch before its `base` max; node whose key failed not used for | 2^20, 1 h (plus 1 epoch), 1 h; 24 h |

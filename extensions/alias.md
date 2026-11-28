@@ -207,6 +207,14 @@ Every document joining a network or byte source to ed3k follows these; they keep
 | 9 | **A source of bytes is a field.** Fetch locations told in the file stream and beside the `SOURCE` record, as for HTTP sources ([`http-source.md`](http-source.md) §2). A new source kind gets its own field and a capability bit, so a node lacking it is never handed something it would fetch wrongly |
 | 10 | **Nothing is run that a peer sent.** Code talking to another network or site ships with the client, never over ed3k |
 
+**One exception, bounded: hoster proxy** ([`proxy.md`](proxy.md)). On a `proxy` stream only, to
+a buyer paying in a priority turn: `FileRequest.root` may be a link id and `ProxyAsk` carries
+the link (rule 1), and the proxy may hold rootless pieces in that stream's `have` and send them,
+checked against its signed piece commitments only (rule 5). Nowhere else: the buyer MUST NOT
+advertise such pieces in a `have` to anyone but proxies of that link, serve them or publish a source record for them
+until a root is verified (proxy.md §6.3); the proxy shares the file under its root only once
+it holds it whole.
+
 How networks fit; last column: where specified, or not.
 
 | Network or source | Name | Relation | Bytes come from | Specified |

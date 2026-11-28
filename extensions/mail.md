@@ -1,6 +1,6 @@
 # Extension: offline messages (`mail`)
 
-**Status:** draft 0.8 (2026-11-28, audited seven times). Not implemented. Optional in wire version 1.
+**Status:** draft 0.10 (2026-11-28, audited nine times). Not implemented. Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.1, §10.3, §13.1, §13.2; [`friend.md`](friend.md) §1; [`chat.md`](chat.md). § = that document unless this one is named; "§n here" = this document.
 **Capability:** none. Record kind 16 `MAIL`. One field in `Store`, two in `KadAnswer`; `mb` in `ed3k:friend` links.
 **Required of every `ROUTER`:** storing and returning the record kind `MAIL` (§4 here). The rest is optional.
@@ -40,7 +40,8 @@ target = H("ed3k v1 mail target", b(1) ‖ bucket(2) ‖ period(8))[0..16)     p
 - `b` = 0: one bucket for every recipient. `b` = 16: about one recipient per bucket, no hiding.
 - Recipient announces `key` and `b` with its contact: `mb=<b>` in its `ed3k:friend` link (§6
   here), `MailBox` in a store profile ([`market.md`](market.md) §2.2). Unknown `b` → sender
-  uses 8 *(initial)*; a node taking mail always fetches `b` = 8 too, whatever it announced.
+  uses 8 *(initial)*. A node fetches `b` = 8 only while it honours a link of its own without
+  `mb` (§6 here) or announced 8 within 16 days: `b` = 8 targets aren't read by every node.
 - **Choosing `b`.** Recipient keeps its bucket around 64 to 1,024 *(initial)* records per day:
   above → announce `b` + 1, below → `b` − 1, at most one change per 7 days. Counts known from
   its own fetches (§5 here). Changing reaches profiles and `reply` (§2 here) only.
@@ -134,6 +135,7 @@ acknowledged, §3.2 here). Type `chat`: `from` MUST be the sender's node key (ch
 | `ack` | serialised `MailAck` | §3.2 here |
 | `file` | serialised `MailFile` | §3.3 here |
 | `market` | serialised `Market` ([`market.md`](market.md) §4) | [`market.md`](market.md) |
+| `blob` | a file for the user, saved as `MailFile.name`, never parsed; as `MailFile.type` only, a message of type `blob` is dropped | §3.3 here |
 
 Further types: names without `.` are registered in this table only; others are written
 `<domain or extension>.<name>` by the extension using them.
@@ -157,7 +159,8 @@ message MailAck {
 
 Recipient answers every delivered message whose head has `reply`: by mail to `from` with that
 `b`, collecting ids for up to 1 h *(initial)*; or not at all when it reaches the sender online
-first and the app protocol acknowledges there (`ChatAck`, `MarketAck`). An ack is never acked.
+first and the app protocol acknowledges there (`ChatAck`, `MarketAck`). An ack is never acked. Sender takes a
+`MailAck` only from the key it mailed to (its `MailHead.from` = that message's `to`); other ids ignored.
 A message pointing at a sealed file (type `file`, or a `Market` with `Delivery.file`) is acked
 only once the file is downloaded or given up: the ack ends the sharing (§3.3 here).
 
@@ -172,15 +175,19 @@ message MailFile {
   bytes  root = 1;            // 32 B root of the sealed file
   uint64 size = 2;            // size of the sealed file, nonce included; at most 2^38 + 12 (hidden-set.md §4.2)
   bytes  key = 3;             // 32 B key it is sealed with
-  string type = 4;            // payload type of the opened file, as MailHead.type
+  string type = 4;            // payload type of the opened file, as MailHead.type, or `blob`; not `file` or `ack`: message dropped
   string name = 5;            // optional, at most 255 B
 }
 ```
 
-Sender shares the sealed file as any file, publishing `SOURCE` records for its root
-(`Protocol.md` §10.3), until acked or 9 days after `sent`; `from` may be a key no one can dial. Recipient
-downloads the root as any file, opens it, handles it as a payload of `type`. Needs the sender
-online while the recipient downloads.
+Sender shares the sealed file as a sealed member ([`hidden-set.md`](hidden-set.md) §4.3):
+`SOURCE` records for its root only (`Protocol.md` §10.3), no `KEYWORD` or `MEMBER`, not in
+`Browse`, named on the wire by its root; until acked or 9 days after `sent` (in a `Market`:
+[`market.md`](market.md) §4.3); `from` may be a key no one can dial. Recipient downloads the
+root as any file, opens it, handles it as a payload of `type`. Needs the sender online while
+the recipient downloads. A `blob` is offered to the user to save, name sanitised as a download's.
+Recipient MUST NOT share the sealed file nor the opened copy: its
+`SOURCE` record beside the sender's at the root's target would link the two nodes.
 
 ## 4. Storing node
 
@@ -203,12 +210,11 @@ Every `ROUTER` stores, checks and returns `MAIL` (`Protocol.md` §10.3). Unsigne
 - **Identity:** record = its bytes. Same bytes again under a target → `STORED`, checked before
   any limit; nothing changes, counts for no host, site or limit again. No replacing: records
   only come and expire. A record counts for the host and site that first stored it.
-- **Limits** under one target, in this order: per host 256, per site 512
-  ([`ip-diversity.md`](ip-diversity.md) §2.4), `REJECTED` beyond; then 4,096 *(initial)*
-  records per target, `FULL` after (`spill` set, `Protocol.md` §10.8). A `Store` of 256
-  records (`Protocol.md` §10.3) = 256 KiB. Then the limit over all targets per host and site
-  ([`ip-diversity.md`](ip-diversity.md) §2.4), `REJECTED` beyond: a target is any 16 bytes, a
-  node can't tell a real bucket.
+- **Limits**, in this order: address limits first ([`ip-diversity.md`](ip-diversity.md)
+  §2.4), per host 256 and per site 512 under one target, then per host and site over all
+  targets (a target is any 16 bytes, a node can't tell a real bucket), `REJECTED` beyond; then
+  4,096 *(initial)* records per target, `FULL` after (`spill` set, `Protocol.md` §10.8). A
+  `Store` of 256 records (`Protocol.md` §10.3) = 256 KiB.
 - **Lifetime:** a storing node can't read `period` from the target. Records of a target live
   until 8 days *(initial)* after the first record of that target arrived at this node, then all
   expire together; nothing leaves earlier, except by declining (`Protocol.md` §10.3) or the
@@ -250,14 +256,19 @@ timing and the storing connection (§7 here).
 3. SHOULD store from a connection whose key is not its mailbox key nor its usual node key: a
    leaf key used for mail only, new per store round *(recommended)*. Storing node then sees an
    address, no lasting identity. Sender's identity is inside, for the recipient only. Re-stored
-   bytes are the same, so a node seeing both rounds links their keys (§7 here).
+   bytes are the same, so a node seeing both rounds links their keys (§7 here). A sender hiding
+   its address MAY store through a path ([`hops.md`](hops.md) §4.1): one `HopLookup` per
+   record, the `Store` in its request (store R = 8), outcome over its answers as in step 1, no
+   further nodes. Counts at the last hop's address: `REJECTED` → another path, never the same
+   last hop.
 
 **Recipient**
 
 1. Fetches at start and every 30 min *(initial)* while online: every bucket target of the last
-   9 days (a record stored on its target's last day lives 8 days more), for each `b` of §1 here
-   (announced within 16 days, of a link it honours, of an order's `mailbox` until 9 days after
-   its chain ended) and `b` = 8, spill targets where flagged. Per target: a lookup with `kind` = `MAIL`, no `search`
+   9 days (a record stored on its target's last day lives 8 days more), for each mailbox (key,
+   `b`) of §1 here: every key it takes mail under (node key, store keys, an order's `mailbox`
+   until 9 days after its chain ended), each with every `b` of §1 (announced within 16 days, of a
+   link it honours, `b` = 8 where §1 says); spill targets where flagged. Per target: a lookup with `kind` = `MAIL`, no `search`
    (contacts only, with `spill`, `Protocol.md` §10.3), run with a store's R = 8 and M = 9
    (`Protocol.md` §10.4), then searches of kind `MAIL` at every node of that closest set: a store
    succeeds on one `STORED` (`Protocol.md` §10.8), so a record may sit at one of the 8 only.
@@ -281,7 +292,8 @@ mb=<b, decimal 0 to 16>
 ```
 
 Holder of the link may mail the node under its `key`. Link invalid when `mb` repeated, not
-decimal, or above 16. Absent = node announced no mailbox; a sender MAY still try `b` = 8.
+decimal, or above 16. Absent = node announced no mailbox; a sender MAY still try `b` = 8, read while the node
+honours that link and takes mail (§1 here).
 
 ## 7. What it shows
 

@@ -1,6 +1,6 @@
 # Extension: credits (`credit`)
 
-**Status:** draft 0.2 (2026-10-12). Not implemented. Optional in wire version 1. **Ledger contract ([`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol)) compiles with solc 0.8.37 and passes unit, fuzz and invariant tests ([`tests/contracts`](../tests/contracts/README.md), 2026-10-18). Stake token of §6.7 ([`contracts/StakeToken.sol`](../contracts/StakeToken.sol)) and the ledger's burn pass their own unit, fuzz and invariant tests (2026-10-27). Neither audited; numbers not simulated against an attack model; no chain deployed.**
+**Status:** draft 0.2 (2026-10-12). Not implemented. Optional in wire version 1. **Ledger contract ([`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol)) compiles with solc 0.8.37 and passes unit, fuzz and invariant tests ([`tests/contracts`](../tests/contracts/README.md), 2026-10-18). Stake token of §6.7 ([`contracts/StakeToken.sol`](../contracts/StakeToken.sol)) and the ledger's burn pass their own unit, fuzz and invariant tests (2026-10-27). Neither audited; numbers not simulated against an attack model; no chain deployed. Licenses, conversion cap and gas grant (§6.6–§6.8) in the contract, unit- and fuzz-tested (`tests/contracts/test/License.t.sol`, 2026-11-28).**
 **Extends:** [`Protocol.md`](../Protocol.md) §2, §5.1, §12.1 and §12.5. § = this document unless a document is named.
 **Capability:** bit 16, `CREDIT`. Message types 35 to 37. One field in `FileRequest`, one in `FileStatus`.
 **Needs:** JSON-RPC access to a credit-ledger node (§7). The ledger is its own chain, outside ed3k.
@@ -19,6 +19,7 @@ and nobody else can use that. Here credits count at **every** uploader.
   and 10 % on every transfer.
 - Credits can be **burned for a stake token** (§6.7), which does not decay and trades on
   exchanges, so **credits have a price** (§10).
+- An optional **license**, bought outside ed3k, eases the waits and caps for one address (§6.8).
 
 Why a chain, why this one, who must run a node, what was rejected:
 [`docs/credit-ledger.md`](../docs/credit-ledger.md).
@@ -107,7 +108,9 @@ Receipt(address issuer, address holder, uint32 day, uint64 kib, uint64 spent)
 - Issuer keeps its two counters per holder and day and MUST NOT lose them within the day; if it
   does, holder returns the last receipt (§4.1).
 - `kib` counts bytes of blocks that passed verification (`Protocol.md` §7.2), before
-  compression. 1 KiB = 1024 bytes; a rest below 1 KiB carries to the next receipt.
+  compression. 1 KiB = 1024 bytes; a rest below 1 KiB carries to the next receipt. Bytes from
+  a hoster proxy without root: `kib` only once a root verifies, in a late receipt
+  ([`proxy.md`](proxy.md) §6.2).
 
 **Value.** A receipt mints `floor(kib × 15625 / 16)` µ = 1 credit per MiB, computed by the ledger
 on the cumulative value, so rounding does not add up.
@@ -364,9 +367,11 @@ message CreditRelayAnswer {   // type 37, answer
 An uploader with a `floor` gives some upload slots to bidders.
 
 - **At most two thirds** of its slots, rounded down; 1 if it has 2. At least one slot always
-  serves the normal queue. An uploader SHOULD NOT exceed this.
+  serves the normal queue. An uploader SHOULD NOT exceed this. Hoster proxy turns
+  ([`proxy.md`](proxy.md) §2) run inside this lane.
 - A priority slot no bid asks for serves the normal queue; a later bid can end that turn (§5.3).
-- A priority slot is a **turn** like any other: 16 MiB or 1 h (`Protocol.md` §12.5).
+- A priority slot is a **turn** like any other (`Protocol.md` §12.5), except its minimum time
+  does not apply: 16 MiB or 1 h, so the hold of one 16 MiB turn (§5.2) covers it.
 - After 16 MiB the uploader MAY go on while no other bid waits and the downloader keeps paying.
 - A bid does not move the entry in the normal queue, either way. A downloader whose bid never
   wins is served as if it had not bid.
@@ -454,7 +459,8 @@ remaining = bytes left of that turn / its rate over the last 10 s (initial)
 | more than 60 s *(initial)* | ends the turn after the block being sent, gives the slot to the bidder |
 | 60 s or less | lets the turn run out; bidder gets the slot then |
 
-- Bytes left = rest of the 16 MiB or rest of what the downloader still needs from this
+- Bytes left = rest of the turn (rest of the 16 MiB, or its rate × rest of its minimum time,
+  `Protocol.md` §12.5, whichever is more) or rest of what the downloader still needs from this
   uploader, whichever is less. A turn sending nothing counts as more than 60 s.
 - If every normal turn has ≤ 60 s left, the bidder gets the first of them that ends.
 - A bid above a running priority turn's price but not above its `max_price` ends nothing; it
@@ -484,8 +490,9 @@ remaining = bytes left of that turn / its rate over the last 10 s (initial)
 
 ## 6. The ledger
 
-One contract holds every balance; immutable, no owner. The operator contract (§7.2) can set two
-values, the stake token parameters (§6.7), nothing else. This section says what the ledger
+One contract holds every balance; immutable, no owner. The operator contract (§7.2) can set the
+stake token parameters and conversion cap (§6.7), the gas grant (§6.6), the license signer and
+licensed parameters, and revoke a license or clear a revoke (§6.8); nothing else. This section says what the ledger
 does; source: [`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol). Where the two differ,
 that is a fault to report, and this text is meant.
 
@@ -501,6 +508,12 @@ struct Account {
     uint64  inflow;         // KiB received credit for, from mature issuers
     uint16  issuers;        // distinct mature issuers among them
     bool    overdrawn;
+    uint64  graceEnd;       // end of grace, fixed when lastActive is set (§6.5)
+    bool    granted;        // gas grant paid (§6.6)
+    uint32  burnDay;        // day of the newest burn (§6.7)
+    uint64  burnedToday;    // µ burned on burnDay (§6.7)
+    uint64  licenseUntil;   // §6.8; 0 = none
+    bool    revoked;        // §6.8; activation refused while set
 }
 ```
 
@@ -538,7 +551,9 @@ Then, in order:
    `earned`, up to what is left of the issuer's weekly limit and the pair limit (§6.3). Excess is
    lost.
 3. **Activity.** If ≥ 1 credit was minted, holder's decay is written up to now and `lastActive`
-   becomes today by the chain's clock. Grace runs from the settlement day.
+   becomes today by the chain's clock. Grace runs from the settlement day; `graceEnd` =
+   start of that day + grace by the holder's license state now (§6.5). Set at the first such
+   settlement of a day; a later one the same day changes neither.
 4. **Gas reward:** receipt earns the reward of §6.6 if first of its pair and day to mint or take
    at least 1 credit.
 
@@ -564,6 +579,7 @@ Signing is free, so who may mint is the whole question. A receipt mints only if 
 | Age | registered ≥ 30 days |
 | Contribution | credit minted to it for ≥ 1 GiB, from ≥ 3 distinct mature issuers |
 | Roots | operators' credit addresses (§7.2) mature from the start, one per operator |
+| Licensed | while licensed (§6.8): age and contribution of the licensed parameters, *initial* 15 days, 512 MiB from 2 mature issuers; operators may set them down to the floors of §6.8 (7 days, 256 MiB from 2), not to 0 |
 
 | Limit | Value *(initial, not simulated)* |
 |---|---|
@@ -602,7 +618,7 @@ A new address costs the 10 % transfer burn (§6.5), so the bound is per address,
 
 | | Value |
 |---|---|
-| Grace | 3 days after `lastActive`, no decay |
+| Grace | 3 days after `lastActive`, no decay; licensed (§6.8): `licGrace`, *initial* 14 days. Fixed in `graceEnd` when `lastActive` is set (§6.2), by the license state then: a license expiring, revoked or activated later, or a vote changing `licGrace`, does not change the decay of that idle period, so decay stays ≤ one step per 24 h (holds, §5.4) |
 | Then | × 0.9 per full 24 h, on current balance, rounded up (x − ⌊x/10⌋) |
 | `earned` | stops at the first step that takes it below 10 credits |
 | `received` | goes on; below 1 credit → 0, except while the account holds something (then stops below 10 µ) |
@@ -676,6 +692,25 @@ that coin for useful work, via the chain's native minter:
   §11)*;
 - 60 % to the caller, 40 % to the receipt's holder; all to the holder if it is the caller.
 
+**Gas grant.** Every new address gets native coin once, so it can send its own transactions:
+
+- `gasGrant` *(initial: the gas of 20 `settle` calls of one receipt each)* minted to an address
+  the first time it is issuer or holder in a receipt that mints or takes ≥ 1 credit, or receives
+  a transfer of ≥ 1 credit after the burn. Once per address, ever (`granted` flag).
+- At most `gasGrantDaily` *(initial 10,000)* grants per day over the chain; past it, none that
+  day, the address gets it at its next qualifying event.
+- At most `gasGrantPerSource` *(initial 4)* grants per day caused by one source: receipts of
+  one issuer (its own grant and its holders' together), transfers of one sender. Signing is
+  free, so without it one mature key could take the day's grants for addresses of its own.
+  Past it, as past the daily cap.
+- Registration alone (a `kib` = 0 receipt) grants nothing: free (§13), would fund block filling.
+- Operators set the three values (§7.2) with `setGasGrant`; 0 turns it off.
+
+```solidity
+function setGasGrant(uint256 amount, uint32 daily, uint32 perSource) external;   // the operator contract only
+function gasGrant() external view returns (uint256 amount, uint32 daily, uint32 perSource);
+```
+
 A receipt that changes less, a failed call, a transfer and a hold (`hold`, `holdFor`, `release`,
 `sweep`) earn nothing and cost gas. Settling own receipts gains a little coin each; other
 transactions use it up.
@@ -690,14 +725,18 @@ staking contract not part of this spec. Traded freely.
 function burnForStake(uint256 value, address to) external returns (uint256 id);
 function claimStake(uint256 id) external;
 function setStakeParams(uint256 rate, uint256 delay) external;   // the operator contract only
+function setConvCap(uint256 cap) external;                      // the operator contract only
 function stakeClaims(uint256 id) external view returns (address to, uint64 readyAt, uint256 amount);
 function stakeRate() external view returns (uint128);
 function stakeDelay() external view returns (uint64);
+function convCap() external view returns (uint64);                                // µ per address and day
+function burnedToday(address account) external view returns (uint64);             // µ, this day
 function stakeToken() external view returns (address);
 ```
 
 - `burnForStake` burns `value` µ of caller's balance (after decay, `received` first), records a
-  **claim** of `value × stakeRate / 10⁶` stake units for `to`, ready at now + `stakeDelay`,
+  **claim** of `value × stakeRate / 10⁶` stake units for `to`, ready at now + `stakeDelay`
+  (licensed caller, §6.8: now + `licStakeDelay` instead),
   returns its `id`. Ids start at 1; `nextClaimId` = id of the next burn. Burn to `to` = 0
   refused.
 - **Rate and delay are fixed at the burn.** Later change of either does not touch a waiting claim.
@@ -715,9 +754,25 @@ function stakeToken() external view returns (address);
 |---|---|---|
 | `stakeRate` | 10¹⁸ stake units per credit: 1 E3S for 1 credit | at most 2¹²⁸ − 1; 0 turns burning off |
 | `stakeDelay` | 30 days | at most 365 days |
+| `convCap` | 10,000 credits per address and day | at most 2⁶⁴ − 1 µ; 0 = no burns, licensed too |
+| `licStakeDelay`, `licConvCap` | 15 days; 20,000 credits | §6.8 |
 
-**Who sets them.** Operator contract (§7.2), after a two-thirds vote, calls `setStakeParams`; no
-other account can. Values at deployment are constructor arguments.
+**Conversion cap.** Burns of one address within one day (`day` of §1, chain clock; fixed bins,
+not a rolling 24 h) sum to at most `convCap`, licensed `licConvCap`; a burn past it is refused.
+Counted per caller, over all `to`. `convCap` = 0 refuses every burn; `licConvCap` is then
+ignored.
+
+- **Enforced per address, not per person.** The contract sees addresses. Splitting credits over
+  *n* addresses to burn *n* × the cap costs the 10 % transfer burn (§6.5) and gas, once per
+  split. So the cap is a price above the cap, not a wall. A wall per person needs an identity
+  per person: a license (§6.8) is one, but optional.
+- Global cap per day over all addresses would hold against splitting; not taken.
+
+**Who sets them.** Operator contract (§7.2), after a vote of two thirds of all current
+operators, calls `setStakeParams` (rate, delay), `setConvCap` and `setLicensedParams` (§6.8);
+no other account can. Values at deployment are constructor arguments: `constructor(operators, gasReward, stakeRate, stakeDelay, convCap, LicensedParams, grantAmount, grantDaily, grantPerSource)`; the license signer starts at 0, set by vote. Each call is refused if its values together with the
+others' would break a bound of §6.8 (e.g. `stakeDelay` below `licStakeDelay`, `convCap` above
+`licConvCap`): a change in both goes in the order that keeps every bound.
 
 **The token.** E3S: plain ERC-20, `permit` of EIP-2612 and 18 decimals. No decay, transfers burn
 nothing, no owner. Ledger creates it at deployment, sole minter. EIP-712 domain
@@ -730,6 +785,80 @@ locking E3S on the L1, minting a remote E3S on Avalanche's C-Chain, where exchan
 
 Why burning not wrapping, why a delay, why operators set the values:
 [`docs/credit-ledger.md`](../docs/credit-ledger.md) §10.
+
+### 6.8 Licenses
+
+A **license** is bought for one credit address on a web site, for a year or longer, paid
+outside ed3k. It changes values for that address, not rules.
+
+```solidity
+function activateLicense(address account, uint64 until, uint64 serial, bytes calldata sig) external;
+function licenseOf(address account) external view returns (uint64 until, bool revoked);
+function revokeLicense(address account) external;            // the operator contract only
+function clearRevoke(address account) external;              // the operator contract only
+function setLicenseSigner(address signer) external;          // the operator contract only
+function setLicensedParams(LicensedParams calldata p) external;   // the operator contract only
+function licensedParams() external view returns (LicensedParams memory);
+
+struct LicensedParams {
+    uint64 matureAge;       // seconds
+    uint64 matureKib;
+    uint16 matureIssuers;
+    uint64 stakeDelay;      // licStakeDelay, seconds
+    uint64 convCap;         // licConvCap, µ per day
+    uint64 grace;           // licGrace, seconds
+    uint32 daily;           // licenseDaily, activations per day over the chain
+}
+```
+
+- **Signed by the license signer**: one secp256k1 key, set by operator vote (§7.2), held by
+  the selling site. EIP-712, ledger domain (§3), over
+  `License(address account,uint64 until,uint64 serial)`. Anyone may send it, paying the gas;
+  as a rule the selling site does, since a new address has no coin (no gas grant yet, §6.6;
+  `CreditRelay` carries no license, §4.3).
+- `serial` used once, over all accounts. `until` > now, else refused. A later license for the
+  same account replaces `until` if later; one not later is refused. Signer changed → licenses
+  signed by the old key not yet activated are refused; activated ones stay.
+- Activation registers a new account (§6.1): its licensed maturity age runs from then.
+- At most `licenseDaily` *(initial 1,000)* activations per day (`day` of §1, chain clock) over
+  the chain; past it, refused that day. Bounds what a leaked signer key does per day (§13).
+- **Licensed** = `until` > now. Expiry needs no call; values fall back at once, except grace,
+  fixed per idle period (§6.5).
+- `revokeLicense` sets `until` to 0 and `revoked` (chargeback, fraud), after a vote. While
+  `revoked` is set every activation for the account is refused, whatever its serial; only a vote
+  (`clearRevoke`) clears it.
+- `overdrawn` (§6.4) is not lifted by a license.
+
+| Value | Free | Licensed *(initial, operators set)* | Where |
+|---|---|---|---|
+| Maturity age | 30 days | 15 days | §6.3 |
+| Maturity contribution | 1 GiB from 3 mature issuers | 512 MiB from 2 | §6.3 |
+| Stake delay | `stakeDelay` | `licStakeDelay`, 15 days | §6.7 |
+| Conversion cap per day | `convCap` | `licConvCap`, 2 × | §6.7 |
+| Decay grace | 3 days | `licGrace`, 14 days | §6.5 |
+| Weekly mint limits | 100 GiB / 10 GiB | same | §6.3 |
+
+- Bounds: licensed age, contribution, issuers at most the free value and at least the floors
+  7 days, 256 MiB, 2 issuers; `licStakeDelay` at most `stakeDelay` (0 allowed: no delay);
+  `licConvCap` at least `convCap`; `licGrace` 3 to 30 days; `licenseDaily` any (0 = no
+  activations). Kept in both directions: `setStakeParams`, `setConvCap` and `setLicensedParams` are refused
+  when the result would break one (§6.7).
+- **Weekly mint limits stay** for licensed issuers: two licensed addresses signing for each
+  other mint no more a week than two mature free ones. A license buys time, not volume.
+- Value read at use: maturity at settlement, delay at the burn (fixed for that claim, as the
+  rate), grace when `lastActive` is set (fixed for that idle period, §6.5).
+
+**Badge.** A node MAY show peers its license: credit key signs EIP-712, ledger domain (§3),
+`Badge(bytes16 node,uint64 until)`: `node` = its node ID (16 B, `Protocol.md` §6.1), `until`
+(unix seconds) ≤ its license's `until`. The peer MUST check the signature, that `node` is the
+node ID of the connection it came on and `until` > now, and reads `licenseOf`. Publicly
+links node ID and credit address, which §2 keeps apart: opt-in, never sent by default; a badge
+shown stays a proof of that link after `until`. Where it
+travels (profile, room, market) is for those extensions.
+
+**Outside this spec:** what the selling site gives besides (names in a zone it runs,
+services of its own nodes). The protocol treats a licensed node like any other: no queue
+place, bid or slot depends on a license.
 
 ## 7. The chain and the RPC
 
@@ -751,12 +880,17 @@ when it has them. Test vectors use a test domain: chain ID 31337 and contract ad
 
 - An **Avalanche L1** running the EVM (Subnet-EVM), own validators.
 - **Validators are operators**, admitted by vote: an operator contract owns the L1's validator
-  manager; two thirds of operators add or remove one. No stake, no project key after genesis. An
-  operator runs a validator and SHOULD run a public RPC endpoint.
+  manager; two thirds of all current operators add or remove one. No stake, no project key
+  after genesis with power over rules; the license signer (§6.8) only signs licenses and is set
+  and replaced by vote. An operator runs a validator and SHOULD run a public RPC endpoint.
 - **Gas**: static price 1 wei, the lowest the chain accepts.
 - **Only the operator contract may deploy contracts**, so the chain carries only the ledger, its
   stake token (§6.7), the operator contract and the bridge's home contract.
-- Operator contract sets the stake token parameters (§6.7).
+- Operator contract sets the stake token parameters and conversion cap (§6.7), the license
+  signer and licensed parameters, revokes and clears revokes (§6.8), the gas grant (§6.6). Each
+  after a vote of two thirds of all current operators.
+- **Joining is by vote only.** No node becomes an operator without two thirds of all current
+  operators.
 - Ledger contract is the one account allowed to mint the native coin (§6.6).
 - An accepted block is final. Clients read at tag `latest`.
 
@@ -771,7 +905,7 @@ JSON-RPC (`https://<host>/ext/bc/<blockchain ID>/rpc`).
 |---|---|
 | Is this the right chain | `eth_chainId` |
 | Balance, `overdrawn`, maturity, what is settled, holds (views below); own coin | `eth_call`, `eth_getBalance` |
-| Send `settle`, `hold`, `holdFor`, `release`, `sweep`, `transfer`, `poke`, `burnForStake`, `claimStake` | `eth_getTransactionCount`, `eth_estimateGas`, `eth_sendRawTransaction` |
+| Send `settle`, `hold`, `holdFor`, `release`, `sweep`, `transfer`, `poke`, `burnForStake`, `claimStake`, `activateLicense` | `eth_getTransactionCount`, `eth_estimateGas`, `eth_sendRawTransaction` |
 | Outcome; a burn's `id`, from its `StakeBurned` log | `eth_getTransactionReceipt` |
 
 Views this document relies on, as in the source:
@@ -791,6 +925,12 @@ function stakeRate() external view returns (uint128);                           
 function stakeDelay() external view returns (uint64);                                 // §6.7
 function stakeToken() external view returns (address);                                // §6.7
 function nextClaimId() external view returns (uint256);                               // §6.7, id of the next burn
+function convCap() external view returns (uint64);                                    // §6.7
+function burnedToday(address account) external view returns (uint64);                 // §6.7
+function licenseOf(address account) external view returns (uint64 until, bool revoked);  // §6.8
+function licensedParams() external view returns (LicensedParams memory);             // §6.8
+function gasGrant() external view returns (uint256 amount, uint32 daily, uint32 perSource);  // §6.6
+function granted(address account) external view returns (bool);                      // §6.6
 
 struct AccountView {        // the account of §6.1 with decay applied as of now
     uint256 earned;
@@ -847,6 +987,9 @@ no root is mature by that rule; the call does not fail, `settle` goes on.
 | Farming credits to burn for E3S | farming pays in a token with a market price | limits of §6.3, decay up to the burn, delay of §6.7; **the limits now guard a token with a price** (§13) |
 | Burn, then move credits away before the claim | none | credits gone at the burn |
 | Operators change rate or delay | later burns get more/less, or wait longer | never a waiting claim; delay at most 365 days (§6.7) |
+| License signer key leaks | licensed addresses for anyone: mature sooner, each minting up to the weekly limit | `licenseDaily` activations a day; licensed maturity floors 7 days, 256 MiB from 2 mature issuers (§6.8); vote replaces the signer, revokes one by one (§13) |
+| Licensed addresses buy maturity for a group | faster colluding growth | license price per key; floors above; weekly limits stay (§6.8) |
+| One key farms gas grants | coin for block filling, honest new addresses wait | `gasGrantPerSource` per issuer or sender and day, `gasGrantDaily` (§6.6) |
 
 ## 9. What others learn
 
@@ -950,39 +1093,41 @@ credits off under its anonymous key.
 | Transactions of a bidder | one `hold` per uploader bid at, every 3 h while bidding; none if its holds are relayed |
 | Ledger state | one entry per settled (issuer, holder, day), one per (issuer, week) and one per (issuer, holder, week) that minted, one per (payer, payee) that placed a hold and one per (payer, payee) that used `holdFor`, kept for good; one per burn until claimed |
 
-Gas **measured** 2026-10-18: solc 0.8.37, optimizer on (200 runs), EVM cancun, one transaction
+Gas **measured** 2026-11-28 (first 2026-10-18; licenses, conversion cap and gas grant added):
+solc 0.8.37, optimizer on (200 runs), EVM cancun, one transaction
 per call, receipt `gasUsed` (21,000 and calldata included, after refunds), with
 [`tests/contracts/gas/measure.py`](../tests/contracts/gas/measure.py). Native minter was a stub,
 so on a real chain a reward-paying call adds the minter's own cost: about 30,000 per
 `mintNativeCoin`, two per reward unless caller is the holder. Where the precompile refuses
-(ledger not allowed to mint), each such call burns its 60,000 gas cap. Chain size after a year
+(ledger not allowed to mint), each such call burns its 60,000 gas cap. Gas grant off in the rows
+below; each grant adds about 27,900 plus one `mintNativeCoin`. Chain size after a year
 **not measured**.
 
 | Call | Gas |
 |---|---|
-| `settle`, first receipt of a pair and day, two new accounts | 244,000 |
-| `settle`, first receipt of a pair and day, accounts and weeks known | 113,800 |
-| `settle`, first of a pair and week / of a pair and issuer week | 130,900 / 148,000 |
-| `settle`, later receipt of the same pair and day (no reward) | 91,900 |
-| `settle`, each further later receipt in the same call: same pair and day / another holder | 30,000 / 53,200 |
-| `settle`, each further first receipt of a pair and day in the same call, another holder (with its reward) | 72,700 |
-| `settle`, later receipt that takes / that also uses a hold up | 81,400 / 87,900 |
-| `hold`, first for a payee / for a further payee | 75,900 / 58,900 |
-| `hold`, renewal; one that writes back a step of decay | 36,500–38,900; 52,500 |
-| `holdFor`, first for (payer, payee) / later | 105,500 / 48,700 |
-| `release` / `sweep` | 29,900 / 28,300 |
-| `transfer` to an account / to a new address | 54,900 / 92,200 |
-| `transfer`, decay written back on one side / both | 63,300 / 71,000 |
-| `transferFrom`, finite / unlimited allowance | 60,800 / 57,600 |
-| `poke` | 29,900–43,800 |
+| `settle`, first receipt of a pair and day, two new accounts | 272,500 |
+| `settle`, first receipt of a pair and day, accounts and weeks known | 125,100 |
+| `settle`, first of a pair and week / of a pair and issuer week | 142,200 / 159,300 |
+| `settle`, later receipt of the same pair and day (no reward) | 97,500 |
+| `settle`, each further later receipt in the same call: same pair and day / another holder | 31,700 / 54,900 |
+| `settle`, each further first receipt of a pair and day in the same call, another holder (with its reward) | 80,000 |
+| `settle`, later receipt that takes / that also uses a hold up | 87,300 / 93,800 |
+| `hold`, first for a payee / for a further payee | 75,900 / 58,800 |
+| `hold`, renewal; one that writes back a step of decay | 38,600–41,700; 54,600 |
+| `holdFor`, first for (payer, payee) / later | 105,600 / 51,500 |
+| `release` / `sweep` | 29,800 / 28,300 |
+| `transfer` to an account / to a new address | 57,300 / 96,700 |
+| `transfer`, decay written back on one side / both | 70,000 / 77,600 |
+| `transferFrom`, finite / unlimited allowance | 63,200 / 60,100 |
+| `poke` | 32,100–46,000 |
 
 Stake token (§6.7), measured the same way 2026-10-27 (Foundry 1.8.6):
 
 | Call | Gas |
 |---|---|
-| `burnForStake` | 96,500 |
+| `burnForStake` (with the conversion cap, 2026-11-28) | 105,300 |
 | `claimStake`, first E3S of the address / to a holder of E3S | 73,800 / 39,600 |
-| `setStakeParams`, through the operator contract | 31,900 |
+| `setStakeParams`, through the operator contract (bound check, 2026-11-28) | 34,100 |
 | E3S `transfer` to a new address / to a holder | 51,200 / 34,100 |
 
 No hold call earns a reward (§6.6). A bidder pays holds with coin earned settling receipts as
@@ -1026,7 +1171,7 @@ On the stake token (§6.7):
 | Rate read at the claim | operators can react during the delay | burner does not know what it gets |
 | **Set by the operator contract** (chosen) | no new key; same vote that admits validators | two thirds of operators set the price of conversion |
 | Fixed at deployment | nobody can change them | a wrong rate stays for good; contract not replaceable without a new ledger |
-| An admin key | simplest | a project key after genesis, which [`docs/credit-ledger.md`](../docs/credit-ledger.md) §3 avoids |
+| An admin key | simplest | a project key after genesis over rules, which [`docs/credit-ledger.md`](../docs/credit-ledger.md) §3 avoids; the license signer (§6.8) only signs licenses |
 | **Bridge to the C-Chain** (chosen) | existing exchanges and liquidity | a bridge to deploy and trust |
 | An exchange on the L1, deployed by the operators | no bridge | liquidity apart from every other market; operators run it |
 
@@ -1035,7 +1180,10 @@ On the stake token (§6.7):
 - **A group of colluding keys grows without a bound.** Three mature keys can sign the 1 GiB
   contribution for any number of new keys, each minting up to 100 GiB a week after 30 days. Pair
   limit slows (a new key needs 10 GiB a week from each of 10 others to use its week), does not
-  stop it. A sponsoring cap (§12) would; not taken.
+  stop it. A sponsoring cap (§12) would; not taken. Licenses (§6.8) make it cheaper: a licensed
+  key matures after 15 days and 512 MiB from 2 mature issuers *(initial; floors 7 days,
+  256 MiB from 2)*, then counts as mature issuer for the next keys; the price is a license per
+  key.
 - **Every number of §6.3** needs simulation against a Sybil model: age, contribution, weekly
   limit, pair limit. So does the gas reward of §6.6, which must not pay for filling blocks.
 - **Bootstrap.** Initially only operators are mature; maturity spreads only as fast as operators
@@ -1068,3 +1216,17 @@ On the stake token (§6.7):
   growth of colluding keys (above) is paid. Simulation more urgent.
 - **The rate.** How operators set it, from what data, how often: not designed. 1:1 and 30 days
   are initial.
+- **Permissionless operators.** An Avalanche L1 can let anyone stake for a validator seat
+  (proof-of-stake validator manager), e.g. with E3S. Then the operator vote over the values of
+  §6.7 and §6.8 needs another form. Not taken.
+- **A license is an identity.** Payment at the site ties a person to a credit address; the site
+  learns it, the chain shows the license. A license holder SHOULD use a credit address apart from
+  any hidden session (§9.1).
+- **License signer is a hot key.** Leak = licenses for anyone until the vote replaces it;
+  licenses then activated stay until revoked one by one. Bound: `licenseDaily` *(initial
+  1,000)* new licensed addresses a day, each mature only after the licensed floors (7 days,
+  256 MiB from 2 mature issuers), then minting up to the weekly limit (100 GiB) like any mature
+  key, burnable for E3S. Not bounded: the sum over the days until the vote.
+- **Conversion cap per address** is a price for a splitter, not a bound (§6.7).
+- **Gas grant** per new address (§6.6) is bounded per day and per issuer or sender, not per
+  person: a group of mature keys takes up to `gasGrantPerSource` each a day.

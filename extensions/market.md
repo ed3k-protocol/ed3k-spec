@@ -1,6 +1,6 @@
 # Extension: market (`market`)
 
-**Status:** draft 0.8 (2026-11-28, audited seven times). Not implemented. Optional in wire version 1.
+**Status:** draft 0.10 (2026-11-28, audited nine times). Not implemented. Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §13; [`file-set.md`](file-set.md) §5; [`pubsub.md`](pubsub.md) §1; [`mail.md`](mail.md) §3; [`friend.md`](friend.md) §2; [`name.md`](name.md). § = this document unless a document is named.
 **Capability:** bit 21, `MARKET`. Message types 46 and 47. Three file formats. One `TopicType`. Mail payload type `market`.
 **Test vectors:** [`tests/vectors-v1.md`](../tests/vectors-v1.md), *Market*.
@@ -39,7 +39,10 @@ chain needs. Mapping from OpenBazaar: [`docs/openbazaar-comparison.md`](../docs/
   node dropped from `nodes` stops acting with the next head. Proven by the handshake (T1) plus
   that profile.
 - Rating key: one-off Ed25519 key per ordered item (§6).
-- Chain keys (escrow): per coin, per order, in `chain` bytes; ed3k doesn't derive them.
+- Chain keys (escrow): per coin, per order, in `chain` bytes; ed3k doesn't derive them. Base
+  of the vendor's and the moderator's per coin in their profiles (`CoinChain`, §2.2): a buyer
+  paying `OFFLINE` or `MODERATED` has nothing else from them before paying. Per-order keys
+  follow from that base and `Order.seed`, never the order id alone (§5).
 
 ## 2. Store
 
@@ -52,7 +55,7 @@ Changing file set ([`file-set.md`](file-set.md) §5.1), signed by the store key,
 |---|---|
 | `profile.ed3kprf` | profile (§2.2), exactly one |
 | `listings/<slug>.ed3klst` | one listing per file (§2.3) |
-| `ratings/<order id hex>-<item index>.ed3krat` | ratings received (§6); index decimal, no leading zero |
+| `ratings/<order id hex>-<item index>.ed3krat` | ratings received (§6); order id lower-case hex, index decimal, no leading zero |
 
 Other paths allowed, ignored by this document (images, a second set for posts, …). Images
 referenced by root from the documents, MAY be members of the set.
@@ -93,6 +96,12 @@ message Profile {
   repeated string contact = 12;  // free-form contact lines, each at most 256 B, at most 8
   bool   nsfw = 13;
   uint64 updated = 14;        // Unix time in seconds
+  repeated CoinChain chain = 15;  // vendor's escrow key base per coin (OFFLINE, MODERATED); one per coin
+}
+
+message CoinChain {
+  string coin = 1;            // ticker (§5)
+  bytes  chain = 2;           // coin-specific: public key or base the per-order escrow keys follow from (§5)
 }
 
 message MailBox {
@@ -106,6 +115,7 @@ message Moderator {
   Price  fee_fixed = 3;       // optional
   uint32 fee_permille = 4;    // of the disputed amount
   repeated string coins = 5;  // coins it moderates
+  repeated CoinChain chain = 6;  // moderator's escrow key base per coin; one per entry of `coins`
 }
 ```
 
@@ -378,6 +388,7 @@ message Order {
   string link = 11;           // optional open friend link of the buyer's node
   uint64 issued = 12;         // = ORDER section's time
   Price  total = 13;          // as the buyer computed it
+  bytes  seed = 14;           // 32 B random, OFFLINE and MODERATED: per-order escrow keys follow from it (§5); else empty
 }
 
 message Item {
@@ -412,7 +423,7 @@ message RatingKeySig { repeated Signature sigs = 1; }   // per Protocol.md §10.
 message Delivery {
   string carrier = 1;
   string tracking = 2;
-  MailFile file = 3;          // DIGITAL: sealed file, mail.md §3.3
+  MailFile file = 3;          // DIGITAL: sealed file, mail.md §3.3; `type` = `blob`
   string text = 4;            // SERVICE / CRYPTO: what was done or sent
 }
 
@@ -441,14 +452,21 @@ unless:
   listing quoted by an item; `quantity` ≥ 1; `choice` one index per option, each within its
   values; `shipping` names a `Shipping`/`Service` of that listing (`PHYSICAL`), else empty;
 - `rating_key` 32 B, distinct across items;
-- `method` set; `coin` accepted by every listing (`coins`, else the profile's);
+- `method` set; `coin` in `coins` of every listing; a listing with empty `coins`: vendor only,
+  when it first takes the `ORDER`, checks its current profile's `coins`;
 - `MODERATED`: `moderator` 32 B, in `moderators` of *every* listing quoted; else empty.
   Vendor only, when it first takes the `ORDER`: `coin` in `Moderator.coins` of the moderator's
-  current profile (§1). A moderator on a dispute skips this: being listed was its consent.
+  current profile (§1). A moderator on a dispute skips both profile checks: the vendor's
+  `CONFIRM` and being listed were consent.
+- `seed` 32 B for `OFFLINE` and `MODERATED`, else empty.
 
 Vendor's further checks (stock, coupons, `total`, a quoted listing's `seq` below its current one
 for (key, `slug`)) are its own; it answers with `REJECT`. `CONFIRM` binds it to the listings
 quoted; a moderator judges by them.
+A `Delivery.file` ([`mail.md`](mail.md) §3.3) is shared by the vendor until the buyer's mail
+ack for it (mail.md §3.2) or the chain's end, at most 9 days *(initial)* after its `FULFILL`'s
+`time`, whether the `FULFILL` went online or by mail: a `MarketAck` comes before the download
+and doesn't end it.
 `FULFILL` with `rating_sigs` not one per item (first `FULFILL`) or not empty (later ones), or an
 entry not valid under `Order.vendor` (§6 layout, `Protocol.md` §10.7 rules), is refused.
 
@@ -458,13 +476,17 @@ Coin = its ticker: upper-case ASCII `A`–`Z`, `0`–`9`, 1–16 B, compared byt
 ignored (in `coins`, `Moderator.coins`, directory names, `Order.coin`).
 
 Out of ed3k. Per coin a document outside this one (*informative*: OpenBazaar's escrow) fixes
-what the `chain` bytes hold:
+what the `chain` bytes hold, and how per-order keys follow from `CoinChain.chain` and
+`Order.seed`. Keys used end up in `Payment.chain` (scripts), so a later profile change alters no
+order. Not from the order id: it is public (§6), so anyone could derive a rated order's keys from
+the profile, find them on chain and tie the rating to the payment. `seed` travels only in the
+sealed `ORDER`.
 
 | `PayMethod` | Money | ed3k carries |
 |---|---|---|
 | `DIRECT` | buyer pays vendor's address in `Confirm` | address, txid |
-| `OFFLINE` | buyer pays a 1-of-2 address (buyer, vendor) while vendor offline | both keys, signatures |
-| `MODERATED` | 2-of-3 (buyer, vendor, moderator), vendor alone after the escrow time (§4.2, timelock) | keys, signatures of release, resolution |
+| `OFFLINE` | buyer pays a 1-of-2 address (buyer, vendor) while vendor offline; vendor's key from its profile's `chain` | both keys, signatures |
+| `MODERATED` | 2-of-3 (buyer, vendor, moderator), vendor alone after the escrow time (§4.2, timelock); moderator's key from `Moderator.chain` | keys, signatures of release, resolution |
 
 - A node MUST NOT move money on a section alone: it checks the chain.
 - Credits ([`credit.md`](credit.md)) are no price unit for goods: a transfer burns 10 %, an
@@ -544,4 +566,11 @@ per (order, index): highest `issued` wins, a tie → the rating file lower in by
 - Self-ratings: a vendor can order from itself under other keys and fulfil; a rating proves an
   order went through the chain, not a sale. Readers weigh by local means (buyer keys, coin
   payments shown).
+- Non-delivery can't be rated: rating keys are signed in `FULFILL` only, so a vendor paid
+  and never fulfilling gets no rating, even when a `RESOLUTION` goes against it. A moderator
+  signing the rating keys in `RESOLUTION` would close it.
+- A store's ratings are bounded by its set's manifest (65,536 files or 4 MiB, file-set.md):
+  some 35,000 ratings. Which to drop beyond: vendor's choice, as any rating it drops.
+- License badge ([`credit.md`](credit.md) §6.8): no field in `Profile` yet; a store showing one
+  links its credit address to its store key.
 - All numbers are first values.

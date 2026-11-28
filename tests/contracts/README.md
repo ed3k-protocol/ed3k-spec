@@ -5,6 +5,7 @@ token it creates, [`contracts/StakeToken.sol`](../../contracts/StakeToken.sol)
 ([`extensions/credit.md`](../../extensions/credit.md) §6): unit tests, fuzz tests, invariants,
 and the regression tests of the 2026-10-18 audit. The contracts are tested in place, not copied.
 The stake token's tests are in `test/Stake.t.sol`.
+Licenses, conversion cap and gas grant (§6.6–§6.8) are in `test/License.t.sol`.
 
 ## Setup
 

@@ -3,7 +3,8 @@
 
 Run from the forge project root:  python3 -I gas/measure.py
 Starts anvil itself on port 8547 (ANVIL_PORT), deploys MockOperators + CreditLedger (gasReward 1e15,
-stake rate 1e18, stake delay 30 days),
+stake rate 1e18, stake delay 30 days, the other values initial, but licensed stake delay 0 and the gas
+grant off, so rows stay comparable; one row at the end with the grant on),
 puts a no-op (STOP) at the native minter address (its gas cap is still checked), and prints receipt gasUsed (incl. 21,000
 and calldata, after refunds).
 """
@@ -18,6 +19,13 @@ MN = "test test test test test test test test test test test junk"
 MINTER = "0x0200000000000000000000000000000000000001"
 RECEIPT_T = "(address,address,uint32,uint64,uint64)"
 DAY = 86400
+U = 10**6
+# constructor arguments after gasReward: stake rate, delay, convCap, licensed values, grant amount/daily/perSource
+LIC = f"(1296000,524288,2,0,{20_000 * U},1209600,1000)"
+
+
+def ledger_args(ops, reward, grant=0):
+    return [ops, str(reward), str(10**18), str(30 * DAY), str(10_000 * U), LIC, str(grant), "10000", "4"]
 
 
 def sh(*args, check=True):
@@ -103,7 +111,7 @@ def run():
     ops = json.loads(sh(FORGE, "create", "--rpc-url", RPC, "--private-key", dep, "--broadcast", "--json",
                         "test/Base.sol:MockOperators"))["deployedTo"]
     L = json.loads(sh(FORGE, "create", "--rpc-url", RPC, "--private-key", dep, "--broadcast", "--json",
-                      "../../contracts/CreditLedger.sol:CreditLedger", "--constructor-args", ops, str(10**15), str(10**18), str(30 * DAY)))["deployedTo"]
+                      "../../contracts/CreditLedger.sol:CreditLedger", "--constructor-args", *ledger_args(ops, 10**15)))["deployedTo"]
     rpc("anvil_setCode", MINTER, "0x00")  # no-op minter: measures the call overhead only
     ROOTK = K[19]
     ROOTA = A[19]
@@ -298,12 +306,17 @@ def run():
     rec("settle: first receipt of pair+day, pair-week known, mints < 1 credit (no reward call)",
         settle([(ROOTK, H1, D8, 512, 0)]))
     L0 = json.loads(sh(FORGE, "create", "--rpc-url", RPC, "--private-key", dep, "--broadcast", "--json",
-                       "../../contracts/CreditLedger.sol:CreditLedger", "--constructor-args", ops, "0", str(10**18), str(30 * DAY)))["deployedTo"]
+                       "../../contracts/CreditLedger.sol:CreditLedger", "--constructor-args", *ledger_args(ops, 0)))["deployedTo"]
     nonlocal_L[0] = L0
     settled.clear()
     rec("gasReward=0: first receipt of pair+day, 2 new accounts", settle([(ROOTK, H1, D8, 4 * CR, 0)]))
     rec("gasReward=0: later receipt same pair+day", settle([(ROOTK, H1, D8, 4 * CR, 0)]))
     rec("gasReward=0: later receipt same pair+day (again)", settle([(ROOTK, H1, D8, 4 * CR, 0)]))
+    L2 = json.loads(sh(FORGE, "create", "--rpc-url", RPC, "--private-key", dep, "--broadcast", "--json",
+                       "../../contracts/CreditLedger.sol:CreditLedger", "--constructor-args", *ledger_args(ops, 0, 10**16)))["deployedTo"]
+    nonlocal_L[0] = L2
+    settled.clear()
+    rec("gasReward=0, grant on: first receipt of pair+day, 2 new accounts (2 grants)", settle([(ROOTK, H1, D8, 4 * CR, 0)]))
 
 
 if __name__ == "__main__":
