@@ -1,6 +1,6 @@
 # Extension: market (`market`)
 
-**Status:** draft 0.7 (2026-11-28, audited six times). Not implemented. Optional in wire version 1.
+**Status:** draft 0.8 (2026-11-28, audited seven times). Not implemented. Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §13; [`file-set.md`](file-set.md) §5; [`pubsub.md`](pubsub.md) §1; [`mail.md`](mail.md) §3; [`friend.md`](friend.md) §2; [`name.md`](name.md). § = this document unless a document is named.
 **Capability:** bit 21, `MARKET`. Message types 46 and 47. Three file formats. One `TopicType`. Mail payload type `market`.
 **Test vectors:** [`tests/vectors-v1.md`](../tests/vectors-v1.md), *Market*.
@@ -52,7 +52,7 @@ Changing file set ([`file-set.md`](file-set.md) §5.1), signed by the store key,
 |---|---|
 | `profile.ed3kprf` | profile (§2.2), exactly one |
 | `listings/<slug>.ed3klst` | one listing per file (§2.3) |
-| `ratings/<order id hex>-<item index>.ed3krat` | ratings received (§6) |
+| `ratings/<order id hex>-<item index>.ed3krat` | ratings received (§6); index decimal, no leading zero |
 
 Other paths allowed, ignored by this document (images, a second set for posts, …). Images
 referenced by root from the documents, MAY be members of the set.
@@ -204,7 +204,7 @@ DIRECTORY = 4;                // key = 32 zero bytes, id = UTF-8 directory name;
   coin it moderates. Spreads the directory over targets; each still a target that unsigned
   `SUB` records can fill (pubsub.md §5 limits).
 - Client searches `SUB` there, dials, asks `Market{who}`, gets the store keys the node acts
-  for (`MarketAck.stores`), reads their profiles; keeps those with `moderator`.
+  for (`MarketAck.stores`), reads their profiles; keeps those with `moderator` whose `nodes` lists the answering node (§1).
 - A moderator reached only through paths ([`hops.md`](hops.md)) stores an `ANON` record there
   instead, as any hidden subscriber ([`pubsub.md`](pubsub.md) §5); a client setting `ANON`
   searches those too and dials through the gates. Also found through `Listing.moderators` of
@@ -264,12 +264,13 @@ message MarketAck {           // type 47, answer
   `resend` only tells `head`.
 - By mail a `resend` is answered by a mailed `Market` whose `sections` are those the
   `MarketAck` would carry, `head` set.
-- Sent uncompressed (`Protocol.md` §5.3): `Market` carries secrets (`Delivery.file.key`,
+- `Market` and `MarketAck` sent uncompressed (`Protocol.md` §5.3): both carry secrets (`Delivery.file.key`,
   `ship_to`, `chain` signatures) next to text the other party chose.
-- Frame ≤ 1 MiB (`Protocol.md` §5.2). Serialised `Section` ≤ 64 KiB *(initial)*, `ORDER`
+- Frame ≤ 1 MiB (`Protocol.md` §5.2). Serialised `Section` ≤ 56 KiB *(initial)*, `ORDER`
   ≤ 576 KiB (`Order.listings` together ≤ 512 KiB); larger → `error`, nothing appended. So
   every section fits a frame alone; a `Market` carries as many as fit. `resend` answer longer than a frame: asker asks again with `skip` raised. By mail ≤ 64
-  parts, larger → `MailFile` ([`mail.md`](mail.md) §3.3). An `ORDER` quoting whole listings
+  parts (≈ 58 KiB, a section other than `ORDER` always fits one mail; several go in several
+  mails), larger → `MailFile` ([`mail.md`](mail.md) §3.3). An `ORDER` quoting whole listings
   mostly is larger: buyer stays online until the vendor has fetched it, or orders online.
 
 ### 4.2 The contract
@@ -301,12 +302,12 @@ prev     = 32 zero bytes for ORDER; order id for the section after ORDER;
 ```
 
 - One chain per order, at most 64 *(initial)* sections, at most 8 *(initial)* of them `FULFILL`:
-  a vendor can't fill the chain so a `DISPUTE` no longer fits. `prev` binds each section, signer
+  a vendor can't fill the chain so a `DISPUTE` no longer fits; the 64 bound `DISPUTE_UPDATE`. `prev` binds each section, signer
   included, to all before. **Buyer** = `key` of `ORDER`; **vendor** = `Order.vendor`;
   **moderator** = `Order.moderator`.
-- `ORDER`'s `time` = `Order.issued`, within 1 h *(initial)* of the vendor's clock when the
-  vendor first takes it; a moderator checks it against the next section's `time` (at most 1 h
-  apart). Every later `time` ≥ the `time` before it and ≤ receiver's clock + 1 h *(initial)*.
+- `ORDER`'s `time` = `Order.issued`; when the vendor first takes it, ≤ its clock + 1 h *(initial)*,
+  and ≥ its clock − 1 h online, or within 1 h *(initial)* of `MailHead.sent` by mail (mail.md §2
+  bounds `sent`). A moderator checks only the order of `time`s. Every later `time` ≥ the `time` before it and ≤ receiver's clock + 1 h *(initial)*.
 - Receiver appends a section only when: signature valid (`Protocol.md` §10.7 rules), `key` is
   the party the kind allows (table §4.3), kind allowed after the state before it for the order's
   `method`, `time` as above, `prev` = chain hash of a held section (order id for the second).
@@ -354,7 +355,7 @@ Allowed after the state; D = `DIRECT`, O = `OFFLINE`, M = `MODERATED`, none name
 | `REFUND` | vendor | `PAYMENT` (D, M); `CONFIRM` (O); `FULFILL` | `Payment`; *end* |
 | `FINALIZED` | vendor | `FULFILL`, `DISPUTE`, `DISPUTE_UPDATE`, `RESOLUTION` (M only), `time` ≥ escrow time over | `Payment`; *end* |
 | `DISPUTE` | buyer or vendor | `PAYMENT`, `FULFILL` (M only), `time` < escrow time over | `MarketNote` |
-| `DISPUTE_UPDATE` | moderator | `DISPUTE` | `MarketNote`: moderator has both chains |
+| `DISPUTE_UPDATE` | moderator | `DISPUTE`, `DISPUTE_UPDATE` | `MarketNote`: moderator has both chains |
 | `RESOLUTION` | moderator | `DISPUTE`, `DISPUTE_UPDATE` | `Resolution` |
 | `ACCEPT` | buyer or vendor | `RESOLUTION`, `time` < escrow time over | `Payment` (release signatures); *end*: one party's and the moderator's signatures release the 2-of-3 (§5); after the escrow time the vendor claims alone (`FINALIZED`) |
 
@@ -416,7 +417,7 @@ message Delivery {
 }
 
 message Complete {
-  repeated bytes ratings = 1; // whole rating files (§6), one per Item the buyer rates; section ≤ 64 KiB (§4.1)
+  repeated bytes ratings = 1; // whole rating files (§6), one per Item the buyer rates; section ≤ 56 KiB (§4.1)
   bytes  chain = 2;           // buyer's release signatures
 }
 
@@ -441,14 +442,20 @@ unless:
   values; `shipping` names a `Shipping`/`Service` of that listing (`PHYSICAL`), else empty;
 - `rating_key` 32 B, distinct across items;
 - `method` set; `coin` accepted by every listing (`coins`, else the profile's);
-- `MODERATED`: `moderator` 32 B, in `moderators` of *every* listing quoted, `coin` in
-  `Moderator.coins` of the moderator's current profile (§1); else empty.
+- `MODERATED`: `moderator` 32 B, in `moderators` of *every* listing quoted; else empty.
+  Vendor only, when it first takes the `ORDER`: `coin` in `Moderator.coins` of the moderator's
+  current profile (§1). A moderator on a dispute skips this: being listed was its consent.
 
-Vendor's further checks (stock, coupons, `total`) are its own; it answers with `REJECT`.
-`FULFILL` with `rating_sigs` not one per item (first `FULFILL`) or not empty (later ones) is
-refused.
+Vendor's further checks (stock, coupons, `total`, a quoted listing's `seq` below its current one
+for (key, `slug`)) are its own; it answers with `REJECT`. `CONFIRM` binds it to the listings
+quoted; a moderator judges by them.
+`FULFILL` with `rating_sigs` not one per item (first `FULFILL`) or not empty (later ones), or an
+entry not valid under `Order.vendor` (§6 layout, `Protocol.md` §10.7 rules), is refused.
 
 ## 5. Payment
+
+Coin = its ticker: upper-case ASCII `A`–`Z`, `0`–`9`, 1–16 B, compared bytewise; other entries
+ignored (in `coins`, `Moderator.coins`, directory names, `Order.coin`).
 
 Out of ed3k. Per coin a document outside this one (*informative*: OpenBazaar's escrow) fixes
 what the `chain` bytes hold:
@@ -475,9 +482,9 @@ what the `chain` bytes hold:
 
   Only buyers of a paid and fulfilled order hold a signed rating key.
 - Rating file: `MarketDoc` with magic `ed3krat` 0x01, `key` = rating key, body `Rating`.
-- Buyer sends ratings in `COMPLETE`, as many as fit its 64 KiB (§4.1); the rest only in its own
+- Buyer sends ratings in `COMPLETE`, as many as fit its 56 KiB (§4.1); the rest only in its own
   store set. Vendor adds them to `ratings/` of its store set. Buyer MAY
-  also keep them in its own store set: vendor can drop bad ratings from its own set, not from
+  also keep them in its own store set, same path: vendor can drop bad ratings from its own set, not from
   others'.
 
 ```protobuf

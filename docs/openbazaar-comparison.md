@@ -62,7 +62,7 @@ ed3k ([`mail.md`](../extensions/mail.md)):
 | Republish | every 12 h, 30 days | same bytes every 12 h, ≤ 8 days |
 
 Why buckets: a per-recipient target tells storing nodes who gets mail. Why data in records:
-no always-on hosts, no second fetch protocol; cost is 1 KiB granularity and a 57 KiB cap,
+no always-on hosts, no second fetch protocol; cost is 1 KiB granularity and a 58 KiB cap,
 enough for most orders; larger ones go as a sealed file (`MailFile`).
 
 ## 4. Changes made to ed3k

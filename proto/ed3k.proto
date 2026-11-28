@@ -1445,7 +1445,7 @@ message Delivery {
 }
 
 message Complete {
-  repeated bytes ratings = 1; // whole rating files (market.md §6), one per Item the buyer rates; section ≤ 64 KiB (market.md §4.1)
+  repeated bytes ratings = 1; // whole rating files (market.md §6), one per Item the buyer rates; section ≤ 56 KiB (market.md §4.1)
   bytes  chain = 2;           // buyer's release signatures
 }
 

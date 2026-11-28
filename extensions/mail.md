@@ -1,6 +1,6 @@
 # Extension: offline messages (`mail`)
 
-**Status:** draft 0.7 (2026-11-28, audited six times). Not implemented. Optional in wire version 1.
+**Status:** draft 0.8 (2026-11-28, audited seven times). Not implemented. Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.1, §10.3, §13.1, §13.2; [`friend.md`](friend.md) §1; [`chat.md`](chat.md). § = that document unless this one is named; "§n here" = this document.
 **Capability:** none. Record kind 16 `MAIL`. One field in `Store`, two in `KadAnswer`; `mb` in `ed3k:friend` links.
 **Required of every `ROUTER`:** storing and returning the record kind `MAIL` (§4 here). The rest is optional.
@@ -15,7 +15,7 @@ online and fetches it.
   watching the target, sees that *someone* in the bucket got mail, not who. A recipient fetches
   the whole bucket and opens what it can.
 - **Large messages are split.** One record holds ≤ 962 B of message; a message spans up to 64
-  records (≈ 57 KiB). Larger payloads go into a sealed file whose root and key travel by mail
+  records (≈ 58 KiB). Larger payloads go into a sealed file whose root and key travel by mail
   (§3.3 here).
 - **Records look alike.** Every record is exactly 1,024 bytes, sealed to a one-off X25519 key,
   stored one per `Store` at random times: a storing node can't tell part from part by content.
@@ -29,7 +29,7 @@ holds a mailbox ([`docs/openbazaar-comparison.md`](../docs/openbazaar-comparison
 ## 1. Mailbox
 
 Mailbox = an Ed25519 key whose private key the recipient holds (node key, or a key of its own
-like a store key, [`market.md`](market.md) §2) and a bucket width `b`, 0 to 16.
+like a store key, [`market.md`](market.md) §1) and a bucket width `b`, 0 to 16.
 
 ```
 box    = H("ed3k v1 mail box", key)[0..2)                                   16 bits, big-endian
@@ -109,7 +109,8 @@ can't reseal a signed message to a third key and pass it off as sent there.
 1. Drops `sealed` not 1,024 B, failing tag, `len` above 962, `MailPart` not parsing.
 2. Drops part with `msg` not 16 B, `count` 0 or above 64, `index` ≥ `count`, `head` on
    `index` ≠ 0 or missing on 0.
-3. Collects parts by `msg` for up to 9 days *(initial)*; first part with a (`msg`, `index`)
+3. Collects parts by `msg` for up to 9 days *(initial)*, at most 4,096 *(initial)* incomplete messages,
+   oldest dropped first; first part with a (`msg`, `index`)
    wins, later copies ignored. Part whose `count` differs from the first part kept for that
    `msg` → part dropped.
 4. All `count` parts present → payload = `data` in `index` order. Drops message when length ≠
@@ -125,7 +126,7 @@ Which senders it accepts: local policy, as for chat.
 
 `type` names the payload. Unknown type → message dropped after the checks of §2 here (still
 acknowledged, §3.2 here). Type `chat`: `from` MUST be the sender's node key (chat.md §2: sender
-= node ID); else message dropped.
+= node ID), and the `Chat` keeps the size limits of chat.md §2; else message dropped.
 
 | `type` | Payload | Defined in |
 |---|---|---|
@@ -157,6 +158,8 @@ message MailAck {
 Recipient answers every delivered message whose head has `reply`: by mail to `from` with that
 `b`, collecting ids for up to 1 h *(initial)*; or not at all when it reaches the sender online
 first and the app protocol acknowledges there (`ChatAck`, `MarketAck`). An ack is never acked.
+A message pointing at a sealed file (type `file`, or a `Market` with `Delivery.file`) is acked
+only once the file is downloaded or given up: the ack ends the sharing (§3.3 here).
 
 ### 3.3 Large payloads
 
@@ -175,7 +178,7 @@ message MailFile {
 ```
 
 Sender shares the sealed file as any file, publishing `SOURCE` records for its root
-(`Protocol.md` §10.3), until acked or 7 days; `from` may be a key no one can dial. Recipient
+(`Protocol.md` §10.3), until acked or 9 days after `sent`; `from` may be a key no one can dial. Recipient
 downloads the root as any file, opens it, handles it as a payload of `type`. Needs the sender
 online while the recipient downloads.
 
@@ -203,7 +206,9 @@ Every `ROUTER` stores, checks and returns `MAIL` (`Protocol.md` §10.3). Unsigne
 - **Limits** under one target, in this order: per host 256, per site 512
   ([`ip-diversity.md`](ip-diversity.md) §2.4), `REJECTED` beyond; then 4,096 *(initial)*
   records per target, `FULL` after (`spill` set, `Protocol.md` §10.8). A `Store` of 256
-  records (`Protocol.md` §10.3) = 256 KiB.
+  records (`Protocol.md` §10.3) = 256 KiB. Then the limit over all targets per host and site
+  ([`ip-diversity.md`](ip-diversity.md) §2.4), `REJECTED` beyond: a target is any 16 bytes, a
+  node can't tell a real bucket.
 - **Lifetime:** a storing node can't read `period` from the target. Records of a target live
   until 8 days *(initial)* after the first record of that target arrived at this node, then all
   expire together; nothing leaves earlier, except by declining (`Protocol.md` §10.3) or the
@@ -229,13 +234,15 @@ timing and the storing connection (§7 here).
 **Sender**
 
 1. Splits payload into parts (data ≤ 962 B less `MailPart` and, part 0, `MailHead` overhead),
-   seals each (§2 here), stores each record in its own `Store` under today's bucket target at
-   the closest set (`Protocol.md` §10.4), spread at random over 1 h *(initial)*; spill per
-   record (§1 here). A record no node took because of host or site limits (`REJECTED`, §4
+   seals each (§2 here). Per target and round: one lookup of kind `MAIL`, contacts only, R = 8,
+   M = 9 (`Protocol.md` §10.4); then each record in its own `Store` to every node of that
+   closest set, at a random time within 1 h *(initial)*; further nodes per `Protocol.md` §10.4
+   **Declined stores**; outcome per record over those answers. Spill per record (§1 here). A record no node took because of host or site limits (`REJECTED`, §4
    here) is never stored again from the same address: sender tells the user it failed, or
    stores it from another address it has. A record judged not stored without `FULL` (every node `BUSY`,
    or none answered) is stored again after 10 min *(initial)*, at most 3 times, then waits for step 2:
-   deviates from "not earlier than next refresh" (`Protocol.md` §10.8 **Publisher**).
+   deviates from "not earlier than next refresh" (`Protocol.md` §10.8 **Publisher**); nodes that
+   answered `DECLINED` are not asked in these retries.
 2. Re-stores the *same* records under the *same* target every 12 h *(initial)*, each in its own
    `Store` at a random time, so nodes newly responsible get them, until acked (§3.2 here) or 8
    days after the first store. Never reseals: a reseal is a new record the recipient would open
@@ -248,9 +255,9 @@ timing and the storing connection (§7 here).
 **Recipient**
 
 1. Fetches at start and every 30 min *(initial)* while online: every bucket target of the last
-   9 days (a record stored on its target's last day lives 8 days more), for each `b` announced
-   in the last 7 days, each `b` of a link it honours or of an open order's `mailbox`, and `b` = 8
-   (§1 here), spill targets where flagged. Per target: a lookup with `kind` = `MAIL`, no `search`
+   9 days (a record stored on its target's last day lives 8 days more), for each `b` of §1 here
+   (announced within 16 days, of a link it honours, of an order's `mailbox` until 9 days after
+   its chain ended) and `b` = 8, spill targets where flagged. Per target: a lookup with `kind` = `MAIL`, no `search`
    (contacts only, with `spill`, `Protocol.md` §10.3), run with a store's R = 8 and M = 9
    (`Protocol.md` §10.4), then searches of kind `MAIL` at every node of that closest set: a store
    succeeds on one `STORED` (`Protocol.md` §10.8), so a record may sit at one of the 8 only.
@@ -309,7 +316,7 @@ decimal, or above 16. Absent = node announced no mailbox; a sender MAY still try
 
 ## 9. Open points
 
-- Spam filling a bucket to `FULL`: costs 8 sites per target per day; spill helps one level.
+- Spam filling a bucket to `FULL`: costs 8 sites per target per day; spill helps two levels (`b` + 1, `b` + 2), so 24 sites.
   A per-sender proof of work, or a deposit, would cost honest senders too.
 - Mail from senders without `reply`: one-way only.
 - Fetching through a path: needs a `MAIL` mode in `HopLookup` (R = 8, node and `mail_epoch` per

@@ -120,6 +120,7 @@ Storing nodes limit publishers per target, refining the per-source-address reque
 | `KEYWORD` and `NOTE`: publishers counted per entry | 1 | 1 | — |
 | `FRIEND` records per target ([`friend.md`](friend.md) §4) | 8 | 16 | — |
 | `MAIL` records per target ([`mail.md`](mail.md) §4) | 256 | 512 | — |
+| `MAIL` records held, over all targets ([`mail.md`](mail.md) §4) | 4,096 | 16,384 | — |
 | `MEMBER` sets per file ([`file-set.md`](file-set.md) §6) | — | 16 | — |
 | `ALIAS` roots per target ([`alias.md`](alias.md) §3) | — | 8 | — |
 | `CLAIM` zones per target ([`name.md`](name.md) §4.2) | — | 8 | — |
@@ -136,7 +137,8 @@ Storing nodes limit publishers per target, refining the per-source-address reque
   one record per target, target derived from a free key. A record counts at the
   host and site of the `Store` that last stored it, renewal included, also one with `signer`. A
   record replacing one held under the same target from the same host adds none. Beyond the
-  limit → `REJECTED`. An index node, holding every target, bounds the other kinds over all
+  limit → `REJECTED`. The `MAIL` row over all targets counts as the per-target one: at the host
+  and site that first stored the record, until it expires. An index node, holding every target, bounds the other kinds over all
   targets too (`Protocol.md` §11).
 - A record beyond a host or site limit of this table (the publishers-per-entry row is a count,
   not a limit) is answered `REJECTED`, not `FULL`. `FULL` says the target has no room
