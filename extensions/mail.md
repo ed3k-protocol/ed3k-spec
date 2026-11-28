@@ -1,6 +1,6 @@
 # Extension: offline messages (`mail`)
 
-**Status:** draft 0.4 (2026-11-26, audited three times). Not implemented. Optional in wire version 1.
+**Status:** draft 0.7 (2026-11-28, audited six times). Not implemented. Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.1, §10.3, §13.1, §13.2; [`friend.md`](friend.md) §1; [`chat.md`](chat.md). § = that document unless this one is named; "§n here" = this document.
 **Capability:** none. Record kind 16 `MAIL`. One field in `Store`, two in `KadAnswer`; `mb` in `ed3k:friend` links.
 **Required of every `ROUTER`:** storing and returning the record kind `MAIL` (§4 here). The rest is optional.
@@ -43,10 +43,20 @@ target = H("ed3k v1 mail target", b(1) ‖ bucket(2) ‖ period(8))[0..16)     p
   uses 8 *(initial)*; a node taking mail always fetches `b` = 8 too, whatever it announced.
 - **Choosing `b`.** Recipient keeps its bucket around 64 to 1,024 *(initial)* records per day:
   above → announce `b` + 1, below → `b` − 1, at most one change per 7 days. Counts known from
-  its own fetches (§5 here). An old `b` still in senders' hands keeps working: recipient
-  fetches every `b` it announced within 7 days *(initial)*.
-- **Spill.** A record whose store lookup got no `STORED` from the closest set
-  (`Protocol.md` §10.4) and at least one `FULL` (§4 here) → sender stores it under the target of
+  its own fetches (§5 here). Changing reaches profiles and `reply` (§2 here) only.
+- **Old `b` in senders' hands.** A link's `mb` is that link's for good: recipient fetches the
+  `b` of every link it handed out and still honours, whatever it announces now. Otherwise
+  recipient fetches every `b` it announced within 16 days *(initial)*: a sender may still use
+  it 7 days on, and its mail is fetched 9 days (§5 here). Same for a `MailBox` it signed into an
+  order (`Order.mailbox`, [`market.md`](market.md) §4.3): fetched until 9 days after that
+  order's chain ended in the fetcher's view (a Race may still turn the end, `market.md` §4.2).
+  A sender takes `b` from, newest first: `reply` of the recipient's last mail if that mail is at
+  most 7 days old and its `from` is the mailbox key mailed to, an order's `mailbox`, a profile
+  ([`market.md`](market.md) §2.2) read within 24 h *(initial)*, a link; a profile older than
+  that is read again before mailing.
+- **Spill.** A record judged not stored (`Protocol.md` §10.8 **Publisher**: closest set and
+  further nodes, `BUSY` and `DECLINED` ignored) with at least one `FULL` (§4 here) → sender
+  stores it under the target of
   `b` + 1 (same `box`, so the recipient's sub-bucket); same outcome there → `b` + 2. Never
   beyond 16: `b` = 15 spills to 16 only, `b` = 16 not at all. Recipient fetches the `b` + 1 and
   `b` + 2 targets when any node answering for the `b` target, in the lookup or a search, set
@@ -131,9 +141,10 @@ Further types: names without `.` are registered in this table only; others are w
 
 A `Chat` that can't be sent (no connection to the friend, [`friend.md`](friend.md) §4) MAY go
 by mail, also one sent online without `ChatAck` back (it may have arrived). Receiver shows it
-as chat from the node `from` (§3 here). Same `id` by chat and mail → shown once: a node
-taking mail remembers `id`s of chats taken online, as of mailed ones, 10 days (8 B each;
-`chat.md` §2 keeps them 10 min).
+as chat from the node `from` (§3 here). Same (sender, `id`) by chat and mail → shown once: a
+node taking mail remembers (sender node key, `id`) of chats taken online, as of mailed ones,
+10 days (`chat.md` §2 keeps them 10 min); at most 4,096 *(initial)* per sender, oldest
+forgotten first, and only of senders it accepts chat from.
 
 ### 3.2 Acknowledgement
 
@@ -206,7 +217,8 @@ Every `ROUTER` stores, checks and returns `MAIL` (`Protocol.md` §10.3). Unsigne
 - **Pages:** a node answers every page of a `MAIL` target asked for (16 for a full one),
   within its request rate (`Protocol.md` §10.3): a recipient reads the whole bucket, a node
   stopping early hides mail.
-- Index node ([`Protocol.md`](../Protocol.md) §11): keeps `MAIL` no longer than its lifetime.
+- Kad only: a client stores and fetches `MAIL` at the closest set, never at an index node
+  (`Protocol.md` §11); an index node acting as a Kad node keeps `MAIL` no longer than its lifetime.
 
 **What it learns:** a sender's connection (node ID, address), a bucket's daily volume, a
 reader's address. Not who the mail is for. Whether two records belong together only from
@@ -219,7 +231,11 @@ timing and the storing connection (§7 here).
 1. Splits payload into parts (data ≤ 962 B less `MailPart` and, part 0, `MailHead` overhead),
    seals each (§2 here), stores each record in its own `Store` under today's bucket target at
    the closest set (`Protocol.md` §10.4), spread at random over 1 h *(initial)*; spill per
-   record (§1 here).
+   record (§1 here). A record no node took because of host or site limits (`REJECTED`, §4
+   here) is never stored again from the same address: sender tells the user it failed, or
+   stores it from another address it has. A record judged not stored without `FULL` (every node `BUSY`,
+   or none answered) is stored again after 10 min *(initial)*, at most 3 times, then waits for step 2:
+   deviates from "not earlier than next refresh" (`Protocol.md` §10.8 **Publisher**).
 2. Re-stores the *same* records under the *same* target every 12 h *(initial)*, each in its own
    `Store` at a random time, so nodes newly responsible get them, until acked (§3.2 here) or 8
    days after the first store. Never reseals: a reseal is a new record the recipient would open
@@ -233,10 +249,14 @@ timing and the storing connection (§7 here).
 
 1. Fetches at start and every 30 min *(initial)* while online: every bucket target of the last
    9 days (a record stored on its target's last day lives 8 days more), for each `b` announced
-   in the last 7 days and `b` = 8 (§1 here), spill targets where flagged. Per target: a lookup
-   with `kind` = `MAIL`, no `search` (contacts only, with `spill`, `Protocol.md` §10.3), then
-   searches of kind `MAIL` at every node of the closest set (R = 4): a store succeeds on one
-   `STORED` (`Protocol.md` §10.8), so a record may sit at one of them only.
+   in the last 7 days, each `b` of a link it honours or of an open order's `mailbox`, and `b` = 8
+   (§1 here), spill targets where flagged. Per target: a lookup with `kind` = `MAIL`, no `search`
+   (contacts only, with `spill`, `Protocol.md` §10.3), run with a store's R = 8 and M = 9
+   (`Protocol.md` §10.4), then searches of kind `MAIL` at every node of that closest set: a store
+   succeeds on one `STORED` (`Protocol.md` §10.8), so a record may sit at one of the 8 only.
+   A responsible node of the set answering `mail_epoch` = 0 while another holds records (it may
+   decline `MAIL`) → also searches the 4 *(initial)* next responsible nodes, as a sender's
+   further nodes (`Protocol.md` §10.4 **Declined stores**).
 2. Per (node, target) remembers `mail_epoch` and records read. Same epoch → asks with `offset`
    = records read; other epoch → from 0. Pages on while `more`. Merges records of all nodes by
    their bytes.
@@ -267,7 +287,9 @@ decimal, or above 16. Absent = node announced no mailbox; a sender MAY still try
 | Anyone the recipient shows a message to | proof of what `from` sent to `to`: signed, not deniable, as a friend request |
 
 - Reader's address at the storing node is the weak point: daily target → different nodes per
-  day. A reader wanting more fetches through a path ([`hops.md`](hops.md)).
+  day. A path ([`hops.md`](hops.md)) can't carry the fetch of §5 here (`HopLookup` searches
+  R = 4, answers name no node, so no per-node `mail_epoch`): hiding the reader's address is an
+  open point (§9 here).
 - Traffic analysis: a sender storing 40 parts within the hour and a recipient fetching soon
   after in a bucket of three recipients is a hint; so is one connection storing many records.
   Wider bucket, one record per `Store` at random times, fixed fetch interval help.
@@ -290,4 +312,6 @@ decimal, or above 16. Absent = node announced no mailbox; a sender MAY still try
 - Spam filling a bucket to `FULL`: costs 8 sites per target per day; spill helps one level.
   A per-sender proof of work, or a deposit, would cost honest senders too.
 - Mail from senders without `reply`: one-way only.
+- Fetching through a path: needs a `MAIL` mode in `HopLookup` (R = 8, node and `mail_epoch` per
+  answer, one node per page).
 - All numbers are first values.

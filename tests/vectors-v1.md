@@ -1433,7 +1433,7 @@ sample period, `sent` the sample time. `msg` is 16 bytes, byte *i* = `0x4d XOR i
 **Mailbox** (mail.md §1):
 
 ```
-box  = H("ed3k v1 mail box", key)[0..2] = e697
+box  = H("ed3k v1 mail box", key)[0..2) = e697
 target = H("ed3k v1 mail target", b(1) ‖ bucket(2) ‖ period(8))[0..16)
   b = 8   bucket e600  target bdd3d1cecf81905fdeaa101e950b033c
   b = 9   bucket e680  target 6e8546f0b89dbc6c9401a8a9288a3b5d
@@ -1640,7 +1640,7 @@ Market      = 09181716151413121112203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4
 the next `prev` = `H("ed3k v1 market chain", prev ‖ kind ‖ key ‖ time ‖ body)`. `CONFIRM`
 (vendor, sample time + 600, `chain` = `bc1qtestaddress`, `total` the price), `PAYMENT` (buyer,
 + 1,200, `coin` `BTC`, `txids` `txid-0001`, `amount` 25,000), `FULFILL` (vendor, + 3,600, one
-`Delivery { carrier "Post", tracking "TRACK1" }`, the rating signature of item 0):
+`Delivery { carrier "Post", tracking "TRACK1" }`, `rating_sigs` one `RatingKeySig` holding the rating signature of item 0):
 
 ```
 CONFIRM     prev = order id
@@ -1667,48 +1667,49 @@ FULFILL     prev = 47e71c146327a432f232a881b0ed9dbc0db649271096121792a5a7de805b5
 rating_sig  = Ed25519 by the vendor over "ed3k v1 market rating key" ‖ order id ‖ 00000000 ‖ listing hash ‖ rating key      (125 bytes)
             = 1516f9aa6381654c1100cbd5720dd7d629879bb8dec54d5ed4fa15138889a4ff
               a656e5bb94ece2afe70a467fa4eeafb22c0c035f10fe8b3f9fbd3d5ad513fb01
-Fulfill     = 0a0e0a04506f73741206545241434b3122401516f9aa6381654c1100cbd5720dd7d629879bb8dec54d5ed4fa15138889
-              a4ffa656e5bb94ece2afe70a467fa4eeafb22c0c035f10fe8b3f9fbd3d5ad513fb01
-signed      = (145 bytes)
-signature   = 6751e1a7bc6b27ccf5c3f1e011063ac55a186a631bfeb2968f9c3eb624e71194
-              1c2dbd87bbfc00e9e84b402c7c73ade7a20b361c48e2eca8ac54940fba4ad10f
-Section     = 080612520a0e0a04506f73741206545241434b3122401516f9aa6381654c1100cbd5720dd7d629879bb8dec54d5ed4fa
-              15138889a4ffa656e5bb94ece2afe70a467fa4eeafb22c0c035f10fe8b3f9fbd3d5ad513fb011a20d75a980182b10ab7
-              d54bfed3c964073a0ee172f3daa62325af021a68f707511a2244080112406751e1a7bc6b27ccf5c3f1e011063ac55a18
-              6a631bfeb2968f9c3eb624e711941c2dbd87bbfc00e9e84b402c7c73ade7a20b361c48e2eca8ac54940fba4ad10f2890
-              85b6d606
-              (196 bytes)
-next prev   = 28d26ed98e427467581219b776226d90f29f7e4dccaa33b3235f43caae84718b
+Fulfill     = 0a0e0a04506f73741206545241434b3122460a44080112401516f9aa6381654c1100cbd5720dd7d629879bb8dec54d5e
+              d4fa15138889a4ffa656e5bb94ece2afe70a467fa4eeafb22c0c035f10fe8b3f9fbd3d5ad513fb01
+signed      = (151 bytes)
+signature   = 8f3c5e01d6236e848789cbe8df4b1d4c3004e231418a8e8987373caa14fbcbbb
+              9093143df0fb6de01172af88264e5d0531cec29bef17eebce941a7ebd9a76107
+Section     = 080612580a0e0a04506f73741206545241434b3122460a44080112401516f9aa6381654c1100cbd5720dd7d629879bb8
+              dec54d5ed4fa15138889a4ffa656e5bb94ece2afe70a467fa4eeafb22c0c035f10fe8b3f9fbd3d5ad513fb011a20d75a
+              980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a2244080112408f3c5e01d6236e848789cbe8
+              df4b1d4c3004e231418a8e8987373caa14fbcbbb9093143df0fb6de01172af88264e5d0531cec29bef17eebce941a7eb
+              d9a76107289085b6d606
+              (202 bytes)
+next prev   = c3be24b0126632df0d95c13635f788c9604d7e2227848d85bcffcd449c1d3eb1
 ```
 
 Buyer's `MarketAck` on taking the `FULFILL`: `have` 4, `head` = the chain hash of the `FULFILL`
 (the `next prev` above). The vendor acts on it once `head` is that value (market.md §4.2):
 
 ```
-MarketAck   = 10042a2028d26ed98e427467581219b776226d90f29f7e4dccaa33b3235f43caae84718b
+MarketAck   = 10042a20c3be24b0126632df0d95c13635f788c9604d7e2227848d85bcffcd449c1d3eb1
               (36 bytes)
 ```
 
 **Rating** of item 0, `overall` 5, `review` `good mug`, `issued` one day after the sample time,
-`listing` the listing hash, signed by the rating key (market.md §6):
+`listing` the listing hash, `vendor_sigs` the rating signature of item 0, signed by the rating key (market.md §6):
 
 ```
 Rating      = 0a20d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a12201788bab6c441684f18e6dac7
-              7c9034ba065b98389adcd9b9216d5b03692c29fa22401516f9aa6381654c1100cbd5720dd7d629879bb8dec54d5ed4fa
-              15138889a4ffa656e5bb94ece2afe70a467fa4eeafb22c0c035f10fe8b3f9fbd3d5ad513fb012a036d756730055a0867
-              6f6f64206d756760808cbbd6067a2028a1c67a3433cacbcbdea0d907b8f9af1cd03e078685b1b0a0f1869d4f6f8137
-              (191 bytes)
-signed      = "ed3k v1 market doc" ‖ 6564336b72617401 ‖ Rating      (217 bytes)
-signature   = be5072f258505009f63b6fce8cac97e519fedbe9afdaa23b65eb1d82d290fdc6
-              2fa055ad0c3642e353285722b812ec271baa272a5a754423376e454a810f440c
-file        = 6564336b726174010abf010a20d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a122017
-              88bab6c441684f18e6dac77c9034ba065b98389adcd9b9216d5b03692c29fa22401516f9aa6381654c1100cbd5720dd7
-              d629879bb8dec54d5ed4fa15138889a4ffa656e5bb94ece2afe70a467fa4eeafb22c0c035f10fe8b3f9fbd3d5ad513fb
-              012a036d756730055a08676f6f64206d756760808cbbd6067a2028a1c67a3433cacbcbdea0d907b8f9af1cd03e078685
-              b1b0a0f1869d4f6f81371220cb340cda6596a2a200ab67a24fac09b486a72790e0eb1f0987509757924317521a440801
-              1240be5072f258505009f63b6fce8cac97e519fedbe9afdaa23b65eb1d82d290fdc62fa055ad0c3642e353285722b812
-              ec271baa272a5a754423376e454a810f440c
-              (306 bytes)
+              7c9034ba065b98389adcd9b9216d5b03692c29fa2244080112401516f9aa6381654c1100cbd5720dd7d629879bb8dec5
+              4d5ed4fa15138889a4ffa656e5bb94ece2afe70a467fa4eeafb22c0c035f10fe8b3f9fbd3d5ad513fb012a036d756730
+              055a08676f6f64206d756760808cbbd6067a2028a1c67a3433cacbcbdea0d907b8f9af1cd03e078685b1b0a0f1869d4f
+              6f8137
+              (195 bytes)
+signed      = "ed3k v1 market doc" ‖ 6564336b72617401 ‖ Rating      (221 bytes)
+signature   = 1795571e28db0f0a91141c611b8b162a7a0229348388b71991a2680076f12fac
+              144e34b56224b8c2e309871928d2f56ff1124170f04c32e73bf4bfd40b813303
+file        = 6564336b726174010ac3010a20d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a122017
+              88bab6c441684f18e6dac77c9034ba065b98389adcd9b9216d5b03692c29fa2244080112401516f9aa6381654c1100cb
+              d5720dd7d629879bb8dec54d5ed4fa15138889a4ffa656e5bb94ece2afe70a467fa4eeafb22c0c035f10fe8b3f9fbd3d
+              5ad513fb012a036d756730055a08676f6f64206d756760808cbbd6067a2028a1c67a3433cacbcbdea0d907b8f9af1cd0
+              3e078685b1b0a0f1869d4f6f81371220cb340cda6596a2a200ab67a24fac09b486a72790e0eb1f098750975792431752
+              1a44080112401795571e28db0f0a91141c611b8b162a7a0229348388b71991a2680076f12fac144e34b56224b8c2e309
+              871928d2f56ff1124170f04c32e73bf4bfd40b813303
+              (310 bytes)
 ```
 
 ## Room gateway (gateway.md §1.1, §2, §3)

@@ -76,7 +76,7 @@ sample period, `sent` the sample time. `msg` is 16 bytes, byte *i* = `0x4d XOR i
 **Mailbox** (mail.md §1):
 
 ```
-box  = H(\"ed3k v1 mail box\", key)[0..2] = {:04x}
+box  = H(\"ed3k v1 mail box\", key)[0..2) = {:04x}
 target = H(\"ed3k v1 mail target\", b(1) ‖ bucket(2) ‖ period(8))[0..16)",
         bx);
     for (b, bk, tg) in &rows { println!("  b = {b:<2}  bucket {bk:04x}  target {}", hx(tg)); }

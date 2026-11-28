@@ -47,7 +47,7 @@ pub fn run(pk1: &[u8], seed1: &[u8], pk2: &[u8], seed2: &[u8]) {
     let rkpre = cat(&[b"ed3k v1 market rating key", &order_id, &0u32.to_be_bytes(), &lhash, &rpk]);
     let rksig = sign(seed1, &rkpre);
     let delivery = cat(&[&fb(1, b"Post"), &fb(2, b"TRACK1")]);
-    let fulfill = cat(&[&fm(1, &delivery), &fb(4, &rksig)]);
+    let fulfill = cat(&[&fm(1, &delivery), &fm(4, &fm(1, &sigmsg(&rksig)))]);  // RatingKeySig { sigs }
     let (flen, fsig, fsec, p4) = section(seed1, pk1, &p3, 6, t + 3600, &fulfill);
 
     // Market frame of the ORDER, buyer → store; head = chain hash of the ORDER = order id (§4.2)
@@ -58,7 +58,7 @@ pub fn run(pk1: &[u8], seed1: &[u8], pk2: &[u8], seed2: &[u8]) {
     let ack = cat(&[&fv(2, 4), &fb(5, &p4)]);
 
     // rating file (§6), signed by the rating key
-    let rating = cat(&[&fb(1, pk1), &fb(2, &order_id), &fb(4, &rksig), &fb(5, b"mug"), &fv(6, 5), &fb(11, b"good mug"), &fv(12, t + 86400), &fb(15, &lhash)]);
+    let rating = cat(&[&fb(1, pk1), &fb(2, &order_id), &fm(4, &sigmsg(&rksig)), &fb(5, b"mug"), &fv(6, 5), &fb(11, b"good mug"), &fv(12, t + 86400), &fb(15, &lhash)]);
     let rmagic = cat(&[b"ed3krat", &[1u8]]);
     let rpre = cat(&[b"ed3k v1 market doc", &rmagic, &rating]);
     let rsig = sign(&rseed, &rpre);
@@ -120,7 +120,7 @@ Market      = {}
 the next `prev` = `H(\"ed3k v1 market chain\", prev ‖ kind ‖ key ‖ time ‖ body)`. `CONFIRM`
 (vendor, sample time + 600, `chain` = `bc1qtestaddress`, `total` the price), `PAYMENT` (buyer,
 + 1,200, `coin` `BTC`, `txids` `txid-0001`, `amount` 25,000), `FULFILL` (vendor, + 3,600, one
-`Delivery {{ carrier \"Post\", tracking \"TRACK1\" }}`, the rating signature of item 0):
+`Delivery {{ carrier \"Post\", tracking \"TRACK1\" }}`, `rating_sigs` one `RatingKeySig` holding the rating signature of item 0):
 
 ```
 CONFIRM     prev = order id
@@ -157,7 +157,7 @@ MarketAck   = {}
 ```
 
 **Rating** of item 0, `overall` 5, `review` `good mug`, `issued` one day after the sample time,
-`listing` the listing hash, signed by the rating key (market.md §6):
+`listing` the listing hash, `vendor_sigs` the rating signature of item 0, signed by the rating key (market.md §6):
 
 ```
 Rating      = {}
