@@ -54,7 +54,7 @@ contract SettleTest is Base {
         assertEq(L.issuedKib(root, today() / 7), 2048);
         assertEq(L.pairKib(root, alice, today() / 7), 2048);
         CreditLedger.AccountView memory v = L.accountOf(alice);
-        assertEq(v.lastActive, today());
+        assertEq(v.lastActive, 0); // below 64 MiB: no activity
         assertEq(v.inflow, 2048);
         assertEq(v.issuers, 1);
         assertEq(v.registeredAt, block.timestamp);

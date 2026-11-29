@@ -20,12 +20,12 @@ MINTER = "0x0200000000000000000000000000000000000001"
 RECEIPT_T = "(address,address,uint32,uint64,uint64)"
 DAY = 86400
 U = 10**6
-# constructor arguments after gasReward: stake rate, delay, convCap, licensed values, grant amount/daily/perSource
+# constructor arguments after gasReward: stake rate, delay, convCap, licensed values, grant amount/daily/perSource, bootstrap, share
 LIC = f"(1296000,524288,2,0,{20_000 * U},1209600,1000)"
 
 
 def ledger_args(ops, reward, grant=0):
-    return [ops, str(reward), str(10**18), str(30 * DAY), str(10_000 * U), LIC, str(grant), "10000", "4"]
+    return [ops, str(reward), str(10**18), str(30 * DAY), str(10_000 * U), LIC, str(grant), "10000", "4", "0", "50"]
 
 
 def sh(*args, check=True):
@@ -151,33 +151,33 @@ def run():
         return cast("wallet", "sign", "--no-hash", "--private-key", k, dg)
 
     U = 10**6
-    CR = 1024  # KiB per credit
+    CR = 1024  # KiB per credit; 64 credits in a pair-day = activity
     t = t0
     # ───────── settle ─────────
     H1, H2, H3, H4, H5, H6 = A[1], A[2], A[3], A[4], A[5], A[6]
     at(t)
     rec("settle: first receipt of pair+day, 2 new accounts (also first pair+week, issuer+week)",
-        settle([(ROOTK, H1, D, 4 * CR, 0)]))
-    rec("settle: later receipt, same pair+day (mints >=1 credit; pair+day already rewarded)", settle([(ROOTK, H1, D, 4 * CR, 0)]))
-    rec("settle: later receipt, same pair+day (again)", settle([(ROOTK, H1, D, 4 * CR, 0)]))
-    g1 = settle([(ROOTK, H1, D, 4 * CR, 0)])
-    g2 = settle([(ROOTK, H1, D, 4 * CR, 0)] * 2)
-    g5 = settle([(ROOTK, H1, D, 4 * CR, 0)] * 5)
+        settle([(ROOTK, H1, D, 64 * CR, 0)]))
+    rec("settle: later receipt, same pair+day (mints >=1 credit; pair+day already rewarded)", settle([(ROOTK, H1, D, 64 * CR, 0)]))
+    rec("settle: later receipt, same pair+day (again)", settle([(ROOTK, H1, D, 64 * CR, 0)]))
+    g1 = settle([(ROOTK, H1, D, 64 * CR, 0)])
+    g2 = settle([(ROOTK, H1, D, 64 * CR, 0)] * 2)
+    g5 = settle([(ROOTK, H1, D, 64 * CR, 0)] * 5)
     rec("settle: batch of 1 later receipt", g1)
     rec("settle: batch of 2 later receipts (same pair+day)", g2)
     rec("settle: batch of 5 later receipts (same pair+day)", g5)
     rec("settle: per extra receipt in a batch, same pair+day ((g5-g1)/4)", (g5 - g1) // 4)
     # extra receipts of different pairs (pair-days known): H2, H3 first
-    settle([(ROOTK, H2, D, 4 * CR, 0)])
-    settle([(ROOTK, H3, D, 4 * CR, 0)])
-    gd = settle([(ROOTK, H1, D, 4 * CR, 0), (ROOTK, H2, D, 4 * CR, 0), (ROOTK, H3, D, 4 * CR, 0)])
+    settle([(ROOTK, H2, D, 64 * CR, 0)])
+    settle([(ROOTK, H3, D, 64 * CR, 0)])
+    gd = settle([(ROOTK, H1, D, 64 * CR, 0), (ROOTK, H2, D, 64 * CR, 0), (ROOTK, H3, D, 64 * CR, 0)])
     rec("settle: batch of 3 later receipts, 3 different holders", gd)
     rec("settle: per extra receipt in a batch, other holder ((g3d-g1)/2)", (gd - g1) // 2)
     # first receipt of a pair+day, both accounts known, issuer week known: new holder H6 known through other issuer
     XK = K[18]
     settle([(XK, H6, D, 0, 0)])  # registers X and H6 (zero receipt)
     rec("settle: first receipt of a pair (+day, +pair-week), accounts registered, issuer-week known",
-        settle([(ROOTK, H6, D, 4 * CR, 0)]))
+        settle([(ROOTK, H6, D, 64 * CR, 0)]))
 
     # payments: payer P funded by root
     P, PK = A[7], K[7]
@@ -267,22 +267,22 @@ def run():
 
     # ───────── D+1: first receipt of a pair+day in a known pair-week ─────────
     at((D + 1) * DAY + 3600)
-    g1f = settle([(ROOTK, H1, D + 1, 4 * CR, 0)])
+    g1f = settle([(ROOTK, H1, D + 1, 64 * CR, 0)])
     rec("settle: first receipt of a pair+day, pair-week known (new day)", g1f)
-    rec("settle: later receipt same pair+day (D+1)", settle([(ROOTK, H1, D + 1, 4 * CR, 0)]))
-    g3f = settle([(ROOTK, H2, D + 1, 4 * CR, 0), (ROOTK, H3, D + 1, 4 * CR, 0), (ROOTK, H6, D + 1, 4 * CR, 0)])
+    rec("settle: later receipt same pair+day (D+1)", settle([(ROOTK, H1, D + 1, 64 * CR, 0)]))
+    g3f = settle([(ROOTK, H2, D + 1, 64 * CR, 0), (ROOTK, H3, D + 1, 64 * CR, 0), (ROOTK, H6, D + 1, 64 * CR, 0)])
     rec("settle: batch of 3 first receipts of pair+day, 3 holders (each earns a reward)", g3f)
     rec("settle: per extra first receipt of pair+day in a batch, other holder ((g3f-g1f)/2)", (g3f - g1f) // 2)
     # ───────── D+6: keep H1, H3 active ─────────
     at((D + 6) * DAY + 3600)
-    settle([(ROOTK, H1, D + 6, 4 * CR, 0)])
-    settle([(ROOTK, H3, D + 6, 4 * CR, 0)])
+    settle([(ROOTK, H1, D + 6, 64 * CR, 0)])
+    settle([(ROOTK, H3, D + 6, 64 * CR, 0)])
     # ───────── D+7: new week ─────────
     at((D + 7) * DAY + 3600)
-    rec("settle: first receipt of pair+week AND issuer+week (accounts known)", settle([(ROOTK, H1, D + 7, 4 * CR, 0)]))
+    rec("settle: first receipt of pair+week AND issuer+week (accounts known)", settle([(ROOTK, H1, D + 7, 64 * CR, 0)]))
     rec("settle: first receipt of a pair+week (issuer-week known, issuer counted)",
-        settle([(ROOTK, H3, D + 7, 4 * CR, 0)]))
-    rec("settle: later receipt same pair+day (D+7)", settle([(ROOTK, H3, D + 7, 4 * CR, 0)]))
+        settle([(ROOTK, H3, D + 7, 64 * CR, 0)]))
+    rec("settle: later receipt same pair+day (D+7)", settle([(ROOTK, H3, D + 7, 64 * CR, 0)]))
     # hold renewal across a step: P4 last active D → steps due; place at 23:00, renew at 01:00
     at((D + 7) * DAY + 23 * 3600)
     rec("hold: first for a payee, writes back decay of several steps", send(P4K, L, "hold(address,uint256)", A[12], str(10 * U)))
@@ -302,21 +302,21 @@ def run():
     D8 = D + 8
     H9, H9K = A[3], K[3]
     rec("settle: first receipt of pair+day, pair-week known, holder is the caller (one minter call)",
-        settle([(ROOTK, H9, D8, 4 * CR, 0)], sender=H9K))
+        settle([(ROOTK, H9, D8, 64 * CR, 0)], sender=H9K))
     rec("settle: first receipt of pair+day, pair-week known, mints < 1 credit (no reward call)",
         settle([(ROOTK, H1, D8, 512, 0)]))
     L0 = json.loads(sh(FORGE, "create", "--rpc-url", RPC, "--private-key", dep, "--broadcast", "--json",
                        "../../contracts/CreditLedger.sol:CreditLedger", "--constructor-args", *ledger_args(ops, 0)))["deployedTo"]
     nonlocal_L[0] = L0
     settled.clear()
-    rec("gasReward=0: first receipt of pair+day, 2 new accounts", settle([(ROOTK, H1, D8, 4 * CR, 0)]))
-    rec("gasReward=0: later receipt same pair+day", settle([(ROOTK, H1, D8, 4 * CR, 0)]))
-    rec("gasReward=0: later receipt same pair+day (again)", settle([(ROOTK, H1, D8, 4 * CR, 0)]))
+    rec("gasReward=0: first receipt of pair+day, 2 new accounts", settle([(ROOTK, H1, D8, 64 * CR, 0)]))
+    rec("gasReward=0: later receipt same pair+day", settle([(ROOTK, H1, D8, 64 * CR, 0)]))
+    rec("gasReward=0: later receipt same pair+day (again)", settle([(ROOTK, H1, D8, 64 * CR, 0)]))
     L2 = json.loads(sh(FORGE, "create", "--rpc-url", RPC, "--private-key", dep, "--broadcast", "--json",
                        "../../contracts/CreditLedger.sol:CreditLedger", "--constructor-args", *ledger_args(ops, 0, 10**16)))["deployedTo"]
     nonlocal_L[0] = L2
     settled.clear()
-    rec("gasReward=0, grant on: first receipt of pair+day, 2 new accounts (2 grants)", settle([(ROOTK, H1, D8, 4 * CR, 0)]))
+    rec("gasReward=0, grant on: first receipt of pair+day, 2 new accounts (2 grants)", settle([(ROOTK, H1, D8, 64 * CR, 0)]))
 
 
 if __name__ == "__main__":

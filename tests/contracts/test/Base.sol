@@ -92,9 +92,10 @@ abstract contract Base is Test {
         return CreditLedger.LicensedParams(15 days, 512 << 10, 2, 0, uint64(20_000 * UNIT), 14 days, 1000);
     }
 
-    /// Initial values of the spec, gas grant off: the reward tests count minter calls.
+    /// Initial values of the spec, but gas grant off (the reward tests count minter calls), no bootstrap and a
+    /// share of 10 % (Bootstrap.t.sol has both as in the spec).
     function newLedger(IOperators o, uint256 reward, uint256 rate, uint256 delay) internal returns (CreditLedger) {
-        return new CreditLedger(o, reward, rate, delay, 10_000 * UNIT, licInit(), 0, 10_000, 4);
+        return new CreditLedger(o, reward, rate, delay, 10_000 * UNIT, licInit(), 0, 10_000, 4, 0, 10);
     }
 
     // ───────── helpers ─────────

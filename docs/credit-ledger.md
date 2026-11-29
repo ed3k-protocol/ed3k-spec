@@ -71,7 +71,8 @@ contract that may come later. Until one exists, validators stay operators admitt
   addresses, the licensed values within their floors and bounds, and the license signer; they
   revoke a license and clear a revoke ([`credit.md`](../extensions/credit.md) §6.6–6.8).
 - **The license signer is a key outside the vote**, held by the site selling licenses. It
-  cannot change a rule or move credits; it makes addresses licensed: mature sooner, shorter
+  cannot change a rule or move credits; it makes addresses licensed: mature sooner (age counted
+  from activation), shorter
   stake delay, higher conversion cap, longer grace, at most `licenseDaily` a day. A leak is
   bounded so, until a vote replaces the key. This is the one key after genesis; it was taken
   so a license can be sold without a vote per buyer.
@@ -138,11 +139,16 @@ filled by whoever wants to.
 | **Anyone sends; the ledger mints coin for useful work** (chosen) | plain JSON-RPC, no gate; sending junk costs coin that only real settlements earn | untried; the reward must stay below what it would pay to fill blocks with small receipts |
 | Only operators send; clients hand them signed batches | simplest control | a second interface beside the RPC; operators can delay anyone |
 | A faucet gives coin to whoever asks | trivial | nothing stops a flood |
+| **Plus a gas grant**: coin once per address, on its first mint (chosen, with the reward) | a new address sends its own transactions | bounded per day and per mature issuer, not per person |
 
 - A node with no coin asks a peer to send for it, over ed3k
   ([`credit.md`](../extensions/credit.md) §4.3). The peer is paid by the reward.
-- The reward needs a receipt that mints or burns at least 1 credit. Minting needs a mature
+- The reward needs a receipt that mints or takes at least 1 credit. Minting needs a mature
   issuer and is capped per week, so the coin one key can earn is capped too.
+- The grant ([`credit.md`](../extensions/credit.md) §6.6) needs a receipt that mints, so its
+  source is a mature issuer, at most 4 grants a day each *(initial)*. Transfers and payments
+  grant nothing: every sender would be a source of its own, and the chain's daily grants could
+  be bought for a fraction of a credit each.
 - A hold earns no reward: it burns and mints nothing, and a payer could raise one in many
   small steps. A bidder without coin signs its hold, and the uploader it bids at sends it
   (`holdFor`), for the share it earns from the turn.
@@ -160,11 +166,12 @@ Rules that follow from transfers ([`credit.md`](../extensions/credit.md) §6.5):
 | Without it | Rule |
 |---|---|
 | passing credits to and fro keeps a hoard "active" | receiving is never activity |
+| a friend's mature key keeps a hoard "active" with a 1 MiB receipt every few days | only a minting receipt of a pair-day settled to ≥ 64 MiB *(initial)* is activity; one pair-day renews it for up to 7 more days, +1 MiB each (§8 there) |
 | 1,000 credits split over 100 keys sit under the floor of 10 and never decay | transferred credits are a second amount per account that decays to zero |
 | maturity is bought | only minted credits count for maturity |
 | credits move at no cost | 10 % of a transfer is burned, about one day of decay |
 | a pool at an exchange holds credits | every address decays, contracts too |
-| credits shown for a bid are moved away before the uploader settles | a hold (§6.5 there) locks one turn per uploader for six hours; a transfer cannot dip into it, the payer cannot lower it in that time, and the uploader settles before it runs out |
+| credits shown for a bid are moved away before the uploader settles | a hold (§6.5 there) locks at least one turn plus the tranche paid ahead per uploader for six hours; a transfer cannot dip into it, the payer cannot lower it in that time, and the uploader settles before it runs out |
 | a holder settles late, against a balance that has decayed, and the issuer is flagged for good | a receipt older than one day takes what is there and sets no flag (§6.2 there) |
 | credits are kept from decay by turning them into a token and back | the stake token is made by a burn, not a wrap: the credit is gone, and nothing turns E3S back (§10) |
 
@@ -214,6 +221,12 @@ receipts of issuers that are immature or at their limit, and those are exactly t
 whose payments would otherwise stay unsettled. The gain from a false bid is real but small,
 and it is bounded by the bidder's own maximum. The row on law is the one that could change
 this. The share is a constant of the contract.
+
+**Changed 2026-11-29: 50 %, set by the operators** (`setUploaderShare`, 0 to 90 %). A hoster proxy that
+sells a file without a root earns nothing but this share ([`proxy.md`](../extensions/proxy.md) §6.2); a
+tenth of 3 credits per MiB was below the 1 credit of a free upload. The rows on the right above weigh
+five times as much: more from a false bid, a smaller fall of the supply, a larger payment in law. At
+most 90 %: a payment to one's own second key loses no less than a transfer.
 
 ## 10. The stake token
 

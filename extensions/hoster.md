@@ -177,7 +177,9 @@ id        = H("ed3k v1 url", canonical)                          32 B
 
 **Publisher.** Publishes `SAME` when ≥ 1 block fetched from the link verified under the root
 (block hashes from ed3k, `Protocol.md` §12.4), or the whole file from the link gave the root,
-or it uploaded the file there itself. A node sharing the file does so unless it holds
+or the hoster checksum from its own resolver's Check matches the whole file whose root it
+computed (bytes got elsewhere, e.g. via a proxy, [`proxy.md`](proxy.md) §6.3), or it uploaded
+the file there itself. A node sharing the file does so unless it holds
 links back (§4.1); so does one that deleted it after unpacking ([`alias.md`](alias.md) §3
 "Deleted file"). `SET`: when it expanded the link itself and holds every member.
 

@@ -28,7 +28,7 @@ contract Regressions is HoldPayableScenario {
     // and the payee's settlement then flags the payer overdrawn.
     function test_F2_holdShortAfterOneStep() public {
         // earned ≡ 1 (mod 10), received ≡ 1 (mod 10): both lose 0.9 µ to flooring
-        uint64 k = 11 * 1024;
+        uint64 k = 64 * 1024; // activity
         while (value(k) % 10 != 1) ++k;
         fundKib(rootPk, alice, k);
         giveReceived(alice, 1_000_001);
@@ -47,7 +47,7 @@ contract Regressions is HoldPayableScenario {
 
     // F2b: a transfer may leave exactly _reserve(holds); one decay step later the hold is 1 µ short.
     function test_F2b_transferLeavesHoldShort() public {
-        uint64 k = 11 * 1024;
+        uint64 k = 64 * 1024; // activity
         while (value(k) % 10 != 1) ++k;
         fundKib(rootPk, alice, k);
         giveReceived(alice, 5 * UNIT);

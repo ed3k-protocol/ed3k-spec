@@ -7,7 +7,9 @@
 // with Foundry on 2026-10-18 (tests/contracts). The contract is immutable
 // and has no owner: a fault cannot be fixed after deployment. It needs an external audit first.
 // The numbers marked (initial) were not simulated.
-// Licenses, conversion cap and gas grant (credit.md §6.6–§6.8) added 2026-11-28, tested the same way.
+// Licenses, conversion cap and gas grant (credit.md §6.6–§6.8) added 2026-11-28, activity per pair and
+// day, grant on a mint only and licensed age from activation 2026-11-29, all tested the same way;
+// bootstrap period and uploader share as operator values 2026-11-29.
 // Creates its stake token (StakeToken.sol, credit.md §6.7) at deployment.
 pragma solidity ^0.8.24;
 
@@ -44,12 +46,14 @@ contract CreditLedger {
     uint64 public constant WEEK_CAP_KIB = 100 << 20; // 100 GiB per issuer and 7 days (initial)
     uint64 public constant PAIR_CAP_KIB = 10 << 20; // 10 GiB per issuer, holder and 7 days (initial)
     uint64 public constant MAX_RECEIPT_KIB = 50 << 20; // 50 GiB in a day (initial)
+    uint64 public constant ACTIVE_KIB = 64 << 10; // 64 MiB of one pair and day (initial): activity, credit.md §6.2
     uint32 public constant WINDOW_DAYS = 7; // (initial)
     uint256 public constant HOLD_TIME = 6 hours; // (initial): a bid's hold, credit.md §6.5; below STEP, so one decay step at most
     uint256 public constant HOLD_PCT = 90; // (initial): holds fit this share of the balance after decay
     uint256 public constant OVERDRAW_DAYS = 1; // (initial): a receipt older than this takes without the flag
     uint256 public constant TRANSFER_BURN_PCT = 10; // (initial)
-    uint256 public constant UPLOADER_SHARE_PCT = 10; // of spent credits; the rest is burned
+    uint256 public constant MAX_UPLOADER_SHARE_PCT = 100 - TRANSFER_BURN_PCT; // paying oneself is never cheaper than a transfer
+    uint256 public constant MAX_BOOTSTRAP = 3650 days; // bound on bootstrapPeriod (credit.md §6.3)
     uint256 public constant CALLER_REWARD_PCT = 60;
     uint256 public constant MAX_STAKE_DELAY = 365 days; // bound on what the operators can set (credit.md §6.7)
     uint256 public constant MAX_LIC_GRACE = 30 days; // bound on licGrace (credit.md §6.8)
@@ -85,6 +89,9 @@ contract CreditLedger {
     /// Minted for burned credits (credit.md §6.7). Created by this contract, which is its only minter.
     StakeToken public immutable stakeToken;
 
+    /// Start of the bootstrap period (credit.md §6.3).
+    uint64 public immutable deployedAt;
+
     uint256 private immutable _chainId;
     bytes32 private immutable _domainSeparator;
 
@@ -101,11 +108,13 @@ contract CreditLedger {
         bool overdrawn;
         bool granted; // gas grant paid (credit.md §6.6); before graceEnd to fill the second slot
         // third slot: read only past the free grace, for licenses and for burns
-        uint64 graceEnd; // end of grace, fixed when lastActive is set (credit.md §6.5)
+        uint64 graceEnd; // end of grace, fixed when lastActive is set, never moved back (credit.md §6.5)
         uint32 burnDay; // day of the newest burn (credit.md §6.7)
         uint64 burnedToday; // µ burned on burnDay
         uint64 licenseUntil; // credit.md §6.8; 0 = none
         bool revoked; // activation refused while set
+        // fourth slot: read only while licensed
+        uint64 licensedAt; // first activation (credit.md §6.8), kept for good; 0 = never
     }
 
     struct AccountView {
@@ -181,6 +190,10 @@ contract CreditLedger {
 
     /// µ one address may burn for stake per day (credit.md §6.7); 0 = no burns. Set by the operators.
     uint64 public convCap;
+    /// Seconds from deployment in which every issuer is mature (credit.md §6.3); 0 = none. Set by the operators.
+    uint64 public bootstrapPeriod;
+    /// Per cent of spent credits that go to the uploader, the rest is burned (credit.md §6.2). Set by the operators.
+    uint8 public uploaderSharePct;
 
     /// Values of a licensed address (credit.md §6.8). Set by the operators.
     struct LicensedParams {
@@ -212,7 +225,7 @@ contract CreditLedger {
         uint32 n;
     }
 
-    /// issuer of the receipts or sender of the transfers → grants it caused on `day`
+    /// issuer of the receipts → grants it caused on `day`
     mapping(address => DayCount) private _grantSrc;
 
     event Transfer(address indexed from, address indexed to, uint256 value);
@@ -227,6 +240,8 @@ contract CreditLedger {
     event StakeClaimed(uint256 indexed id, address indexed to, uint256 amount);
     event StakeParams(uint256 rate, uint256 delay);
     event ConvCap(uint256 cap);
+    event BootstrapPeriod(uint256 period);
+    event UploaderShare(uint256 pct);
     event LicensedParamsSet(LicensedParams p);
     event LicenseSigner(address indexed signer);
     event Licensed(address indexed account, uint64 until, uint64 indexed serial);
@@ -263,7 +278,8 @@ contract CreditLedger {
 
     /// Every value the operators can change later starts as a constructor argument (credit.md §6.6–§6.8).
     /// Initial values of the spec: stake 1e18, 30 days, 10,000 credits; licensed 15 days, 512 MiB, 2,
-    /// 15 days, 20,000 credits, 14 days, 1,000 a day; grant 20 settlements' gas, 10,000 and 4 a day.
+    /// 15 days, 20,000 credits, 14 days, 1,000 a day; grant 20 settlements' gas, 10,000 and 4 a day;
+    /// bootstrap 180 days, uploader share 50 %.
     /// No license signer yet: the operators set one by vote.
     constructor(
         IOperators operators_,
@@ -274,9 +290,12 @@ contract CreditLedger {
         LicensedParams memory licensed_,
         uint256 grantAmount_,
         uint32 grantDaily_,
-        uint32 grantPerSource_
+        uint32 grantPerSource_,
+        uint256 bootstrapPeriod_,
+        uint256 uploaderSharePct_
     ) {
         operators = operators_;
+        deployedAt = uint64(block.timestamp);
         gasReward = gasReward_;
         _chainId = block.chainid;
         _domainSeparator = _buildDomainSeparator();
@@ -288,6 +307,8 @@ contract CreditLedger {
         _setConvCap(convCap_);
         _setLicensedParams(licensed_);
         _setGasGrant(grantAmount_, grantDaily_, grantPerSource_);
+        _setBootstrapPeriod(bootstrapPeriod_);
+        _setUploaderShare(uploaderSharePct_);
     }
 
     // ────────────────────────────── settlement ───────────────────────────
@@ -298,11 +319,11 @@ contract CreditLedger {
         if (receipts.length != sigs.length) revert LengthMismatch();
         uint32 today = uint32(block.timestamp / 1 days);
         for (uint256 i = 0; i < receipts.length; ++i) {
-            (bool useful, bool reward) = _settleOne(receipts[i], sigs[i], today);
-            if (!useful) continue;
+            (bool mints, bool reward) = _settleOne(receipts[i], sigs[i], today);
             // one reward per (issuer, holder, day), in this call or a later one (credit.md §6.6)
             if (reward) _reward(msg.sender, receipts[i].holder);
-            // source of both grants: the issuer, whose signature is free (credit.md §6.6)
+            // only a mint grants, so the source of both grants, the issuer, is mature (credit.md §6.6)
+            if (!mints) continue;
             _grant(receipts[i].issuer, receipts[i].issuer, today);
             _grant(receipts[i].holder, receipts[i].issuer, today);
         }
@@ -338,6 +359,8 @@ contract CreditLedger {
 
     /// Whether receipts signed by `account` mint (credit.md §6.3).
     function isMature(address account) public view returns (bool) {
+        // bootstrap: everybody (credit.md §6.3)
+        if (inBootstrap()) return true;
         Account storage a = _accounts[account];
         uint256 reg = a.registeredAt;
         if (reg != 0) {
@@ -347,12 +370,20 @@ contract CreditLedger {
             // licensed: the licensed values (credit.md §6.8), read at settlement
             if (a.licenseUntil > block.timestamp) {
                 LicensedParams storage p = _licensed;
-                if (block.timestamp >= reg + p.matureAge && a.inflow >= p.matureKib && a.issuers >= p.matureIssuers) {
+                // age from the activation, so a pre-aged address still waits (credit.md §6.8)
+                uint256 since = a.licensedAt;
+                if (since < reg) since = reg;
+                if (block.timestamp >= since + p.matureAge && a.inflow >= p.matureKib && a.issuers >= p.matureIssuers) {
                     return true;
                 }
             }
         }
         return _isRoot(account);
+    }
+
+    /// Whether the bootstrap period runs (credit.md §6.3).
+    function inBootstrap() public view returns (bool) {
+        return block.timestamp < uint256(deployedAt) + bootstrapPeriod;
     }
 
     /// License of `account`: licensed while `until` is after now (credit.md §6.8).
@@ -522,7 +553,7 @@ contract CreditLedger {
     // ────────────────────────────── licenses ─────────────────────────────
 
     /// Activates a license signed by `licenseSigner` (credit.md §6.8). Anyone may send it.
-    /// Registers a new account, so its licensed maturity age runs from the activation.
+    /// Registers a new account. The licensed maturity age runs from the first activation.
     function activateLicense(address account, uint64 until, uint64 serial, bytes calldata sig) external {
         if (account == address(0)) revert ZeroAddress();
         if (until <= block.timestamp) revert Expired();
@@ -540,6 +571,7 @@ contract CreditLedger {
         _licToday = n + 1;
         serialUsed[serial] = true;
         a.licenseUntil = until;
+        if (a.licensedAt == 0) a.licensedAt = uint64(block.timestamp);
         _register(a, account);
         emit Licensed(account, until, serial);
     }
@@ -580,6 +612,19 @@ contract CreditLedger {
     }
 
     // ────────────────────────────── internals ────────────────────────────
+
+    /// Only the operator contract (credit.md §6.3). Counted from deployment, so it can end or extend a
+    /// running period and start an ended one again.
+    function setBootstrapPeriod(uint256 period) external {
+        _onlyOperators();
+        _setBootstrapPeriod(period);
+    }
+
+    /// Only the operator contract (credit.md §6.2). For payments settled from now on.
+    function setUploaderShare(uint256 pct) external {
+        _onlyOperators();
+        _setUploaderShare(pct);
+    }
 
     function _onlyOperators() private view {
         if (msg.sender != address(operators)) revert NotOperators();
@@ -644,6 +689,18 @@ contract CreditLedger {
         emit StakeParams(rate, delay);
     }
 
+    function _setBootstrapPeriod(uint256 period) private {
+        if (period > MAX_BOOTSTRAP) revert BadParam();
+        bootstrapPeriod = uint64(period);
+        emit BootstrapPeriod(period);
+    }
+
+    function _setUploaderShare(uint256 pct) private {
+        if (pct > MAX_UPLOADER_SHARE_PCT) revert BadParam();
+        uploaderSharePct = uint8(pct);
+        emit UploaderShare(pct);
+    }
+
     /// Refused above the licensed cap (credit.md §6.7).
     function _setConvCap(uint256 cap) private {
         if (cap > type(uint64).max || cap > _licensed.convCap) revert BadParam();
@@ -651,11 +708,11 @@ contract CreditLedger {
         emit ConvCap(cap);
     }
 
-    /// Returns whether the receipt minted or took at least 1 credit (`useful`, for the gas grant),
-    /// and whether it earns the gas reward: useful, and no earlier receipt of its pair and day was.
+    /// Returns whether the receipt minted at least 1 credit (`mints`, for the gas grant), and whether
+    /// it earns the gas reward: minted or took at least 1, and no earlier receipt of its pair and day did.
     function _settleOne(Receipt calldata r, bytes calldata sig, uint32 today)
         private
-        returns (bool useful, bool reward)
+        returns (bool mints, bool reward)
     {
         if (r.issuer == r.holder || r.issuer == address(0) || r.holder == address(0)) return (false, false);
         if (r.day > today || uint256(r.day) + WINDOW_DAYS < today) return (false, false);
@@ -686,8 +743,8 @@ contract CreditLedger {
         if (minted != 0 || taken != 0) emit Settle(r.issuer, r.holder, r.day, minted, taken);
 
         // 4. gas reward, once per pair and day
-        useful = minted >= UNIT || taken >= UNIT;
-        if (useful && !st.rewarded) {
+        mints = minted >= UNIT;
+        if ((mints || taken >= UNIT) && !st.rewarded) {
             st.rewarded = true;
             reward = true;
         }
@@ -721,7 +778,7 @@ contract CreditLedger {
         if (taken == 0) return 0;
         _useHold(issuerAddr, holderAddr, taken);
 
-        uint256 share = taken * UPLOADER_SHARE_PCT / 100;
+        uint256 share = taken * uploaderSharePct / 100;
         if (share != 0) {
             _touch(holder, holderAddr);
             holder.received += uint128(share);
@@ -840,12 +897,15 @@ contract CreditLedger {
         // Decay up to now is written first. Then the activity counts from today, the day
         // of settlement, so the grace runs from it (credit.md §6.2).
         _touch(holder, r.holder);
-        if (minted >= UNIT && holder.lastActive != today) {
-            // set once a day: a later mint the same day keeps the grace fixed then
+        if (minted >= UNIT && r.kib >= ACTIVE_KIB && holder.lastActive != today) {
+            // counted per pair and day, so settlements inside a turn add up;
+            // set once a day: a later one the same day keeps the grace fixed then
             holder.lastActive = today;
-            // grace by the license state now, fixed for this idle period (credit.md §6.5)
-            holder.graceEnd =
+            // grace by the license state now, fixed for this idle period; never moved back, so activity
+            // after a license cannot end a licensed grace early (credit.md §6.5)
+            uint64 end =
                 uint64(uint256(today) * 1 days + (holder.licenseUntil > block.timestamp ? _licensed.grace : GRACE));
+            if (end > holder.graceEnd) holder.graceEnd = end;
         }
 
         holder.earned += uint128(minted);
@@ -906,7 +966,6 @@ contract CreditLedger {
         totalSupply -= burned;
         emit Transfer(from, to, delivered);
         if (burned != 0) emit Transfer(from, address(0), burned);
-        if (delivered >= UNIT) _grant(to, from, uint32(block.timestamp / 1 days));
     }
 
     /// Takes up to `amount`, from `received` first. Returns what was taken.

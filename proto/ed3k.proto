@@ -1023,7 +1023,7 @@ message Receipt {             // type 35, downloader → uploader, on the file s
   uint64 kib = 2;
   uint64 spent = 3;
   bytes  sig = 4;             // 65 B
-  bytes  proof = 5;           // 65 B, EIP-712 signature over Bid(address payer,address payee,bytes16 challenge)   credit.md §5.2
+  bytes  proof = 5;           // 65 B, EIP-712 signature over Bid(address payer,address payee,bytes16 challenge)   credit.md §4.2
 }
 
 message CreditRelay {         // type 36, request
@@ -1557,7 +1557,7 @@ message GwDelegation {        // gateway.md §3
 // ---------------------------------------------------------------------------------------
 
 message ProxyAsk {            // in FileRequest                                proxy.md §4
-  string link = 1;            // the hoster link as pasted, ≤ 1,024 B; first FileRequest of the stream only
+  string link = 1;            // the hoster link, ≤ 1,024 B, without the buyer's login or session data; empty = late-receipt-only stream (proxy.md §4); first FileRequest of the stream only
   optional uint64 size = 2;   // size the buyer expects; absent = unknown
   bool   rooted = 3;          // FileRequest.root is the file's root, not the link id
   bool   share = 4;           // proxy may publish the link once it holds the file; default: held back   proxy.md §6.3
@@ -1568,7 +1568,7 @@ message ProxyState {          // in FileStatus                                 p
   Reason reason = 2;          // REFUSED only
   uint64 quota = 3;           // bytes sellable today, whole pieces; hint      proxy.md §3
   bool   resumable = 4;       // hoster resumes at an offset                   proxy.md §8
-  uint64 resume_at = 5;       // PAUSED: Unix seconds when budget returns; else 0
+  uint64 resume_at = 5;       // PAUSED: Unix seconds when budget returns; REFUSED{BUSY}: when room is expected, 0 = unknown; else 0
   repeated PieceCommit commits = 6;  // at most 64 per FileStatus; only pieces not yet committed on this stream
   bytes  root = 7;            // 32 B; once the proxy holds the whole file and knows its root
   uint32 keep = 8;            // days fetched pieces are kept after the last paid one
@@ -1583,7 +1583,7 @@ message PieceCommit {         // proxy.md §6.2
   bytes  cv = 2;              // 32 B, BLAKE3 chaining value of the piece; the root for a file of one piece or less
   bytes  blocks = 3;          // n × 32 B, chaining values of its blocks (16, the last piece fewer)
   bytes  sig = 4;             // 64 B, Ed25519 by the proxy's node key over "ed3k v1 proxy commit" ‖ link id(32) ‖ size(8) ‖ index(4) ‖ day(4) ‖ cv(32)
-  uint32 day = 5;             // day the piece was fetched from the hoster, Unix time / 86,400
+  uint32 day = 5;             // day the piece was fetched from the hoster, Unix time / 86,400; buyer accepts today ±1 for a fresh fetch (proxy.md §6.2)
 }
 
 message ProxyAd {             // Record.proxy, kind PROXY                      proxy.md §9

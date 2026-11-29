@@ -72,16 +72,60 @@ contract DecayTest is Base {
     function test_activity_resetsGrace() public {
         fund(alice, 100);
         vm.warp(block.timestamp + 2 days);
-        fund(alice, 1); // >= 1 credit: active today
+        fund(alice, 64); // pair-day of 64 MiB: active today
         vm.warp(graceEnd() + 1 days - 1);
-        assertEq(L.balanceOf(alice), 101 * UNIT);
+        assertEq(L.balanceOf(alice), 164 * UNIT);
     }
 
-    function test_smallMint_notActivity() public {
+    function test_smallPairDay_notActivity() public {
         fund(alice, 100);
         vm.warp(block.timestamp + 2 days);
-        fundKib(rootPk, alice, 1023); // < 1 credit
+        fundKib(rootPk, alice, (64 << 10) - 1); // 1 KiB short
         assertEq(L.accountOf(alice).lastActive, today() - 2);
+    }
+
+    /// Settlements inside a turn (20 MiB each) add up over the pair and day.
+    function test_activity_pairDayAddsUp() public {
+        fund(alice, 20);
+        fund(alice, 20);
+        fund(alice, 20);
+        assertEq(L.accountOf(alice).lastActive, 0);
+        fund(alice, 4); // 64 MiB
+        assertEq(L.accountOf(alice).lastActive, today());
+    }
+
+    /// Other issuers and other days of the same holder do not add up.
+    function test_activity_perPairAndDay() public {
+        fund(alice, 60);
+        fundKib(root2Pk, alice, 60 << 10);
+        settle1(rootPk, rc(root, alice, today() - 1, 60 << 10, 0));
+        assertEq(L.accountOf(alice).lastActive, 0);
+    }
+
+    /// The receipt that brings the pair-day there must itself mint ≥ 1 credit.
+    function test_activity_needsOneCreditMint() public {
+        fundKib(rootPk, alice, (64 << 10) - 512);
+        fundKib(rootPk, alice, 512); // 64 MiB, but half a credit
+        assertEq(L.accountOf(alice).lastActive, 0);
+        fund(alice, 1);
+        assertEq(L.accountOf(alice).lastActive, today());
+    }
+
+    /// An old receipt counts on its settlement day.
+    function test_activity_onSettlementDay() public {
+        settle1(rootPk, rc(root, alice, today() - 5, 64 << 10, 0));
+        assertEq(L.accountOf(alice).lastActive, today());
+    }
+
+    /// KiB lost to the pair limit mint nothing: no activity.
+    function test_activity_notPastPairLimit() public {
+        uint32 first = (today() / 7 + 1) * 7; // first day of a week bin
+        vm.warp(uint256(first) * 1 days);
+        fundKib(rootPk, alice, 10 << 20); // uses up the bin
+        assertEq(L.accountOf(alice).lastActive, first);
+        vm.warp(uint256(first + 1) * 1 days);
+        fund(alice, 100);
+        assertEq(L.accountOf(alice).lastActive, first);
     }
 
     function test_poke_writesBackAndBurns() public {

@@ -1,6 +1,6 @@
 # Extension: credits (`credit`)
 
-**Status:** draft 0.2 (2026-10-12). Not implemented. Optional in wire version 1. **Ledger contract ([`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol)) compiles with solc 0.8.37 and passes unit, fuzz and invariant tests ([`tests/contracts`](../tests/contracts/README.md), 2026-10-18). Stake token of §6.7 ([`contracts/StakeToken.sol`](../contracts/StakeToken.sol)) and the ledger's burn pass their own unit, fuzz and invariant tests (2026-10-27). Neither audited; numbers not simulated against an attack model; no chain deployed. Licenses, conversion cap and gas grant (§6.6–§6.8) in the contract, unit- and fuzz-tested (`tests/contracts/test/License.t.sol`, 2026-11-28).**
+**Status:** draft 0.3 (2026-11-29). Implemented in part (packmule: receipts, bids, holds, relay, stake; 2026-11). Optional in wire version 1. **Ledger contract ([`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol)) compiles with solc 0.8.37 and passes unit, fuzz and invariant tests ([`tests/contracts`](../tests/contracts/README.md), 2026-10-18). Stake token of §6.7 ([`contracts/StakeToken.sol`](../contracts/StakeToken.sol)) and the ledger's burn pass their own unit, fuzz and invariant tests (2026-10-27). Neither audited; numbers not simulated against an attack model; no chain deployed. Licenses, conversion cap and gas grant (§6.6–§6.8) in the contract, unit- and fuzz-tested (`tests/contracts/test/License.t.sol`, 2026-11-29).**
 **Extends:** [`Protocol.md`](../Protocol.md) §2, §5.1, §12.1 and §12.5. § = this document unless a document is named.
 **Capability:** bit 16, `CREDIT`. Message types 35 to 37. One field in `FileRequest`, one in `FileStatus`.
 **Needs:** JSON-RPC access to a credit-ledger node (§7). The ledger is its own chain, outside ed3k.
@@ -37,7 +37,7 @@ waits longer at uploaders selling priority.
             ◀─── FileStatus{rank, credit: payee, challenge, floor, clearing}
  Receipt{counters as they stand,
          proof} ────────────────────▶  verify `proof`: `payer` is D's
- hold(payee, 16 × bid) ──────────────────────────────────────────────▶ locked for 6 h
+ hold(payee, 20 × bid) ──────────────────────────────────────────────▶ locked for 6 h
                                        bid wins a priority slot:
                                        eth_call holdOf(payer, payee) ▶
             ◀─── FileStatus{rank = 0, credit: price, due}
@@ -142,7 +142,7 @@ In a priority slot (§5) the downloader pays **one tranche ahead**. Uploader sta
 uploader:
 due   = spent at the start of the turn
       + Σ ceil(price of each tranche delivered in this turn × its bytes / 2²⁰)
-      + ceil(price now × 4 MiB / 2²⁰)                      prices in µ per MiB, as in §5.2
+      + ceil(price now × ahead / 2²⁰)                      prices in µ per MiB, as in §5.2; ahead = min(4 MiB, file bytes after the paid mark)
       − carry                                               paid by the previous priority turn at this uploader today and not used
 
 downloader:
@@ -151,10 +151,14 @@ bound = spent at the start of the turn
       + 4 × max_price                                       one tranche ahead
 ```
 
-- Amounts are whole µ, rounded up per tranche. A partly delivered tranche (stream live) counts bytes delivered so far.
+- Amounts are whole µ, rounded up per tranche. A partly delivered tranche (stream live) counts bytes delivered so far;
+  on a hoster proxy stream pieces count whole, for `due` and bound ([`proxy.md`](proxy.md) §5).
+  The tranche ahead is never charged beyond the file's end: the last one is its own size.
   `carry` ≤ one tranche, 0 without earlier turn. `due` ≥ 0: if `carry` exceeds the rest of the
   sum, `due` is 0. Sides need not compute the same number: `due` is the uploader's; the bound
-  protects the downloader.
+  protects the downloader. On a hoster proxy stream without a root, bytes block-checked
+  against the proxy's commitment ([`proxy.md`](proxy.md) §6.2) count as verified for the bound,
+  not for `kib`.
 - `due` goes in the slot-granting `FileStatus` and in another whenever it changes: on sending the
   last byte of the paid tranches (paid mark), with a new `price`, and after the first receipt of a
   new day. At the paid mark `due` covers delivered tranches whole and the next one ahead, so the
@@ -165,6 +169,10 @@ bound = spent at the start of the turn
   (`Protocol.md` §12.2), until its tranche is paid; not refused.
 - Each further receipt adds the tranche just received to `kib` and carries the last `due` as
   `spent`.
+- A downloader MUST NOT sign a `spent` that takes its unsettled payments at this uploader (§5.2)
+  above the running hold it has there: beyond a hold a settlement can come up short and flag it
+  `overdrawn` (§6.2). Uploader puts no such `due` (§5.2); one sent anyway is unsigned until the
+  hold is raised. A node that cannot read counts its last signed hold less `spent` signed after.
 - A downloader MUST NOT sign a `spent` above `due`, nor above its bound. `due` above the bound →
   downloader signs `kib` with `spent` unchanged and waits for the next `due`. None within the bound → uploader
   takes the slot away as for a late payment (§5.2); downloader SHOULD NOT bid there again.
@@ -230,7 +238,8 @@ message CreditOffer {
   `FileRequest` a raise counts as an early return of `Protocol.md` §12.5 and is answered per
   §12.5; a lower bid is no reason to return early (an entry away pays nothing).
 - A `FileRequest` for another file inside a turn (`Protocol.md` §12.5) keeps the bid; a priority
-  turn goes on at the same `price`, `due` keeps counting.
+  turn goes on at the same `price`, `due` keeps counting. Except a switch to or from a `proxy`
+  stream: ends the turn ([`proxy.md`](proxy.md) §2).
 - A `payer` other than the queue entry's **voids the bid** (§5.2): entry keeps its normal-queue
   place, no bid until a `max_price` and a receipt with `proof` for the new `payer` arrive. Not
   one of the two void bids of §5.2.
@@ -269,7 +278,7 @@ message Receipt {             // type 35, downloader → uploader, on the file s
 - `kib` not below the held receipt's for that `day`: counters only grow (§3),
 - `spent` not below the held receipt's for that `day`.
 
-A failing receipt is dropped. Receipts are not answered. **Whether `spent` covers `due` (§3.2)
+A failing receipt is dropped. Receipts are not answered (except a late one on its own stream, [`proxy.md`](proxy.md) §4). **Whether `spent` covers `due` (§3.2)
 does not make a receipt valid or not.** It decides only whether the uploader serves the next
 tranche: a last receipt paying less than due still counts for its `kib` and what it pays.
 
@@ -371,11 +380,15 @@ An uploader with a `floor` gives some upload slots to bidders.
   ([`proxy.md`](proxy.md) §2) run inside this lane.
 - A priority slot no bid asks for serves the normal queue; a later bid can end that turn (§5.3).
 - A priority slot is a **turn** like any other (`Protocol.md` §12.5), except its minimum time
-  does not apply: 16 MiB or 1 h, so the hold of one 16 MiB turn (§5.2) covers it.
+  does not apply: 16 MiB or 1 h. The hold of §5.2 covers it with the tranche paid ahead
+  (§3.2): 16 + 4 MiB at the bid. Except a hoster proxy turn for a non-resumable link
+  ([`proxy.md`](proxy.md) §2): no 1 h cap, runs until the file is sent.
+- On a hoster proxy stream the 16 MiB count pieces as charged: whole ([`proxy.md`](proxy.md) §5).
 - After 16 MiB the uploader MAY go on while no other bid waits and the downloader keeps paying.
 - A bid does not move the entry in the normal queue, either way. A downloader whose bid never
   wins is served as if it had not bid.
-- `floor` SHOULD be at least 1,000,000 µ per MiB (1 credit) *(initial)*.
+- `floor` SHOULD be at least 2,000,000 µ per MiB (2 credits) *(initial)*, of a proxy turn
+  ([`proxy.md`](proxy.md)) 3,000,000 (3 credits) *(initial)*.
 
 ### 5.2 Who gets the slot, and at what price
 
@@ -388,8 +401,9 @@ at least `floor` and whose payer is **eligible**:
   valid `proof` counts for its `kib` and `spent` but makes no entry eligible,
 - no other queue entry still queued or served sent a valid `proof` for this `payer` before: one
   node per credit address (§2),
-- `holdOf(payer, payee)` (§6.5) returns `amount` ≥ 16 × `max_price` µ (a whole 16 MiB turn at the
-  bid) and an `until` at least 2 h *(initial)* ahead: a turn, the read's age, and time to settle
+- `holdOf(payer, payee)` (§6.5) returns `amount` with `amount` − **unsettled** ≥ 20 × `max_price` µ
+  (a whole 16 MiB turn at the bid plus the tranche paid ahead, §3.2). Unsettled = growth of `spent` in this payer's receipts, all days and turns,
+  not settled as of that read: so one hold doesn't back two turns. And an `until` at least 2 h *(initial)* ahead: a turn, the read's age, and time to settle
   after the turn,
 - account not `overdrawn` (§6.4),
 - both read via the RPC of §7 no more than 10 min *(initial)* ago.
@@ -397,9 +411,12 @@ at least `floor` and whose payer is **eligible**:
 A **hold** makes the bid honest: downloader locks that amount for this uploader for 6 h
 *(initial)*, and cannot meanwhile move it or lower the hold.
 
-- Bidder places one hold per uploader bid at, each one turn at its bid, renewed every 3 h *(initial; half the
+- Bidder places one hold per uploader bid at, each at least one turn plus a tranche at its bid (20 ×), renewed every 3 h *(initial; half the
   time of a hold)* while bidding. Sum of holds = what it can lose; ledger refuses holds beyond
-  90 % of the balance, at every renewal.
+  90 % of the balance, at every renewal; a client keeps them within its own limit of §5.4.
+- A bidder SHOULD hold for what it expects to buy there within the 6 h (e.g. 256 MiB, or the rest
+  of the file), as far as the limit of §5.4 goes: at 20 × the uploader settles about every 16 MiB, each
+  settlement ~90,000 gas plus a new hold, while a pair-day earns one reward (§6.6).
 - A settled payment uses the hold up (§6.5); for a further turn the bidder raises it again, at
   the latest with its next renewal.
 - A bidder that stops lets the hold run out, then releases it (`hold` with `amount` = 0).
@@ -407,6 +424,16 @@ A **hold** makes the bid honest: downloader locks that amount for this uploader 
 - **The uploader MUST settle a receipt whose `spent` grew, and do so before the `until` it
   read** (§6.2). It MAY settle inside a turn. Serving for payments it cannot settle before
   `until` is at its own risk.
+- **A long turn** (on after 16 MiB, §5.1, or an unbroken proxy turn, §5.3) can outlast the
+  `until` read and the hold's amount. Uploader still settles before that `until`, so it
+  settles inside the turn: at the latest when the next `due` would take the payer's unsettled
+  `spent` above the hold's `amount`, or 2 h before `until`. **In every turn** it sends no `due`
+  beyond that `amount`: payment beyond a hold can leave the payer short (§6.2). A settlement uses
+  the hold up (§6.5); uploader sends the next `due` only
+  once `holdOf` less unsettled reads ≥ 20 × `max_price` again with an `until` ≥ 2 h ahead, and the bidder
+  raises and renews its hold as it sees the settlement, or before it, so the turn needn't wait. Paid per tranche, so a hold of 20 ×
+  suffices between settlements. `holdOf` not back at that within 5 min
+  *(initial)* of the settlement's block → turn ends as for a late payment; entry keeps its bid.
 - A hiding node (§9.1) sends no transaction of its own; it signs its hold and sends it via a
   relay, as a rule the uploader it bids at (§4.3).
 
@@ -459,10 +486,16 @@ remaining = bytes left of that turn / its rate over the last 10 s (initial)
 | more than 60 s *(initial)* | ends the turn after the block being sent, gives the slot to the bidder |
 | 60 s or less | lets the turn run out; bidder gets the slot then |
 
-- Bytes left = rest of the turn (rest of the 16 MiB, or its rate × rest of its minimum time,
-  `Protocol.md` §12.5, whichever is more) or rest of what the downloader still needs from this
+- Bytes left = rest of the turn (rest of the 16 MiB, or for a normal-queue turn its rate × rest
+  of its minimum time, `Protocol.md` §12.5, whichever is more; a priority turn has no minimum
+  time, §5.1) or rest of what the downloader still needs from this
   uploader, whichever is less. A turn sending nothing counts as more than 60 s.
 - If every normal turn has ≤ 60 s left, the bidder gets the first of them that ends.
+- **Exception: a hoster proxy turn for a non-resumable link** ([`proxy.md`](proxy.md) §2) is
+  never picked; no bid ends it. It holds its lane slot until the file is sent, or until late
+  payment (§5.2), no outstanding range (`Protocol.md` §12.5) or a too slow buyer
+  ([`proxy.md`](proxy.md) §2) ends it. At most 1 such turn per
+  uploader at a time *(initial)*.
 - A bid above a running priority turn's price but not above its `max_price` ends nothing; it
   raises the price (§5.2).
 - **A bidder whose turn was ended** keeps normal-queue entry and bid; paid-ahead counts for its
@@ -478,15 +511,21 @@ remaining = bytes left of that turn / its rate over the last 10 s (initial)
 - A client SHOULD bid per file, with a user-set limit, and SHOULD offer a limit for credits spent
   per day.
 - It SHOULD NOT bid at an uploader whose `floor` is above its limit.
-- Exposure: one tranche per uploader where it holds a priority slot. Locked: one turn at its bid
-  per uploader bid at, for 6 h from last renewal (§5.2); these holds sum within 90 % of its
-  balance (§6.5).
-- A downloader that signed more `spent` in total than it has is **overdrawn** once receipts are
-  settled (§6.4). A client MUST keep its open payments summed at or below 80 % *(initial)* of
-  its balance as last read, so two days of decay (§6.5) cannot leave it short. Open payments =
-  `spent` signed for today and yesterday, over all holders: only those can set `overdrawn`
-  (§6.2). A receipt settled more than 1 day after its `day` takes what is there and does not flag
-  the account (§6.2).
+- Exposure: one tranche per uploader where it holds a priority slot. Locked: at least one turn plus a tranche
+  (20 MiB) at its bid per uploader bid at, more if it holds for longer buying (§5.2), for 6 h from last renewal (§5.2); these holds sum within the limit below.
+- A downloader whose settled payments find less than they ask is **overdrawn** (§6.4), also when
+  the balance is there but held for others (§6.2). A client MUST keep, at every payment it signs
+  and every hold it places, raises or renews, with its balance as last read:
+
+```
+Σ holds ÷ 0.9  +  Σ over payees max(0, unsettled − running hold there)  ≤  80 % of balance (initial)
+```
+
+  Holds: all not released, expired ones too. Unsettled: `spent` signed for today and yesterday, not
+  settled as last read; a receipt settled more than 1 day after its `day` sets no flag (§6.2).
+  Two days of decay (§6.5) leave 81 %. So holds sum to at most 72 % of the balance, and a hold
+  gone before its payment is settled (payee released it, §6.5, or it ran out) doesn't break the
+  limit: the freed room is not free, its unsettled payment moves to the second sum.
 
 ## 6. The ledger
 
@@ -508,18 +547,19 @@ struct Account {
     uint64  inflow;         // KiB received credit for, from mature issuers
     uint16  issuers;        // distinct mature issuers among them
     bool    overdrawn;
-    uint64  graceEnd;       // end of grace, fixed when lastActive is set (§6.5)
     bool    granted;        // gas grant paid (§6.6)
+    uint64  graceEnd;       // end of grace, fixed when lastActive is set (§6.5)
     uint32  burnDay;        // day of the newest burn (§6.7)
     uint64  burnedToday;    // µ burned on burnDay (§6.7)
     uint64  licenseUntil;   // §6.8; 0 = none
     bool    revoked;        // §6.8; activation refused while set
+    uint64  licensedAt;     // §6.8; first activation, 0 = never
 }
 ```
 
 - `balanceOf` is `earned + received` after decay (§6.5).
 - An account is **registered** on first appearing, as issuer or holder, in a receipt passing
-  every check of §6.2, whether or not it mints.
+  every check of §6.2, whether or not it mints, or by `activateLicense` (§6.8).
 
 ### 6.2 Settlement
 
@@ -545,17 +585,23 @@ Then, in order:
    what is there w/o the flag, rest no longer owed. A payment does not dip into the issuer's holds for
    other payees (§6.5): takes its own hold as far as balance less those holds covers it, beyond
    its hold only what is left above them ÷ 0.9; the missing rest is short like any other. Taken
-   also comes out of the issuer's hold for this holder (§6.5). **10 % of what is taken goes to the uploader**, into the holder's `received`; the rest
+   also comes out of the issuer's hold for this holder (§6.5). **`uploaderSharePct` (initial 50 %) of what is taken goes to the uploader**, into the holder's `received`; the rest
    is burned ([`docs/credit-ledger.md`](../docs/credit-ledger.md) §9).
 2. **Mint.** If issuer is mature (§6.3) and not overdrawn, growth of `kib` is minted to holder's
    `earned`, up to what is left of the issuer's weekly limit and the pair limit (§6.3). Excess is
    lost.
-3. **Activity.** If ≥ 1 credit was minted, holder's decay is written up to now and `lastActive`
-   becomes today by the chain's clock. Grace runs from the settlement day; `graceEnd` =
-   start of that day + grace by the holder's license state now (§6.5). Set at the first such
+3. **Activity.** If the receipt minted ≥ 1 credit and settled `kib` of its (issuer, holder,
+   `day`) is now ≥ 65,536 (64 MiB) *(initial)*, holder's decay is written up to now and
+   `lastActive` becomes today by the chain's clock. Counted per pair and day, so settlements
+   inside a turn (§5.2) add up; a pair-day below 64 MiB is no activity, so a trickle of small
+   pair-days keeps no hoard from decaying (bound: §8). Grace runs from the settlement day; `graceEnd` =
+   start of that day + grace by the holder's license state now (§6.5), but never moved back: the
+   later of that and the `graceEnd` set before. Set at the first such
    settlement of a day; a later one the same day changes neither.
 4. **Gas reward:** receipt earns the reward of §6.6 if first of its pair and day to mint or take
    at least 1 credit.
+5. **Gas grant** (§6.6): if the receipt minted ≥ 1 credit, issuer and holder each get the grant
+   once ever, source = issuer.
 
 - Issuer **not mature** → step 1 only. Settled `kib` stays put, so the receipt can be settled
   again once the issuer matured, within the 7 days. A holder reads `isMature` (or `accountOf`)
@@ -578,8 +624,9 @@ Signing is free, so who may mint is the whole question. A receipt mints only if 
 |---|---|
 | Age | registered ≥ 30 days |
 | Contribution | credit minted to it for ≥ 1 GiB, from ≥ 3 distinct mature issuers |
+| **Bootstrap** | every account, for `bootstrapPeriod` from deployment, *initial* 180 days; the other rows do not matter until it ends |
 | Roots | operators' credit addresses (§7.2) mature from the start, one per operator |
-| Licensed | while licensed (§6.8): age and contribution of the licensed parameters, *initial* 15 days, 512 MiB from 2 mature issuers; operators may set them down to the floors of §6.8 (7 days, 256 MiB from 2), not to 0 |
+| Licensed | while licensed (§6.8): age (from the later of registration and first activation) and contribution of the licensed parameters, *initial* 15 days, 512 MiB from 2 mature issuers; operators may set them down to the floors of §6.8 (7 days, 256 MiB from 2), not to 0 |
 
 | Limit | Value *(initial, not simulated)* |
 |---|---|
@@ -588,7 +635,11 @@ Signing is free, so who may mint is the whole question. A receipt mints only if 
 | `kib` of one receipt | 50 GiB |
 | Age of a receipt at settlement | 7 days |
 
-- A new node downloads, earns, spends from day one; only receipts it *signs* do not mint yet. Its
+- **Bootstrap.** `setBootstrapPeriod` (operator contract, after a vote; 0 to 3650 days from deployment) ends,
+  extends or restarts it. The limits below hold all the time. Contribution minted in it counts for
+  maturity after it. `uploaderSharePct` is set the same way (`setUploaderShare`, 0 to 90: a payment to
+  oneself is never cheaper than a transfer); it holds for payments settled from then on.
+- After the bootstrap period a new node downloads, earns, spends from day one; only receipts it *signs* do not mint yet. Its
   uploaders are credited later, if it matures within the 7 days a receipt can be settled in
   (§6.2).
 - Making one more key a mature issuer: attacker uploads 1 GiB to three mature issuers through it
@@ -618,11 +669,11 @@ A new address costs the 10 % transfer burn (§6.5), so the bound is per address,
 
 | | Value |
 |---|---|
-| Grace | 3 days after `lastActive`, no decay; licensed (§6.8): `licGrace`, *initial* 14 days. Fixed in `graceEnd` when `lastActive` is set (§6.2), by the license state then: a license expiring, revoked or activated later, or a vote changing `licGrace`, does not change the decay of that idle period, so decay stays ≤ one step per 24 h (holds, §5.4) |
+| Grace | 3 days after `lastActive`, no decay; licensed (§6.8): `licGrace`, *initial* 14 days. Fixed in `graceEnd` when `lastActive` is set (§6.2), by the license state then, and never moved back by a later activity (a free one after a license keeps the rest of the licensed grace): a license expiring, revoked or activated later, or a vote changing `licGrace`, does not change the decay of that idle period, so decay stays ≤ one step per 24 h (holds, §5.4). An account without activity so far has no grace: what it gets decays from the next midnight UTC, so the first step can come under 24 h |
 | Then | × 0.9 per full 24 h, on current balance, rounded up (x − ⌊x/10⌋) |
 | `earned` | stops at the first step that takes it below 10 credits |
 | `received` | goes on; below 1 credit → 0, except while the account holds something (then stops below 10 µ) |
-| Activity | a settlement that minted ≥ 1 credit, on its settlement day. Nothing else |
+| Activity | a receipt whose settlement minted ≥ 1 credit to the holder and brought its (issuer, holder, `day`) to ≥ 64 MiB settled *(initial)*, on its settlement day (§6.2). Nothing else |
 
 An account that stops uploading keeps about 31 % after two weeks, ends just below 10 credits.
 `poke(address)` writes an account's decay back; anyone can call it.
@@ -638,7 +689,7 @@ An account that stops uploading keeps about 31 % after two weeks, ends just belo
 - Every address decays, contracts too; an exchange pool is an inactive account.
 - `balanceOf` falls with time without an event. `totalSupply` = supply as last written, an upper
   bound.
-- A transfer costs gas, earns no reward (§6.6).
+- A transfer costs gas, earns no reward and no gas grant (§6.6).
 
 **Holds.**
 
@@ -695,16 +746,20 @@ that coin for useful work, via the chain's native minter:
 **Gas grant.** Every new address gets native coin once, so it can send its own transactions:
 
 - `gasGrant` *(initial: the gas of 20 `settle` calls of one receipt each)* minted to an address
-  the first time it is issuer or holder in a receipt that mints or takes ≥ 1 credit, or receives
-  a transfer of ≥ 1 credit after the burn. Once per address, ever (`granted` flag).
+  the first time it is issuer or holder in a receipt that **mints** ≥ 1 credit (so its issuer is
+  mature, §6.3). Once per address, ever (`granted` flag).
+- Transfers and payments alone (a receipt that only takes) grant nothing: every sender or payer
+  would be a source of its own, and the daily cap could be bought for a fraction of a credit
+  per grant.
 - At most `gasGrantDaily` *(initial 10,000)* grants per day over the chain; past it, none that
   day, the address gets it at its next qualifying event.
-- At most `gasGrantPerSource` *(initial 4)* grants per day caused by one source: receipts of
-  one issuer (its own grant and its holders' together), transfers of one sender. Signing is
-  free, so without it one mature key could take the day's grants for addresses of its own.
-  Past it, as past the daily cap.
+- At most `gasGrantPerSource` *(initial 4)* grants per day caused by one source = the issuer of
+  the receipt (its own grant and its holders' together). Signing is free, so without it one
+  mature key could take the day's grants for addresses of its own. Past it, as past the daily
+  cap.
 - Registration alone (a `kib` = 0 receipt) grants nothing: free (§13), would fund block filling.
-- Operators set the three values (§7.2) with `setGasGrant`; 0 turns it off.
+- Operators set the three values (§7.2) with `setGasGrant`; any of them 0 turns it off.
+  `amount` at most 10¹⁸ wei; above refused.
 
 ```solidity
 function setGasGrant(uint256 amount, uint32 daily, uint32 perSource) external;   // the operator contract only
@@ -819,14 +874,18 @@ struct LicensedParams {
 - `serial` used once, over all accounts. `until` > now, else refused. A later license for the
   same account replaces `until` if later; one not later is refused. Signer changed → licenses
   signed by the old key not yet activated are refused; activated ones stay.
-- Activation registers a new account (§6.1): its licensed maturity age runs from then.
+- Activation registers a new account (§6.1). The first activation sets `licensedAt` (kept for
+  good, later ones and a revoke leave it); licensed maturity needs now ≥ max(`registeredAt`,
+  `licensedAt`) + licensed age, so an address pre-aged by a free registration (§13) still waits
+  the licensed age after activation.
 - At most `licenseDaily` *(initial 1,000)* activations per day (`day` of §1, chain clock) over
   the chain; past it, refused that day. Bounds what a leaked signer key does per day (§13).
 - **Licensed** = `until` > now. Expiry needs no call; values fall back at once, except grace,
   fixed per idle period (§6.5).
 - `revokeLicense` sets `until` to 0 and `revoked` (chargeback, fraud), after a vote. While
   `revoked` is set every activation for the account is refused, whatever its serial; only a vote
-  (`clearRevoke`) clears it.
+  (`clearRevoke`) clears it. `clearRevoke` restores no `until`: a new license (new serial) is
+  needed.
 - `overdrawn` (§6.4) is not lifted by a license.
 
 | Value | Free | Licensed *(initial, operators set)* | Where |
@@ -846,7 +905,7 @@ struct LicensedParams {
 - **Weekly mint limits stay** for licensed issuers: two licensed addresses signing for each
   other mint no more a week than two mature free ones. A license buys time, not volume.
 - Value read at use: maturity at settlement, delay at the burn (fixed for that claim, as the
-  rate), grace when `lastActive` is set (fixed for that idle period, §6.5).
+  rate), grace when `lastActive` is set (fixed for that idle period, never moved back, §6.5).
 
 **Badge.** A node MAY show peers its license: credit key signs EIP-712, ledger domain (§3),
 `Badge(bytes16 node,uint64 until)`: `node` = its node ID (16 B, `Protocol.md` §6.1), `until`
@@ -886,11 +945,16 @@ when it has them. Test vectors use a test domain: chain ID 31337 and contract ad
 - **Gas**: static price 1 wei, the lowest the chain accepts.
 - **Only the operator contract may deploy contracts**, so the chain carries only the ledger, its
   stake token (§6.7), the operator contract and the bridge's home contract.
-- Operator contract sets the stake token parameters and conversion cap (§6.7), the license
+- Operator contract sets the bootstrap period (§6.3), the uploader's share (§6.2), the stake token parameters and conversion cap (§6.7), the license
   signer and licensed parameters, revokes and clears revokes (§6.8), the gas grant (§6.6). Each
   after a vote of two thirds of all current operators.
 - **Joining is by vote only.** No node becomes an operator without two thirds of all current
   operators.
+- **Votes.** Only approvals by current operators count, each given in its current membership:
+  removed and admitted again = approve again. Two thirds is taken when the proposal runs. A
+  proposal not run within 14 days *(initial)* expires.
+- **Minimum operators**: 1 *(initial)*, set by vote between 1 and the current number. A removal
+  MUST NOT go below it.
 - Ledger contract is the one account allowed to mint the native coin (§6.6).
 - An accepted block is final. Clients read at tag `latest`.
 
@@ -926,11 +990,17 @@ function stakeDelay() external view returns (uint64);                           
 function stakeToken() external view returns (address);                                // §6.7
 function nextClaimId() external view returns (uint256);                               // §6.7, id of the next burn
 function convCap() external view returns (uint64);                                    // §6.7
+function bootstrapPeriod() external view returns (uint64);                            // §6.3, seconds from deployedAt
+function deployedAt() external view returns (uint64);                                 // §6.3
+function inBootstrap() external view returns (bool);                                  // §6.3
+function uploaderSharePct() external view returns (uint8);                            // §6.2
 function burnedToday(address account) external view returns (uint64);                 // §6.7
 function licenseOf(address account) external view returns (uint64 until, bool revoked);  // §6.8
 function licensedParams() external view returns (LicensedParams memory);             // §6.8
 function gasGrant() external view returns (uint256 amount, uint32 daily, uint32 perSource);  // §6.6
 function granted(address account) external view returns (bool);                      // §6.6
+function licenseSigner() external view returns (address);                            // §6.8, 0 = none
+function serialUsed(uint64 serial) external view returns (bool);                     // §6.8
 
 struct AccountView {        // the account of §6.1 with decay applied as of now
     uint256 earned;
@@ -970,12 +1040,13 @@ no root is mature by that rule; the call does not fail, `settle` goes on.
 | Uploader does not settle payments | downloader keeps credits it spent | uploader loses the mint of the same receipt: both one object |
 | Downloader does not sign | uploader earns no credits | one tranche; local ranking (§3.1) |
 | Downloader stops paying in a turn | none | payment is one tranche ahead |
+| Uploader releases a hold, waits for the payer to hold the freed room elsewhere, settles | payer `overdrawn` | the payer's limit of §5.4 counts the unsettled payment |
 | Downloader signs payments to many uploaders | each gives up to a tranche for nothing | `overdrawn`, for good (§6.4); fresh address costs a 10 % burn |
 | Uploader sends data failing verification | none: only verified blocks count in `kib` | downloader bans it after 2 bad blocks within 24 h (`Protocol.md` §12.3) |
 | Two keys of one person sign for each other | credits without upload | maturity, 10 GiB per pair and week, weekly limit (§6.3) |
 | Mature user signs large receipts for friends | the same | 10 GiB per friend and week |
 | Group of mature keys makes new keys mature | more minting keys, each up to the weekly limit | 30 days and 1 GiB of the group's limits per key; **not bounded in number** (§13) |
-| Uploader overcharges to earn its 10 % | downloader pays up to its maximum | never above `max_price`; gain = a tenth of the difference |
+| Uploader overcharges to earn its share | downloader pays up to its maximum | never above `max_price`; gain = the share (half) of the difference |
 | Bidder's turn ended by a higher bid | loses what it paid ahead, if no other turn that day | one tranche |
 | Farming credits to sell them | credits get a price (§10) | decay, 10 % on transfer, the limits |
 | Node bids under another's `payer` | none | not eligible w/o a `proof` by that key over its own queue entry's `challenge` (§5.2); a replayed receipt makes nothing eligible; void bids count per node ID |
@@ -987,9 +1058,10 @@ no root is mature by that rule; the call does not fail, `settle` goes on.
 | Farming credits to burn for E3S | farming pays in a token with a market price | limits of §6.3, decay up to the burn, delay of §6.7; **the limits now guard a token with a price** (§13) |
 | Burn, then move credits away before the claim | none | credits gone at the burn |
 | Operators change rate or delay | later burns get more/less, or wait longer | never a waiting claim; delay at most 365 days (§6.7) |
-| License signer key leaks | licensed addresses for anyone: mature sooner, each minting up to the weekly limit | `licenseDaily` activations a day; licensed maturity floors 7 days, 256 MiB from 2 mature issuers (§6.8); vote replaces the signer, revokes one by one (§13) |
+| License signer key leaks | licensed addresses for anyone: mature sooner, each minting up to the weekly limit | `licenseDaily` activations a day; licensed maturity floors 7 days after activation (pre-aging does not count), 256 MiB from 2 mature issuers (§6.8); vote replaces the signer, revokes one by one (§13) |
 | Licensed addresses buy maturity for a group | faster colluding growth | license price per key; floors above; weekly limits stay (§6.8) |
-| One key farms gas grants | coin for block filling, honest new addresses wait | `gasGrantPerSource` per issuer or sender and day, `gasGrantDaily` (§6.6) |
+| One key farms gas grants | coin for block filling, honest new addresses wait | only a mint grants, so a source is a mature issuer; `gasGrantPerSource` per issuer and day, `gasGrantDaily` (§6.6); transfers and payments grant nothing |
+| Friend keeps a hoard from decaying with small receipts | a large balance never decays | only a minting receipt of a pair-day ≥ 64 MiB is activity (§6.2, §6.5). One pair-day can be settled on for 7 more days, +1 MiB each a new activity: 64 MiB + 1 MiB per day of the pair limit keep a hoard for up to 7 days plus a grace period |
 
 ## 9. What others learn
 
@@ -999,10 +1071,12 @@ the other, on which day, what was paid. No file, no host address, no node ID.
 **A credit address is not secret from peers**: a node tells it to every peer with `CREDIT` opening a file
 stream to it. Whoever does that with many nodes maps node IDs and host addresses to credit
 addresses, exposing each node's whole trade history on the ledger. The price of a public ledger,
-and the main reason to leave the extension off.
+and the main reason to turn the downloader's side off.
 
-- A client MUST leave the extension **off by default** and MUST tell the user the above when it is
-  switched on.
+- A client MAY have the extension **on by default**, also without a switch for the uploader's side (it tells
+  its `payee` and takes receipts). It MUST have a switch for the **downloader's side**: off, it names no
+  `payer`, signs no receipt, bids nothing. It MUST tell the user the above where that switch is, and
+  MUST NOT pay without the user's choice.
 - A hiding node MUST NOT send its node's credit address in a session through an anonymous path
   ([`hops.md`](hops.md)); §9.1 says what it may use there. A non-hiding node answers in such a
   session as on any connection.
@@ -1040,7 +1114,8 @@ with a credit address of its own:
 - **It bids with a signed hold** (`holdFor`, §6.5), sent by `CreditRelay` to the uploader bid at,
   renewed the same way; the signature needs no read. Ledger pays nothing for a hold; uploader
   sends it for its share of the turn (§4.3).
-- Reward gas coin (§6.6) sent to this address stays unused: the address sends no own transaction; the
+- Reward gas coin and the gas grant (§6.6) sent to this address stay unused (the grant still
+  takes a daily slot): the address sends no own transaction; the
   relay's part of the reward pays the relay. Gas coin MUST NOT be
   sent to it from the other address.
 - **No burn** (§6.7): a burn is its own transaction; `CreditRelay` carries none. A stake token
@@ -1091,35 +1166,37 @@ credits off under its anonymous key.
 | RPC reads of an uploader | two calls per bidder per 10 min |
 | Transactions of an uploader | one `settle` per 48 h with that period's receipts; one more for receipts with a payment, before their hold runs out; a `holdFor` per signed hold it relays |
 | Transactions of a bidder | one `hold` per uploader bid at, every 3 h while bidding; none if its holds are relayed |
-| Ledger state | one entry per settled (issuer, holder, day), one per (issuer, week) and one per (issuer, holder, week) that minted, one per (payer, payee) that placed a hold and one per (payer, payee) that used `holdFor`, kept for good; one per burn until claimed |
+| Ledger state | one entry per settled (issuer, holder, day), one per (issuer, week) and one per (issuer, holder, week) that minted, one per (payer, payee) that placed a hold and one per (payer, payee) that used `holdFor`, kept for good; one per burn until claimed; one per license `serial` activated and one grant counter per issuer that caused a grant, kept for good |
 
-Gas **measured** 2026-11-28 (first 2026-10-18; licenses, conversion cap and gas grant added):
+Gas **measured** 2026-11-29 (first 2026-10-18; receipts that mint count as activity, §6.2):
 solc 0.8.37, optimizer on (200 runs), EVM cancun, one transaction
 per call, receipt `gasUsed` (21,000 and calldata included, after refunds), with
 [`tests/contracts/gas/measure.py`](../tests/contracts/gas/measure.py). Native minter was a stub,
 so on a real chain a reward-paying call adds the minter's own cost: about 30,000 per
 `mintNativeCoin`, two per reward unless caller is the holder. Where the precompile refuses
-(ledger not allowed to mint), each such call burns its 60,000 gas cap. Gas grant off in the rows
-below; each grant adds about 27,900 plus one `mintNativeCoin`. Chain size after a year
+(ledger not allowed to mint), each such call burns its 60,000 gas cap. Gas grant off and
+bootstrap over in the rows below; each grant adds about 27,900 plus one `mintNativeCoin`. Chain size after a year
 **not measured**.
 
 | Call | Gas |
 |---|---|
-| `settle`, first receipt of a pair and day, two new accounts | 272,500 |
-| `settle`, first receipt of a pair and day, accounts and weeks known | 125,100 |
-| `settle`, first of a pair and week / of a pair and issuer week | 142,200 / 159,300 |
-| `settle`, later receipt of the same pair and day (no reward) | 97,500 |
-| `settle`, each further later receipt in the same call: same pair and day / another holder | 31,700 / 54,900 |
-| `settle`, each further first receipt of a pair and day in the same call, another holder (with its reward) | 80,000 |
-| `settle`, later receipt that takes / that also uses a hold up | 87,300 / 93,800 |
+| `settle`, first receipt of a pair and day, two new accounts | 273,000 |
+| `settle`, first receipt of a pair and day, accounts and weeks known | 127,800 |
+| `settle`, first of a pair and week / of a pair and issuer week | 144,900 / 162,000 |
+| `settle`, later receipt of the same pair and day (no reward) | 100,000 |
+| `settle`, each further later receipt in the same call: same pair and day / another holder | 31,900 / 55,100 |
+| `settle`, each further first receipt of a pair and day in the same call, another holder (with its reward) | 80,700 |
+| `settle`, later receipt that takes / that also uses a hold up | 84,100 / 90,600 |
 | `hold`, first for a payee / for a further payee | 75,900 / 58,800 |
 | `hold`, renewal; one that writes back a step of decay | 38,600–41,700; 54,600 |
-| `holdFor`, first for (payer, payee) / later | 105,600 / 51,500 |
+| `holdFor`, first for (payer, payee) / later | 105,600 / 48,800 |
 | `release` / `sweep` | 29,800 / 28,300 |
-| `transfer` to an account / to a new address | 57,300 / 96,700 |
-| `transfer`, decay written back on one side / both | 70,000 / 77,600 |
-| `transferFrom`, finite / unlimited allowance | 63,200 / 60,100 |
-| `poke` | 32,100–46,000 |
+| `transfer` to an account / to a new address | 57,500 / 94,500 |
+| `transfer`, decay written back on one side / both | 67,700 / 75,400 |
+| `transferFrom`, finite / unlimited allowance | 63,500 / 60,300 |
+| `poke` | 32,100–46,800 |
+| `activateLicense` (paid by the selling site, §6.8) | not measured |
+| `setConvCap`, `setLicensedParams`, `setGasGrant`, `setLicenseSigner`, `revokeLicense`, `clearRevoke`, through the operator contract | not measured |
 
 Stake token (§6.7), measured the same way 2026-10-27 (Foundry 1.8.6):
 
@@ -1146,7 +1223,7 @@ the wire:
 | Two objects, receipt and payment voucher | each settleable alone | uploader gains nothing settling a payment, so a modified one never does |
 | All of a payment to the uploader | selling priority earns credits | upload capacity sold, not shared; uploader gains from every false bid |
 | All of a payment burned | uploader gains nothing from a false bid | no reason to settle a payment whose receipt mints nothing |
-| **A tenth of a payment to the uploader** (chosen) | a reason to settle and to sell | small gain from false bids ([`docs/credit-ledger.md`](../docs/credit-ledger.md) §9) |
+| **A share of a payment to the uploader** (chosen; 10 % until 2026-11-29, then 50 %, set by the operators) | a reason to settle and to sell | a gain from false bids ([`docs/credit-ledger.md`](../docs/credit-ledger.md) §9) |
 | Bid after seeing `clearing` | user sees the price first | second round on a stream the uploader may have closed (`Protocol.md` §12.5); with a second-price rule changes nothing |
 | A running turn is never ended | no half-sent tranche, no paid-ahead loss | best bidder waits up to 1 h for a slot it outbid |
 | A bid ends priority turns only | a running normal-queue turn is safe | a bid waits up to 1 h while the lane has room |
@@ -1181,13 +1258,13 @@ On the stake token (§6.7):
   contribution for any number of new keys, each minting up to 100 GiB a week after 30 days. Pair
   limit slows (a new key needs 10 GiB a week from each of 10 others to use its week), does not
   stop it. A sponsoring cap (§12) would; not taken. Licenses (§6.8) make it cheaper: a licensed
-  key matures after 15 days and 512 MiB from 2 mature issuers *(initial; floors 7 days,
+  key matures 15 days after activation and 512 MiB from 2 mature issuers *(initial; floors 7 days,
   256 MiB from 2)*, then counts as mature issuer for the next keys; the price is a license per
   key.
 - **Every number of §6.3** needs simulation against a Sybil model: age, contribution, weekly
   limit, pair limit. So does the gas reward of §6.6, which must not pay for filling blocks.
-- **Bootstrap.** Initially only operators are mature; maturity spreads only as fast as operators
-  download from new nodes. A rule for the first months may be needed.
+- **End of the bootstrap period** (§6.3): who is mature then, and whether free addresses farmed in it, not
+  simulated. No further rule guards it.
 - **`overdrawn` for good** is harsh for a client bug. A way back, at a price, not designed.
 - **An expired hold still shields its amount** from payments to other holders until swept
   (§6.5). Anyone can sweep it, the holder awaiting payment first of all.
@@ -1196,10 +1273,11 @@ On the stake token (§6.7):
 - **Registration is free.** A receipt with `kib = 0`, valid signature, day in the window registers
   both addresses (§6.1) before minting or taking anything, so the 30 days of §6.3 can be pre-aged
   for any number of addresses for one `settle`; contribution and the three issuers are the only
-  price.
+  price. Licensed age runs from activation, so pre-aging does not help there (§6.8).
 - **State growth.** Settled entries are never deleted. Whether entries older than 7 days can be
   dropped by a later call is open.
-- **The validator manager** contract and operator vote are named, not specified. Ledger has tests
+- **The validator manager** contract is named, not specified; of the operator vote only the rules
+  of §7.2. More than a third of operators lost = no vote passes; no recovery defined. Ledger has tests
   ([`tests/contracts`](../tests/contracts/README.md)), no external audit.
 - **Two thirds for bidders, and bid-endable turns,** leave a node without credits one slot in
   three at a selling uploader, and no certainty of finishing a turn. Whether the network stays
@@ -1224,9 +1302,14 @@ On the stake token (§6.7):
   any hidden session (§9.1).
 - **License signer is a hot key.** Leak = licenses for anyone until the vote replaces it;
   licenses then activated stay until revoked one by one. Bound: `licenseDaily` *(initial
-  1,000)* new licensed addresses a day, each mature only after the licensed floors (7 days,
-  256 MiB from 2 mature issuers), then minting up to the weekly limit (100 GiB) like any mature
+  1,000)* new licensed addresses a day, each mature only after the licensed floors (7 days after
+  activation, 256 MiB from 2 mature issuers), then minting up to the weekly limit (100 GiB) like any mature
   key, burnable for E3S. Not bounded: the sum over the days until the vote.
 - **Conversion cap per address** is a price for a splitter, not a bound (§6.7).
-- **Gas grant** per new address (§6.6) is bounded per day and per issuer or sender, not per
-  person: a group of mature keys takes up to `gasGrantPerSource` each a day.
+- **Gas grant** per new address (§6.6) is bounded per day and per mature issuer, not per
+  person: a group of mature keys takes up to `gasGrantPerSource` each a day. An address paid
+  only by transfers gets no grant; it needs a relay (§4.3) or a first mint.
+- **Activity at 64 MiB per pair-day** *(initial)*: a holder uploading less than 64 MiB to each
+  downloader per day decays though it uploads; whether that hurts small uploaders not modelled. A
+  colluding mature key can still keep a hoard alive: 64 MiB + 1 MiB a day of its pair limit for up
+  to 7 days plus a grace period (§8). Counting a pair-day only once: not taken.

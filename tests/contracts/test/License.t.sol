@@ -66,9 +66,12 @@ contract LicenseTest is Base {
 
     function test_initialValues() public {
         CreditLedger fresh = new CreditLedger(
-            IOperators(address(ops)), REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, specLic(), 10 * REWARD, 10_000, 4
+            IOperators(address(ops)), REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, specLic(), 10 * REWARD, 10_000, 4, 180 days, 50
         );
         assertEq(fresh.convCap(), 10_000 * UNIT);
+        assertEq(fresh.bootstrapPeriod(), 180 days);
+        assertEq(fresh.uploaderSharePct(), 50);
+        assertTrue(fresh.inBootstrap());
         CreditLedger.LicensedParams memory p = fresh.licensedParams();
         assertEq(p.matureAge, 15 days);
         assertEq(p.matureKib, 512 << 10);
@@ -90,11 +93,11 @@ contract LicenseTest is Base {
         IOperators o = IOperators(address(ops));
         CreditLedger.LicensedParams memory s = specLic();
         vm.expectRevert(CreditLedger.BadParam.selector);
-        new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, p, 0, 1, 1);
+        new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, p, 0, 1, 1, 0, 50);
         vm.expectRevert(CreditLedger.BadParam.selector); // convCap above licConvCap
-        new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 20_000 * UNIT + 1, s, 0, 1, 1);
+        new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 20_000 * UNIT + 1, s, 0, 1, 1, 0, 50);
         vm.expectRevert(CreditLedger.BadParam.selector);
-        new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, s, 1e18 + 1, 1, 1);
+        new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, s, 1e18 + 1, 1, 1, 0, 50);
     }
 
     function test_settersOnlyOperators() public {
@@ -330,6 +333,44 @@ contract LicenseTest is Base {
         assertTrue(_aliceMints());
     }
 
+    /// A registration long before does not count: age from the first activation.
+    function test_licensedAgeFromActivation() public {
+        _halfContribution();
+        vm.warp(block.timestamp + 20 days); // pre-aged
+        license(alice, 365 days, 1);
+        assertFalse(L.isMature(alice));
+        vm.warp(block.timestamp + 15 days - 1);
+        assertFalse(L.isMature(alice));
+        assertFalse(_aliceMints());
+        vm.warp(block.timestamp + 1);
+        assertTrue(L.isMature(alice));
+    }
+
+    /// Renewal, revoke and expiry keep the first activation.
+    function test_licensedAgeKeptOverRenewal() public {
+        _halfContribution();
+        license(alice, 10 days, 1);
+        vm.warp(block.timestamp + 8 days);
+        vm.startPrank(address(ops));
+        L.revokeLicense(alice);
+        L.clearRevoke(alice);
+        vm.stopPrank();
+        vm.warp(block.timestamp + 7 days);
+        assertFalse(L.isMature(alice)); // not licensed
+        license(alice, 365 days, 2);
+        assertTrue(L.isMature(alice)); // 15 days from the first
+    }
+
+    /// The free rule does not wait for the activation.
+    function test_freeMaturityIgnoresActivation() public {
+        fundKib(rootPk, alice, 512 << 10);
+        fundKib(root2Pk, alice, 256 << 10);
+        fundKib(root3Pk, alice, 256 << 10);
+        vm.warp(block.timestamp + 30 days);
+        license(alice, 365 days, 1);
+        assertTrue(L.isMature(alice));
+    }
+
     function test_freeNotMatureWithLicensedValues() public {
         _halfContribution();
         vm.warp(block.timestamp + 15 days);
@@ -443,10 +484,25 @@ contract LicenseTest is Base {
         vm.prank(address(ops));
         L.revokeLicense(alice);
         nextDay();
-        fund(alice, 10); // activity, now free: 3 days
+        fund(alice, 100); // activity, now free: 3 days, but the 14 of the day before stay
         uint256 active = uint256(today()) * 1 days;
-        vm.warp(active + 4 days);
-        assertEq(L.balanceOf(alice), 99 * UNIT);
+        vm.warp(active + 13 days + 1 days - 1);
+        assertEq(L.balanceOf(alice), 200 * UNIT);
+        vm.warp(active + 13 days + 1 days);
+        assertEq(L.balanceOf(alice), 180 * UNIT);
+    }
+
+    /// Once the old grace is the earlier one, the free 3 days count again.
+    function test_graceFreeOnceLater() public {
+        license(alice, 1 days, 1);
+        fund(alice, 100); // licensed: 14 days
+        uint256 first = uint256(today()) * 1 days;
+        vm.warp(first + 12 days);
+        fund(alice, 100); // free: until day 15
+        vm.warp(first + 15 days + 1 days - 1);
+        assertEq(L.balanceOf(alice), 200 * UNIT);
+        vm.warp(first + 16 days);
+        assertEq(L.balanceOf(alice), 180 * UNIT);
     }
 
     // ───────── stake delay and conversion cap ─────────
@@ -542,7 +598,7 @@ contract LicenseTest is Base {
         }
     }
 
-    function test_grantOnFirstUsefulReceipt() public {
+    function test_grantOnFirstMint() public {
         grantOn(100, 4);
         fund(alice, 5);
         assertEq(_grants(alice), 1);
@@ -562,16 +618,36 @@ contract LicenseTest is Base {
         assertFalse(L.granted(alice));
     }
 
-    function test_grantOnTransfer() public {
+    function test_noGrantForTransfer() public {
         fund(alice, 10); // grants still off
+        uint256 n = minter.count();
         grantOn(100, 4);
         vm.prank(alice);
-        L.transfer(bob, UNIT); // delivers 0.9: none
-        assertEq(_grants(bob), 0);
-        vm.prank(alice);
-        L.transfer(bob, UNIT * 10 / 9 + 1); // delivers ≥ 1 credit
-        assertEq(_grants(bob), 1);
-        assertEq(_grants(alice), 0); // the sender gets nothing for sending
+        L.transfer(bob, 5 * UNIT);
+        assertEq(minter.count(), n);
+        assertFalse(L.granted(bob));
+        assertFalse(L.granted(alice));
+    }
+
+    /// A receipt that only takes: gas reward, no grant.
+    function test_noGrantForPayment() public {
+        fund(alice, 10); // grants still off
+        uint256 n = minter.count();
+        grantOn(100, 4);
+        settle1(alicePk, rc(alice, bob, today(), 5 * 1024, uint64(5 * UNIT))); // immature: takes, mints nothing
+        assertEq(minter.count(), n + 2); // reward
+        assertFalse(L.granted(alice));
+        assertFalse(L.granted(bob));
+    }
+
+    /// The grant needs a mint, not the reward: a pair-day already rewarded by a payment still grants.
+    function test_grantAfterRewardedPayment() public {
+        fundKib(root2Pk, root, 10 * 1024);
+        settle1(rootPk, rc(root, alice, today(), 0, uint64(2 * UNIT)));
+        grantOn(100, 4);
+        fund(alice, 5);
+        assertEq(_grants(alice), 1);
+        assertEq(_grants(root), 1);
     }
 
     function test_grantDailyLimit() public {
@@ -595,17 +671,6 @@ contract LicenseTest is Base {
         fundKib(root2Pk, bob, 5 * 1024); // another issuer: root2 + bob
         assertEq(_grants(bob), 1);
         assertEq(_grants(root2), 1);
-
-        // transfers: source is the sender
-        address eve = vm.addr(0xE7E);
-        vm.startPrank(alice);
-        L.transfer(carol, 2 * UNIT);
-        L.transfer(dave, 2 * UNIT);
-        L.transfer(eve, 2 * UNIT); // alice's two used
-        vm.stopPrank();
-        assertEq(_grants(carol), 1);
-        assertEq(_grants(dave), 1);
-        assertEq(_grants(eve), 0);
     }
 
     function test_grantOff() public {
