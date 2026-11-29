@@ -92,7 +92,8 @@ Terms: **piece** = 4 MiB aligned file range, **block** = 256 KiB ([`Protocol.md`
   [`Protocol.md`](../Protocol.md) §12.5. Still paid piece by piece; late payment or no
   outstanding range ends it as any turn (§8). **Too slow:** buyer takes < 4 MiB in 5 min
   *(initial)* → proxy ends it like a late payment. Only time counts in which paid, fetched bytes
-  wait for the buyer: not waiting for hoster, payment or hold, nor the proxy's own upload limit. Proxy may refuse such files above a max size of
+  wait for the buyer: not waiting for hoster, payment or hold, nor the proxy's own upload limit. I.e. any time
+  queued bytes don't go out and no upload grant is awaited; a slow line counts as a slow reader. Proxy may refuse such files above a max size of
   its choice (initial 4 GiB) → `REFUSED{TOO_LARGE}`; at most 1 *(initial)* such link reserved
   at a time (§3, queued entries included), further → `REFUSED{BUSY}` unless it displaces a queued
   one (§3). Only while fetched from
@@ -198,8 +199,8 @@ message PieceCommit {
   no `proxy`, `size` or `have`; takes the `Receipt` (§6.2), answers a further `FileStatus` whose
   `credit.last` = the receipt it now holds for that `day` (not the sent one → dropped); touches no
   queue entry, asks no Check; then the buyer closes. **Answer lost** → buyer sends the same signed
-  receipt again (counters are cumulative, nothing counts twice; its first `FileStatus.credit.last`
-  may already show it); past its accepted days a new-dated one for the same bytes, dropped by the
+  receipt again (counters are cumulative, nothing counts twice), unless the first `FileStatus.credit.last`
+  covers it: same `day`, `kib` and `spent` not lower (`last` of another day shows nothing); past its accepted days a new-dated one for the same bytes, dropped by the
   uncovered-bytes counter if the first was taken. MUST NOT add the bytes to its counters again.
 - First `FileStatus` of a `proxy` stream (late receipt apart) carries `proxy`, `rank`, `recheck`, `credit`.
   **Exception to [`Protocol.md`](../Protocol.md) §12.1:** while `CHECKING` it carries no
@@ -281,6 +282,10 @@ message PieceCommit {
 
 ### 6.1 Root known
 
+`rooted` = true only for a root the user started from, or an independent one (§6.3). A root only claimed (an `ALIAS`
+record of the link, not yet shown true) isn't: `rooted` = false, commitments (§6.2), compared with it as in §6.4; else a false record
+gets an honest proxy dropped, and mints.
+
 `rooted` = true: per block under the root, block hashes via `HashRequest` from any ed3k source
 ([`Protocol.md`](../Protocol.md) §12.4). A failing block → stop paying, drop proxy. Commitments
 optional; proxy MAY send them anyway. Receipts count `kib` per verified block as usual
@@ -332,8 +337,8 @@ Buyer computes the root from the pieces (= from the `cv`s). Then, as available:
 
 | Check | Outcome |
 |---|---|
-| hoster checksum from the buyer's **own** resolver Check | match → file *checked* ([`hoster.md`](hoster.md) §4.1); computed root is an **independent root** |
-| `ALIAS SAME` for the link id by a publisher not a proxy of this download, block hashes from a source at another site ([`ip-diversity.md`](ip-diversity.md) §1) than every proxy of it | same root → **independent root**; other root → §7 cross-check, or fetch one piece from the link itself |
+| hoster checksum from the buyer's **own** resolver Check: MD5, SHA-1, SHA-2 or another hash ≥ 128 bits (**CRCs don't count**: garbage can be made to fit one; a CRC mismatch still drops the file) | match → file *checked* ([`hoster.md`](hoster.md) §4.1); computed root is an **independent root** |
+| `ALIAS SAME` for the link id by a publisher not a proxy of this download, block hashes from a source at another site ([`ip-diversity.md`](ip-diversity.md) §1) than every proxy of it, **and** either ≥ 3 *(initial)* publisher sites (`KadAnswer.sites`, merged as [`alias.md`](alias.md) §3) or ≥ 1 piece the buyer fetched itself from the link, picked at random after the proxies committed theirs, fitting the root | same root → **independent root**; w/o sites or own piece: confidence only; other root → §7 cross-check, or fetch one piece from the link itself |
 | `ProxyState.checksum` of two proxies at different sites agreeing, or `ProxyState.root` of another proxy at another site holding the whole file | agreement of proxies: confidence only. Not an independent root: no late receipt (§6.2), rootless rule stays |
 
 **Independent root** = from the buyer's own resolver checksum or an independent `ALIAS SAME`
@@ -353,7 +358,7 @@ whole paid file. Client SHOULD cap the size of such a download (initial 4 GiB, u
 and prefer §7 with a second proxy for one sample.
 
 **Publishing the link.** Buyer publishes `ALIAS SAME` for the link only after a whole-file hoster
-checksum match (from its own resolver, [`hoster.md`](hoster.md) §4 "Publisher") or its own fetch of ≥ 1 block from the link verified under the
+checksum match (no CRC; from its own resolver, [`hoster.md`](hoster.md) §4 "Publisher") or its own fetch of ≥ 1 block from the link verified under the
 computed root ([`hoster.md`](hoster.md) §4 "Publisher"); never on agreement of proxies or on
 others' `ALIAS` records alone. Proxy holds back every link it fetched for a buyer
 ([`hoster.md`](hoster.md) §4.1 "Holding links back", for that link only): no `ALIAS`, no link
@@ -380,7 +385,7 @@ stays.
 
 A file larger than one proxy's day, or faster: buyer splits it.
 
-- **Same link, same size.** Proxies reporting different `size` serve different files; not mixed.
+- **Same link, same size**, or mirrors (§7.1). Proxies reporting different `size` serve different files; not mixed.
 - Buyer gives each proxy its own pieces (one queue entry per proxy, its own payment, its own
   commitments). Assignment local; for streaming the next pieces in play order go to the
   fastest proxy.
@@ -404,6 +409,41 @@ A file larger than one proxy's day, or faster: buyer splits it.
   their commitment, not against the hoster). A client SHOULD mark such playback as unverified.
 - A proxy in `PAUSED` (§8) hands its remaining pieces to the others; nothing to settle between
   proxies.
+
+### 7.1 Mirrors: several links of one file
+
+Buyer side only; a proxy sees one link, nothing on the wire changes. Links A and B, same `size`, count as mirrors while one
+of these holds:
+
+| Shown by | Condition |
+|---|---|
+| root | both deliver blocks verifying under one root, block hashes from an ed3k source (§6.1; a claimed root too: each block is checked under the same one) |
+| checksum | buyer's **own** resolver Checks of both, ≤ 24 h *(initial)* apart: same type (MD5, SHA-1, SHA-2, or another hash ≥ 128 bits; no CRC), same value. A checksum in neither: not shown |
+| Kad | `ALIAS SAME` records of both link ids ([`hoster.md`](hoster.md) §4) name one root, each from ≥ 3 *(initial)* publisher sites (`KadAnswer.sites`); block hashes not needed |
+
+Not enough: name and size alone, `ProxyState.checksum`, `ProxyState.root`. Own Checks with
+differing checksums of one type → not mirrors, whatever else agrees. A differing record counts only against pairing by Kad
+(one false record mustn't undo a checksum).
+
+- **A record always carries a root**: an honest publisher has the whole file before it publishes
+  ([`hoster.md`](hoster.md) §4). But storing nodes can't check it, so a modified client can publish any root without downloading; and
+  block hashes may be missing though the record is true (no source online, file deleted after use).
+- **Kad alone is the weakest**: three Sybil sites make it. Client SHOULD prefer the others, and tell the user the file rests on it.
+- **Per link stay:** commitments (link id signed), `have` (pieces of that link from that proxy), `CHANGED`, evidence, Check
+  rate. A proxy serving both links: one at a time (one queue entry, §2).
+- **Sample first:** of a link not yet compared, 1 piece also got from another mirror, before any more of it is bought;
+  then §7 samples may come from any mirror, other site as there. `cv`s are compared across links; root computed from all pieces.
+- **`cv` differs across links:** proxy lied, or no mirrors. A third source *per link* decides (own fetch, other proxy of that
+  link). Both stand → not mirrors: buyer goes on with one link (with the judged root or checksum, else the one with more
+  pieces), drops the other's pieces, blames nobody. No third source → the same, no evidence.
+- **`CHANGED` on A:** A's link leaves the mirrors; its pieces stay if B's Check still gives the checksum both had, or they
+  verify under the root; else dropped.
+- **At completion** §6.3 with any link's own checksum; paired by Kad: computed root = that root, else the records are
+  false or bytes wrong (as below); whole file wrong → not mirrors if each link has own pieces that
+  stand, else §6.3.
+- **Late receipt:** one per proxy, over its verified pieces of all mirrors; `root` = any of their link ids it fetched for the buyer.
+- **Publishing** per link, by §6.3: a link's `ALIAS SAME` needs that link's own checksum match or own fetched block.
+- Non-resumable links: whole, from one proxy (§7).
 
 ---
 
@@ -585,7 +625,10 @@ An extension or name filter doesn't protect the proxy's machine: the proxy never
 |---|---|---|---|
 | Proxy | sends garbage, rootless | payment for pieces; no mint (`kib` waits for an independent root, §6.2, §6.3) | commitments + §7 sample + §6.3 at end; single proxy w/o checksum: whole file (cap §6.3) |
 | Proxy | seeds its garbage under its own root, reports it, serves its hashes | late `kib` | not an independent root (§6.3, §6.4): no late receipt |
-| Proxy | Sybil proxies agree on checksum or root | late `kib`, "checked" garbage | agreement needs different sites and never mints or lifts the rootless rule (§6.3) |
+| Proxy | Sybil proxies agree on checksum or root | late `kib`, "checked" garbage | agreement of proxies never mints or lifts the rootless rule (§6.3) |
+| Proxy | second node publishes `ALIAS SAME` with the garbage's root and seeds it | late `kib`, "verified" garbage | ≥ 3 publisher sites or an own fetched piece (§6.3); three Sybil sites pass where nobody fetches a piece |
+| Proxy | pads garbage to the hoster's CRC | late `kib`, false `ALIAS` | CRCs prove nothing (§6.3) |
+| Anyone | false `ALIAS` pairs two links | a paid mix of two files | sample first (§7.1); checked at completion; Kad alone needs ≥ 3 sites per link |
 | Proxy | back-dates `day` so evidence stays inconclusive | escapes evidence | buyer's `day` check (§6.2) |
 | Proxy | many node IDs filling the ads of a host | all buyers, collusion on samples | per-address and per-site limits, site rotation when full (§9); samples from other sites (§7) |
 | Proxy | sends other than committed | one piece | block check against commitment (§6.2) |
@@ -612,7 +655,7 @@ An extension or name filter doesn't protect the proxy's machine: the proxy never
 - **The buyer's link** stays with the proxy by default (§6.3); with `ProxyAsk.share` set, the
   proxy publishes it once it holds the file: Kad and its downloaders learn link and root, tied
   to the proxy's node ID. Every proxy of a split or sample (§7) learns the link too: more
-  holders of a private link.
+  holders of a private link; with mirrors (§7.1) each proxy learns only the link it is asked for.
 - **Link carries no buyer identity.** Query and fragment stay in `canonical`
   ([`hoster.md`](hoster.md) §4), so a link may hold the buyer's session, referral or account
   token, tying the proxy's account to the buyer at the hoster. Buyer SHOULD NOT send a link
@@ -634,6 +677,8 @@ An extension or name filter doesn't protect the proxy's machine: the proxy never
 - **Two colluding proxies** pass the cross-check on false pieces; only a checksum or root at
   the end finds them.
 - **Sample rate** 1/64 not modelled against a cheating share.
+- **Mirrors by Kad alone** (§7.1): 3 sites not modelled; a mix found wrong only at completion is paid for.
+- **MD5, SHA-1 collisions** (§6.3, §7.1): whoever uploaded the file to the hoster can make two files with one checksum.
 - **Link held back** is the default (§6.3) but can't be enforced: a modified proxy may publish
   it anyway.
 - **Price** of a proxy turn vs normal priority: market via [`credit.md`](credit.md) §5.2, floor

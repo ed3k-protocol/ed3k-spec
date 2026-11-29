@@ -8,8 +8,8 @@
 pragma solidity ^0.8.24;
 
 contract StakeToken {
-    string public constant name = "ed3k stake";
-    string public constant symbol = "E3S";
+    string public constant name = "ED3K";
+    string public constant symbol = "ED3K";
     uint8 public constant decimals = 18;
 
     bytes32 public constant PERMIT_TYPEHASH =

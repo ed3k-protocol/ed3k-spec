@@ -172,7 +172,7 @@ bound = spent at the start of the turn
 - A downloader MUST NOT sign a `spent` that takes its unsettled payments at this uploader (§5.2)
   above the running hold it has there: beyond a hold a settlement can come up short and flag it
   `overdrawn` (§6.2). Uploader puts no such `due` (§5.2); one sent anyway is unsigned until the
-  hold is raised. A node that cannot read counts its last signed hold less `spent` signed after.
+  hold is raised. Reads failing: hold and unsettled as last read, plus `spent` signed since.
 - A downloader MUST NOT sign a `spent` above `due`, nor above its bound. `due` above the bound →
   downloader signs `kib` with `spent` unchanged and waits for the next `due`. None within the bound → uploader
   takes the slot away as for a late payment (§5.2); downloader SHOULD NOT bid there again.
@@ -383,7 +383,8 @@ An uploader with a `floor` gives some upload slots to bidders.
   does not apply: 16 MiB or 1 h. The hold of §5.2 covers it with the tranche paid ahead
   (§3.2): 16 + 4 MiB at the bid. Except a hoster proxy turn for a non-resumable link
   ([`proxy.md`](proxy.md) §2): no 1 h cap, runs until the file is sent.
-- On a hoster proxy stream the 16 MiB count pieces as charged: whole ([`proxy.md`](proxy.md) §5).
+- On a hoster proxy stream the 16 MiB count pieces whole ([`proxy.md`](proxy.md) §5), each once its asked ranges went (as its
+  next `due`); before that what went, so the turn doesn't end on the 4th piece's first block.
 - After 16 MiB the uploader MAY go on while no other bid waits and the downloader keeps paying.
 - A bid does not move the entry in the normal queue, either way. A downloader whose bid never
   wins is served as if it had not bid.
@@ -430,8 +431,8 @@ A **hold** makes the bid honest: downloader locks that amount for this uploader 
   `spent` above the hold's `amount`, or 2 h before `until`. **In every turn** it sends no `due`
   beyond that `amount`: payment beyond a hold can leave the payer short (§6.2). A settlement uses
   the hold up (§6.5); uploader sends the next `due` only
-  once `holdOf` less unsettled reads ≥ 20 × `max_price` again with an `until` ≥ 2 h ahead, and the bidder
-  raises and renews its hold as it sees the settlement, or before it, so the turn needn't wait. Paid per tranche, so a hold of 20 ×
+  once `holdOf` less unsettled reads ≥ 20 × `max_price` again with an `until` ≥ 2 h ahead; tranches paid before
+  are served meanwhile. The bidder raises and renews its hold as it sees the settlement, or before it, so the turn needn't wait. Paid per tranche, so a hold of 20 ×
   suffices between settlements. `holdOf` not back at that within 5 min
   *(initial)* of the settlement's block → turn ends as for a late payment; entry keeps its bid.
 - A hiding node (§9.1) sends no transaction of its own; it signs its hold and sends it via a
@@ -530,7 +531,7 @@ remaining = bytes left of that turn / its rate over the last 10 s (initial)
 ## 6. The ledger
 
 One contract holds every balance; immutable, no owner. The operator contract (§7.2) can set the
-stake token parameters and conversion cap (§6.7), the gas grant (§6.6), the license signer and
+bootstrap period (§6.3), uploader's share (§6.2), stake token parameters and conversion cap (§6.7), gas reward and grant (§6.6), the license signer and
 licensed parameters, and revoke a license or clear a revoke (§6.8); nothing else. This section says what the ledger
 does; source: [`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol). Where the two differ,
 that is a fault to report, and this text is meant.
@@ -571,8 +572,11 @@ Anyone may call it. Per receipt the contract recovers the signer and skips the r
 
 - signer is `issuer`, and `issuer` is not `holder`,
 - `day` not in the future and not more than 7 days *(initial)* back,
-- `kib` ≤ 52,428,800 (50 GiB in a day) *(initial)*,
-- `kib` and `spent` not below what is settled for (issuer, holder, day).
+- `kib` ≤ 52,428,800 (50 GiB in a day) *(initial)*.
+
+`kib` and `spent` count each by itself: one at or below what is settled for (issuer, holder, day) adds
+nothing, the other still does. Otherwise a payer could settle its own receipt of a large `kib` and no
+`spent` and void every payment of that day.
 
 A non-verifying signature recovers the zero address, so a zero `issuer` or `holder` is skipped
 too: a zero-issuer receipt with a bad signature would otherwise pass the first rule.
@@ -738,9 +742,8 @@ that coin for useful work, via the chain's native minter:
 
 - per receipt in a `settle` that minted or took ≥ 1 credit, once per (issuer, holder, day): a
   later receipt of the same pair and day earns nothing, in this call or a later one, so
-  splitting a delivery does not pay. Amount fixed at deployment *(initial: twice the gas of a
-  `settle` of the first receipt of a pair and day, accounts and weeks known, minter included,
-  §11)*;
+  splitting a delivery does not pay. Amount `gasReward` *(initial 200,000, about what one settlement costs)*, set by the operators
+  (§7.2) with `setGasReward`, at most 10¹⁸ wei, 0 = none;
 - 60 % to the caller, 40 % to the receipt's holder; all to the holder if it is the caller.
 
 **Gas grant.** Every new address gets native coin once, so it can send its own transactions:
@@ -762,6 +765,8 @@ that coin for useful work, via the chain's native minter:
   `amount` at most 10¹⁸ wei; above refused.
 
 ```solidity
+function setGasReward(uint256 amount) external;   // the operator contract only
+function gasReward() external view returns (uint256);
 function setGasGrant(uint256 amount, uint32 daily, uint32 perSource) external;   // the operator contract only
 function gasGrant() external view returns (uint256 amount, uint32 daily, uint32 perSource);
 ```
@@ -772,7 +777,7 @@ transactions use it up.
 
 ### 6.7 Stake token
 
-Credits can be burned for a second token, the **stake token** (`E3S`,
+Credits can be burned for a second token, the **stake token** (`ED3K`,
 [`contracts/StakeToken.sol`](../contracts/StakeToken.sol)), meant as stake for a possible later
 staking contract not part of this spec. Traded freely.
 
@@ -807,8 +812,8 @@ function stakeToken() external view returns (address);
 
 | Parameter | Initial *(not simulated)* | Bound |
 |---|---|---|
-| `stakeRate` | 10¹⁸ stake units per credit: 1 E3S for 1 credit | at most 2¹²⁸ − 1; 0 turns burning off |
-| `stakeDelay` | 30 days | at most 365 days |
+| `stakeRate` | 10¹⁸ stake units per credit: 1 ED3K for 1 credit | at most 10¹⁹ (10 ED3K for 1 credit); 0 turns burning off |
+| `stakeDelay` | 30 days | 7 to 365 days |
 | `convCap` | 10,000 credits per address and day | at most 2⁶⁴ − 1 µ; 0 = no burns, licensed too |
 | `licStakeDelay`, `licConvCap` | 15 days; 20,000 credits | §6.8 |
 
@@ -825,18 +830,18 @@ ignored.
 
 **Who sets them.** Operator contract (§7.2), after a vote of two thirds of all current
 operators, calls `setStakeParams` (rate, delay), `setConvCap` and `setLicensedParams` (§6.8);
-no other account can. Values at deployment are constructor arguments: `constructor(operators, gasReward, stakeRate, stakeDelay, convCap, LicensedParams, grantAmount, grantDaily, grantPerSource)`; the license signer starts at 0, set by vote. Each call is refused if its values together with the
+no other account can. Values at deployment are constructor arguments: `constructor(operators, gasReward, stakeRate, stakeDelay, convCap, LicensedParams, grantAmount, grantDaily, grantPerSource, bootstrapPeriod, uploaderSharePct)`; the license signer starts at 0, set by vote. Each call is refused if its values together with the
 others' would break a bound of §6.8 (e.g. `stakeDelay` below `licStakeDelay`, `convCap` above
 `licConvCap`): a change in both goes in the order that keeps every bound.
 
-**The token.** E3S: plain ERC-20, `permit` of EIP-2612 and 18 decimals. No decay, transfers burn
+**The token.** ED3K: plain ERC-20, `permit` of EIP-2612 and 18 decimals. No decay, transfers burn
 nothing, no owner. Ledger creates it at deployment, sole minter. EIP-712 domain
-`{name: "ed3k stake", version: "1",
+`{name: "ED3K", version: "1",
 chainId, verifyingContract}` of the token, not the ledger.
 
-**Where it trades.** Only the operator contract deploys on the L1 (§7.2): no exchange there.
+**Where it trades.** Contracts come to the L1 by operator vote only (§7.2): no exchange there.
 Home is the L1: operators deploy the Avalanche Interchain Token Transfer (ICTT) home contract,
-locking E3S on the L1, minting a remote E3S on Avalanche's C-Chain, where exchanges trade it. Bridge contracts not part of this spec (§13).
+locking ED3K on the L1, minting a remote ED3K on Avalanche's C-Chain, where exchanges trade it. Bridge contracts not part of this spec (§13).
 
 Why burning not wrapping, why a delay, why operators set the values:
 [`docs/credit-ledger.md`](../docs/credit-ledger.md) §10.
@@ -898,8 +903,8 @@ struct LicensedParams {
 | Weekly mint limits | 100 GiB / 10 GiB | same | §6.3 |
 
 - Bounds: licensed age, contribution, issuers at most the free value and at least the floors
-  7 days, 256 MiB, 2 issuers; `licStakeDelay` at most `stakeDelay` (0 allowed: no delay);
-  `licConvCap` at least `convCap`; `licGrace` 3 to 30 days; `licenseDaily` any (0 = no
+  7 days, 256 MiB, 2 issuers; `licStakeDelay` 7 days to `stakeDelay`;
+  `licConvCap` at least `convCap`; `licGrace` 3 to 30 days, whole days; `licenseDaily` any (0 = no
   activations). Kept in both directions: `setStakeParams`, `setConvCap` and `setLicensedParams` are refused
   when the result would break one (§6.7).
 - **Weekly mint limits stay** for licensed issuers: two licensed addresses signing for each
@@ -943,9 +948,10 @@ when it has them. Test vectors use a test domain: chain ID 31337 and contract ad
   after genesis with power over rules; the license signer (§6.8) only signs licenses and is set
   and replaced by vote. An operator runs a validator and SHOULD run a public RPC endpoint.
 - **Gas**: static price 1 wei, the lowest the chain accepts.
-- **Only the operator contract may deploy contracts**, so the chain carries only the ledger, its
+- **Only by a vote of the operator contract are contracts deployed** (Subnet-EVM checks the sender of the
+  transaction: the vote enables an account in the deployer allow list, a later one removes it), so the chain carries only the ledger, its
   stake token (§6.7), the operator contract and the bridge's home contract.
-- Operator contract sets the bootstrap period (§6.3), the uploader's share (§6.2), the stake token parameters and conversion cap (§6.7), the license
+- Operator contract sets the bootstrap period (§6.3), the uploader's share (§6.2), the gas reward (§6.6), the stake token parameters and conversion cap (§6.7), the license
   signer and licensed parameters, revokes and clears revokes (§6.8), the gas grant (§6.6). Each
   after a vote of two thirds of all current operators.
 - **Joining is by vote only.** No node becomes an operator without two thirds of all current
@@ -1041,6 +1047,7 @@ no root is mature by that rule; the call does not fail, `settle` goes on.
 | Downloader does not sign | uploader earns no credits | one tranche; local ranking (§3.1) |
 | Downloader stops paying in a turn | none | payment is one tranche ahead |
 | Uploader releases a hold, waits for the payer to hold the freed room elsewhere, settles | payer `overdrawn` | the payer's limit of §5.4 counts the unsettled payment |
+| Payer settles its own receipt first (large `kib`, no `spent`) to void the payments of that day | none on the payments; it takes 60 % of that pair-day's gas reward | counters independent (§6.2); the minted `kib` goes to the holder, within the limits |
 | Downloader signs payments to many uploaders | each gives up to a tranche for nothing | `overdrawn`, for good (§6.4); fresh address costs a 10 % burn |
 | Uploader sends data failing verification | none: only verified blocks count in `kib` | downloader bans it after 2 bad blocks within 24 h (`Protocol.md` §12.3) |
 | Two keys of one person sign for each other | credits without upload | maturity, 10 GiB per pair and week, weekly limit (§6.3) |
@@ -1055,9 +1062,9 @@ no root is mature by that rule; the call does not fail, `settle` goes on.
 | Relay drops a request | delay | asker asks another |
 | Relay keeps a signed hold back, sends it later | credits locked 6 h the payer no longer wanted locked | the `deadline`, 10 min; a higher-nonce hold landing first |
 | RPC node lies | §7.3 | one turn, or gas |
-| Farming credits to burn for E3S | farming pays in a token with a market price | limits of §6.3, decay up to the burn, delay of §6.7; **the limits now guard a token with a price** (§13) |
+| Farming credits to burn for ED3K | farming pays in a token with a market price | limits of §6.3, decay up to the burn, delay of §6.7; **the limits now guard a token with a price** (§13) |
 | Burn, then move credits away before the claim | none | credits gone at the burn |
-| Operators change rate or delay | later burns get more/less, or wait longer | never a waiting claim; delay at most 365 days (§6.7) |
+| Operators change rate or delay | later burns get more/less, or wait longer | never a waiting claim; rate at most 10 ED3K for 1 credit, delay 7 to 365 days (§6.7) |
 | License signer key leaks | licensed addresses for anyone: mature sooner, each minting up to the weekly limit | `licenseDaily` activations a day; licensed maturity floors 7 days after activation (pre-aging does not count), 256 MiB from 2 mature issuers (§6.8); vote replaces the signer, revokes one by one (§13) |
 | Licensed addresses buy maturity for a group | faster colluding growth | license price per key; floors above; weekly limits stay (§6.8) |
 | One key farms gas grants | coin for block filling, honest new addresses wait | only a mint grants, so a source is a mature issuer; `gasGrantPerSource` per issuer and day, `gasGrantDaily` (§6.6); transfers and payments grant nothing |
@@ -1070,13 +1077,10 @@ the other, on which day, what was paid. No file, no host address, no node ID.
 
 **A credit address is not secret from peers**: a node tells it to every peer with `CREDIT` opening a file
 stream to it. Whoever does that with many nodes maps node IDs and host addresses to credit
-addresses, exposing each node's whole trade history on the ledger. The price of a public ledger,
-and the main reason to turn the downloader's side off.
+addresses, exposing each node's whole trade history on the ledger. The price of a public ledger.
 
-- A client MAY have the extension **on by default**, also without a switch for the uploader's side (it tells
-  its `payee` and takes receipts). It MUST have a switch for the **downloader's side**: off, it names no
-  `payer`, signs no receipt, bids nothing. It MUST tell the user the above where that switch is, and
-  MUST NOT pay without the user's choice.
+- A client MAY have the extension **on by default**, without a switch for either side. It MUST tell the user
+  the above in its credit settings, and MUST NOT pay without the user's choice (per file, or a setting).
 - A hiding node MUST NOT send its node's credit address in a session through an anonymous path
   ([`hops.md`](hops.md)); §9.1 says what it may use there. A non-hiding node answers in such a
   session as on any connection.
@@ -1120,7 +1124,7 @@ with a credit address of its own:
   sent to it from the other address.
 - **No burn** (§6.7): a burn is its own transaction; `CreditRelay` carries none. A stake token
   claimed for the anonymous address would be a public link like a transfer: no address the node
-  controls names it as `to` of a burn, and the node calls no `claimStake` for it. E3S reaching it anyway stays unused, like gas coin.
+  controls names it as `to` of a burn, and the node calls no `claimStake` for it. ED3K reaching it anyway stays unused, like gas coin.
   A node claims the ids of its own burns, `to` known from their `StakeBurned` log; another id (one
   the user typed) only after reading `stakeClaims(id)`, and not when `to` is the anonymous address.
 
@@ -1146,12 +1150,12 @@ credits off under its anonymous key.
 
 ## 10. Risks that are not technical
 
-- **Credits have a price.** A credit buys E3S at the rate of §6.7, and E3S trades on exchanges. So
+- **Credits have a price.** A credit buys ED3K at the rate of §6.7, and ED3K trades on exchanges. So
   uploading earns something priced, and farming receipts pays. Decay and transfer burn make a
   credit poor to hold; they do not stop it being burned for a token that keeps its value.
-- **The operators set the price of conversion** (§6.7): two thirds decide how much E3S a credit
+- **The operators set the price of conversion** (§6.7): two thirds decide how much ED3K a credit
   buys. They also run chain and bridge.
-- Whether credits and E3S are crypto-assets under a country's law, what payment in them means for
+- Whether credits and ED3K are crypto-assets under a country's law, what payment in them means for
   uploading users, and what setting the rate and running the bridge means for operators **was
   not checked by a lawyer**. An implementation MAY say so where the feature is switched
   on.
@@ -1203,14 +1207,14 @@ Stake token (§6.7), measured the same way 2026-10-27 (Foundry 1.8.6):
 | Call | Gas |
 |---|---|
 | `burnForStake` (with the conversion cap, 2026-11-28) | 105,300 |
-| `claimStake`, first E3S of the address / to a holder of E3S | 73,800 / 39,600 |
+| `claimStake`, first ED3K of the address / to a holder of ED3K | 73,800 / 39,600 |
 | `setStakeParams`, through the operator contract (bound check, 2026-11-28) | 34,100 |
-| E3S `transfer` to a new address / to a holder | 51,200 / 34,100 |
+| ED3K `transfer` to a new address / to a holder | 51,200 / 34,100 |
 
 No hold call earns a reward (§6.6). A bidder pays holds with coin earned settling receipts as
 holder; a never-uploading node has none and has the uploader send its holds (§4.3), paying gas
-from what it earns from the turn. The §6.6 reward is set from the second
-`settle` row above, plus the minter's cost.
+from what it earns from the turn. The initial `gasReward` (200,000,
+§6.6) is about the second `settle` row plus the minter's cost; a settlement cheaper than it still gains coin (§13).
 
 ## 12. Alternatives considered
 
@@ -1286,7 +1290,7 @@ On the stake token (§6.7):
   (`Protocol.md` §11) could name one.
 - **Checking a remote node** without trusting it, via validators' signatures, not looked at.
 - **eD2K transfers** earn nothing: eD2K has no receipt.
-- **Staking E3S** not specified (§6.7): who may stake, for what (validator seats, §7.2), relation
+- **Staking ED3K** not specified (§6.7): who may stake, for what (validator seats, §7.2), relation
   to the operator vote. May come later as its own contract.
 - **The bridge** (ICTT home contract on the L1, remote token on the C-Chain) is named, not
   specified, nor who deploys it and pays its relayers.
@@ -1295,7 +1299,7 @@ On the stake token (§6.7):
 - **The rate.** How operators set it, from what data, how often: not designed. 1:1 and 30 days
   are initial.
 - **Permissionless operators.** An Avalanche L1 can let anyone stake for a validator seat
-  (proof-of-stake validator manager), e.g. with E3S. Then the operator vote over the values of
+  (proof-of-stake validator manager), e.g. with ED3K. Then the operator vote over the values of
   §6.7 and §6.8 needs another form. Not taken.
 - **A license is an identity.** Payment at the site ties a person to a credit address; the site
   learns it, the chain shows the license. A license holder SHOULD use a credit address apart from
@@ -1304,7 +1308,7 @@ On the stake token (§6.7):
   licenses then activated stay until revoked one by one. Bound: `licenseDaily` *(initial
   1,000)* new licensed addresses a day, each mature only after the licensed floors (7 days after
   activation, 256 MiB from 2 mature issuers), then minting up to the weekly limit (100 GiB) like any mature
-  key, burnable for E3S. Not bounded: the sum over the days until the vote.
+  key, burnable for ED3K. Not bounded: the sum over the days until the vote.
 - **Conversion cap per address** is a price for a splitter, not a bound (§6.7).
 - **Gas grant** per new address (§6.6) is bounded per day and per mature issuer, not per
   person: a group of mature keys takes up to `gasGrantPerSource` each a day. An address paid

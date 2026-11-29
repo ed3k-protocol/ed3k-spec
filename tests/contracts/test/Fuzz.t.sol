@@ -245,7 +245,8 @@ contract Handler is Test {
         ++calls;
         if (_claimIds.length == 0) return;
         uint256 id = _claimIds[i % _claimIds.length];
-        (,, uint256 amount) = L.stakeClaims(id);
+        (, uint64 readyAt, uint256 amount) = L.stakeClaims(id);
+        if (i % 4 == 0 && readyAt > block.timestamp) vm.warp(readyAt); // or no claim comes due within a run
         try L.claimStake(id) {
             claimedStake += amount;
         } catch {}
@@ -274,7 +275,7 @@ contract LedgerInvariants is Base {
         pks[3] = davePk;
         h = new Handler(L, pks, [rootPk, root2Pk, root3Pk]);
         targetContract(address(h));
-        ops.setStake(L, STAKE_RATE, 1 days); // short, so that claims happen within a run
+        ops.setStake(L, STAKE_RATE, 7 days); // the shortest
     }
 
     function invariant_storedSumEqualsSupply() public view {
@@ -309,6 +310,7 @@ contract LedgerInvariants is Base {
         emit log_named_uint("holds ok", h.holdsOk());
         emit log_named_uint("transfers ok", h.transfersOk());
         emit log_named_uint("burns ok", h.burnsOk());
+        emit log_named_uint("stake claimed", h.claimedStake());
         emit log_named_uint("supply", L.totalSupply());
     }
 

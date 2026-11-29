@@ -86,10 +86,10 @@ abstract contract Base is Test {
         ops.set(root3, true);
     }
 
-    /// Licensed values of the spec (credit.md §6.8), but licStakeDelay 0, so the stake tests can set
-    /// any delay (stakeDelay ≥ licStakeDelay). License.t.sol sets the spec's 15 days.
+    /// Licensed values of the spec (credit.md §6.8), but licStakeDelay at its floor, so the stake
+    /// tests can set any delay (stakeDelay ≥ licStakeDelay). License.t.sol sets the spec's 15 days.
     function licInit() internal pure returns (CreditLedger.LicensedParams memory) {
-        return CreditLedger.LicensedParams(15 days, 512 << 10, 2, 0, uint64(20_000 * UNIT), 14 days, 1000);
+        return CreditLedger.LicensedParams(15 days, 512 << 10, 2, 7 days, uint64(20_000 * UNIT), 14 days, 1000);
     }
 
     /// Initial values of the spec, but gas grant off (the reward tests count minter calls), no bootstrap and a

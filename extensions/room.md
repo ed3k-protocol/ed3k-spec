@@ -1,8 +1,8 @@
 # Extension: rooms (`room`)
 
-**Status:** draft 0.2 (2026-11-18: media, other small files, owner-set history, §2.6, §4.6). Optional in wire version 1.
+**Status:** draft 0.3 (2026-11-18: media, other small files, owner-set history, §2.6, §4.6; 2026-11-29: listed and recommended rooms, §5.1, §5.2). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.3 and §13, [`chat.md`](chat.md), [`pubsub.md`](pubsub.md) §2 and §5, [`live.md`](live.md) §10. § = this document unless a document is named.
-**Capability:** bit 19, `ROOM`. Message types 42 and 43. `ed3k:room` links.
+**Capability:** bit 19, `ROOM`. Message types 42, 43, 66 and 67. `ed3k:room` links. Room list file format (§5.1).
 **Required of every `ROUTER`:** nothing. Rooms use record kind `SUB` of [`pubsub.md`](pubsub.md) §5, which every `ROUTER` already stores.
 **Test vectors:** [`tests/vectors-v1.md`](../tests/vectors-v1.md), *Rooms*.
 
@@ -158,6 +158,7 @@ message RoomInfo {
   uint32 keep_hours = 10;     // history members keep (§4.3); 0 = 24
   uint32 keep_posts = 11;     // posts members keep (§4.3); 0 = 1,000
   bool   files = 12;          // other small files besides media allowed (§2.6); off = media only
+  uint64 listed = 13;         // public room: may be listed until then (§5.1), Unix time in seconds; 0 = not listed
 }
 ```
 
@@ -177,6 +178,8 @@ message RoomInfo {
 - Owner sets `media_max` to allow media; 6.5 MiB is a sensible default for emoji and memes.
   Owner sets `files` to allow other small files too; `media_max` bounds them as well. A node
   predating `files` reads it off.
+- **`listed`** reads, never fails: 0 in a room with a secret; more than `issued` + 30 days *(initial)* reads
+  as that. Owner sets it and, while room stays listed, signs a new room info before half of it passed.
 - **Changes take effect at once.** A key dropped from `mods` signs nothing more that counts, and
   its admits, bans, lifts and `KeyDrop`s stop counting (§2.2, §2.3, §3.2); one arriving later is
   dropped, as from any non-moderator (§4.4). Owner dropping a moderator re-admits members it
@@ -764,6 +767,64 @@ Member publishes a `SUB` record ([`pubsub.md`](pubsub.md) §5) under the room's 
 - A LAN peer ([`lan-discovery.md`](lan-discovery.md) §3) MAY be a neighbour; its address isn't
   passed on in `peers`.
 
+### 5.1 Listed rooms
+
+Owner of a **public** room MAY list it, so users find it by the words of its title. Nothing is listed
+unless the room key says so (`RoomInfo.listed`, §2.1).
+
+```
+"ed3kroom" ‖ 0x01 ‖ RoomList        magic: 65 64 33 6B 72 6F 6F 6D 01
+```
+
+```protobuf
+message RoomList {            // file above, and type 67 (§5.2)
+  repeated RoomEntry rooms = 1;  // at most 32 (initial)
+}
+
+message RoomEntry {
+  bytes    id = 1;            // 1 to 16 B (§1.2)
+  RoomItem info = 2;          // room info, signed by the room key: `info.key` = room key
+}
+```
+
+- **Entry valid** when `info` is a room info passing the checks of §2 under
+  `room = H("ed3k v1 room", info.key ‖ id)[0..16)` with `info.key` as room key and without secret
+  (so never `closed`), and `listed` is in the future. Reader drops an invalid entry, keeps the rest;
+  of two entries for one room, the winner by §2.1. `info.key` and `id` are the link (§1.3).
+- File ≤ 256 KiB *(initial)*, magic included, as is an answer of §5.2; larger is refused. Writer
+  leaves out entries that don't fit.
+- **Owner** shares a file with its room's entry alone, named `<title>.ed3kroom`; keywords are whole
+  words, so it MAY add beginnings of title words (≥ 4 characters, at most 16) after the title.
+  **Room list files only**: no other file or record gets word beginnings, its keywords stay those of
+  [`Protocol.md`](../Protocol.md) §10.1. Publishes and
+  renews it under its keywords like any file ([`Protocol.md`](../Protocol.md) §10), searchers find it
+  with `Query.ext` = `ed3kroom`. `ed3kroom` is the name's extension, no keyword: no target common to
+  all rooms. New room info → new file, old one no longer shared. An owner under its anonymous key
+  ([`hops.md`](hops.md) §1) SHOULD NOT list; under its node key, listing ties that node to the room.
+- Uploader SHOULD give a request for a room list file a short slot ([`name.md`](name.md) §6.4).
+- **Searcher** fetches found files ≤ 256 KiB, shows valid entries only, title from the room info, never
+  the file name. Joining is a user's act. Members (`SUB` records, presences) are a hint: cheap to fake.
+
+### 5.2 Rooms a friend recommends
+
+```protobuf
+message RoomListQuery { }     // type 66; answer: RoomList, type 67
+```
+
+Request and answer ([`Protocol.md`](../Protocol.md) §5.2) between friends ([`friend.md`](friend.md) §1).
+
+- Node answers with the entries of rooms **its user marked as recommended**, valid by §5.1, or
+  with an empty `RoomList`. Being in a room recommends nothing. Never a room with a secret, nor one joined under its
+  anonymous key.
+- **No hearsay**: entries of other friends' answers are not passed on.
+- Only friends are answered; `Error{DENIED}` to any other node. Node without `ROOM` answers
+  `Error{UNSUPPORTED}`. Check order: `UNSUPPORTED`, `MALFORMED`, `DENIED`, then ≤ 1 answer per peer
+  and 10 s *(initial)*: `Error{BUSY}` with `retry_after`.
+- Asker finds the friend by its `FRIEND` record ([`friend.md`](friend.md) §4), then asks on the
+  connection. Nothing is stored in Kad for a recommendation: no target names it. Client asks
+  when its user wants to see friends' rooms, not more often than every 5 min *(initial)*, and MAY
+  keep entries until `listed`.
+
 ---
 
 ## 6. Showing a room *(informative)*
@@ -815,6 +876,8 @@ Member publishes a `SUB` record ([`pubsub.md`](pubsub.md) §5) under the room's 
 | **A file that runs or downloads something** | Files only with owner's `files`; fetched on a click, never opened or run by itself; a download list goes only to the user's add-download step (§6) |
 | **Find who holds a media file** | `FileRequest` without `room`, or from a non-neighbour: `NOT_FOUND` (§4.6). No source records |
 | **Unlawful media** | Members that show media hold it on disk; a moderator bans, `media_max` 0 turns media off, `files` off other files; client MAY not fetch without a click |
+| **List a room that isn't one's own, or with a false title** | Entry needs the room key's signature (§5.1) |
+| **Flood the listing** with many rooms | Keys cost nothing: signatures don't stop it. Keyword limits per publisher key and site ([`Protocol.md`](../Protocol.md) §10.8); friends' recommendations (§5.2); filter lists on the publisher |
 | **Two moderators start a generation at once** | Every node takes the same one (§3.2); nothing lost |
 
 ---
@@ -830,6 +893,8 @@ Member publishes a `SUB` record ([`pubsub.md`](pubsub.md) §5) under the room's 
 | Anyone with a filter list | that a member ID of a room is author it names, as for any key |
 | Someone who later takes a member key or a member's disk | posts of its current generation and the history window before (§3.2, §4.3); private room: every post members still hold; media it cached |
 | A neighbour | which media of the room the member fetches (§4.6) |
+| Anyone, of a listed room | room info; that the publishing node lists the room (§5.1) |
+| A friend | rooms the user marked as recommended (§5.2), so likely rooms it is in |
 
 - Member key keeps rooms apart, and apart from node: neighbours see node ID, but a post
   reaches the rest of room without it.
@@ -870,6 +935,8 @@ Protocol doesn't limit room size, except admits of 1,024 keys in a closed room (
 | **A sender key per member**, as in Signal groups | removed member reads nothing new; no moderator for keys | every member hands its key to every other over two-party channels at every change: n² messages |
 | **Sealing each post to every member** | no shared key | post grows with room |
 | **A key per epoch in a hash chain**, as for paid scopes ([`subscription.md`](subscription.md) §4) | no moderator online per epoch | chain can't leave out a member: holder of a key holds every earlier one of its season |
+| **Listing all rooms under one target** | a full list in one lookup | hot spot, flood target ([`live.md`](live.md) §11) |
+| **A Kad record per friend holding its rooms** | found while the friend is offline | record size; a store per friend and 4 h; the friend is reached for chat anyway |
 | **Rate limits by proof of work** on new member keys | flooding costs something | honest low-power members pay too; moderation cheaper |
 
 ---
@@ -879,7 +946,7 @@ Protocol doesn't limit room size, except admits of 1,024 keys in a closed room (
 - Every number *(initial)*; none measured.
 - **Succession.** No successor for a lost or stolen room key, as for channels
   ([`live.md`](live.md) §12).
-- **Listing public rooms**; options of [`live.md`](live.md) §11 apply too.
+- **All listed rooms without a word**: index nodes ([`live.md`](live.md) §11 option 3).
 - **Paid rooms**, a fourth scope kind in [`subscription.md`](subscription.md) §2.
 - Editing or retracting one's own post; a moderator removing one post rather than an author.
 - Closed room larger than 1,024 members.

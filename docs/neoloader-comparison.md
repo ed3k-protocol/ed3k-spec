@@ -1,6 +1,6 @@
 # NeoLoader (NeoKad and NeoShare) compared with ed3k
 
-**Status:** design note (2026-10-11). Informative; changes nothing in wire version 1.
+**Status:** design note (2026-10-11; forwarded lookups, §8.1 to §8.3, 2026-11-29). Informative; changes nothing in wire version 1.
 **Relates to:** [`Protocol.md`](../Protocol.md) §7, §9, §10, §12 and §14, and [`extensions/file-set.md`](../extensions/file-set.md). Section numbers (§) refer to `Protocol.md`.
 
 NeoLoader is a download client with a network of its own: **NeoKad**, a Kademlia DHT whose
@@ -19,7 +19,7 @@ download. This note records what ed3k can take from it and where the two differ.
 - Most of NeoShare's transfer rules match what ed3k already has. The values it uses for a turn
   and a slot are close to ed3k's, arrived at independently.
 - The two central ideas of NeoKad, scripts on storing nodes and relayed transfers, are not
-  adopted. §7 and §8 give the reasons.
+  adopted; neither are forwarded lookups nor a direct path back (§8.3). §7 and §8 give the reasons.
 
 **Method.** The NeoLoader source tree was read on 2026-10-11; nothing was run. File references
 are relative to its `NeoLoader/` directory. The statements marked *by reading* are a trace of
@@ -313,6 +313,7 @@ that can grow; `Query` (§10.3) has fields for what is planned and unknown field
 NeoShare peers do not connect to each other. A peer is an identity plus a rendezvous area in
 the DHT; data is cut into 4 KB frames and passed along relay nodes, encrypted end to end.
 Lookups and stores can be handed to other nodes ("hops"), with random detours ("jumps").
+§8.1 has how, and what the client uses of it.
 
 - There is no layered encryption. A relay sees who talks to whom by identity, and the volume.
 - The setting has five levels. The default is 0, where a node places itself next to its own
@@ -333,6 +334,124 @@ Two details of NeoKad that the extension does not use, because its links are QUI
 - NeoKad acknowledges a frame hop by hop at once and end to end later, so a slow last hop does
   not hold the first hop's window.
 - It chooses among several next hops by measured delay and loss.
+
+### 8.1 Forwarded lookups: the hop counter
+
+Read on 2026-11-29 at commit `34d847a4`, *by reading*; paths below `NeoKad/Kad/` unless they
+start with `NeoLoader/`. The logic is the same in the tree's first commit (`1c2d88b8`).
+
+A lookup or store carries a counter (`m_HopLimit`, on the wire `HOPS`) and a jump counter
+(`m_JumpCount`, `JMPS`). A node handed the lookup (`KAD:PRQ`) runs it as its own and picks the
+next nodes itself, so the forwarding is recursive. The counter selects the mode
+(`KadOperation.cpp:181-199`, `:262-280`):
+
+| State at a node | Mode | What it does |
+|---|---|---|
+| `JMPS` > 0 | jump | hands the lookup on to random nodes |
+| `JMPS` 0, `HOPS` > 1 | routing | hands it on to a semi-random pick among the closest nodes it knows (`SPRD` sets the sample) |
+| `HOPS` 1 | **iterative** | an ordinary lookup for the closest nodes, then asks them itself, without proxying |
+| `HOPS` 0 or absent | target | answers if it can, spreads nothing |
+
+- **Countdown.** The sender lowers the counter before it sends (`HopLimit-- > 1`,
+  `LookupHandler.cpp:90-97`), the receiver takes the value as it is (`:172`). A lookup started
+  with N goes through N − 1 proxies, and the last of them walks iteratively.
+- **"N recursions, at 0 iterative" holds for the forwards left, not for the field.** A node that
+  may forward 0 more times has `HOPS` 1, and that value switches to the iterative lookup. A
+  literal 0 starts no walk. Local requests never reach 0 that way: `HopLimit` is raised to
+  `JumpCount + 1` (`NeoKad/NeoKad.cpp:385`).
+- **Jumps count as hops.** They come first and use up `HOPS` too. Example, 4 hops with 2 jumps:
+
+| Node | Holds `HOPS` / `JMPS` | Mode | Sends on |
+|---|---|---|---|
+| requester | 4 / 2 | jump | 3 / 1 |
+| proxy 1 | 3 / 1 | jump | 2 / – |
+| proxy 2 | 2 / 0 | routing | 1 / – |
+| proxy 3 | 1 / 0 | iterative | asks the closest nodes |
+
+- **Branching.** 1 or 2 branches per node when jumping, 1 to 3 when routing, drawn at random. The
+  wanted number of storing nodes (`SPRD`) is split among them as shares (`SHRE`), so a lookup is a
+  tree (`KadOperation.cpp:53-66`, `:389-409`).
+- **Loops.** A node already running the lookup ID answers `Busy`; the sender picks another.
+- **Limits.** 25 hops, 5 jumps, 100 lookups for peers at a time (`KadConfig.cpp:63-64`, `:94`).
+- **A routing hop can fail without fallback.** It considers only nodes within the sender's own
+  responsible distance of the target (`KadOperation.cpp:265`). A node that knows none is out of
+  nodes; it does not change to the iterative lookup although hops are left.
+
+**What the client uses.** The comments and `Docs/NeoShare.md` §6 count a setting of 1 as one
+hop. In the code 1 is the iterative lookup by the node itself, the same as 0 after the raise
+(`NeoLoader/FileTransfer/NeoShare/NeoKad.cpp:515-556`):
+
+| Level | Search: hops/jumps | in effect | Publish: hops/jumps | in effect |
+|---|---|---|---|---|
+| 0, 1 | 1 / 0 (raised from 0) | direct | 1 / 0 (raised from 0) | direct |
+| 2, 3 | 1 / 0 (raised from 0) | direct | 1 / 0 | direct |
+| 4 | 1 / 0 | **direct** | 2 / 1 | 1 or 2 branches, each one random proxy, which walks |
+
+So no level hides a search, and only level 4 puts a node between a publisher and the storing
+nodes. Longer chains need a caller that sets its own values, such as a script or the test
+interface. Routes have the same arithmetic ([`hops.md`](../extensions/hops.md) §7).
+
+### 8.2 The way back
+
+**Implemented: back along the chain.** A proxy keeps the node and channel the request came from
+(`CLookupProxy::m_Return`, `KadOperation.h:232-238`) and sends answers there, filtered and merged
+(`LookupHandler.cpp:548-556`; stores and loads likewise). It stops when that channel closes
+(`KadOperation.cpp:945-951`).
+
+**Direct path back to the requester: described, not implemented.** The packet comment
+(`KadHeader.h:241-243`) lists an optional `RET` with `ADDR` (return address) and `LID` (return
+ID), and the note "if return address is set and JMPS > 0 addr is set to 0 for next relay".
+
+- `SendProxyReq` never writes it and `HandleProxyReq` never reads it; no version in the tree's
+  history does. The `RET` found elsewhere in the code is the return value of a script call.
+- As we understand the note, a jump was to remove the requester's address, so a direct answer
+  would only reach a requester that had not asked for jumps.
+- `CKadBridge` (`KadRouting/KadRelay.cpp:325-385`) is a direct shortcut too, but for frames of a
+  relayed route and one way only. Acknowledgements use the old way. No lookup uses it.
+
+### 8.3 Compared with ed3k
+
+| | NeoKad | ed3k | ed3k with [`hops.md`](../extensions/hops.md) |
+|---|---|---|---|
+| Lookup | recursive, then iterative at the last proxy | iterative | iterative, by the path's last hop (`HopLookup`, §4.1 there) |
+| Counter in the request | yes: each relay learns how many hops are left | – | no: owner builds the path, the last hop only learns that it is last |
+| Who picks the next node | each relay | requester | owner, the whole path |
+| Fan-out | a tree, 1 to 3 branches per node | parallelism 3 | one path, one walk at its end |
+| First node sees | requester, target, query or record | – | requester; with 2 hops or more not the lookup |
+| Node that walks sees | target, query or record, the node before it | – | the same |
+| Storing node sees | the last proxy | requester | the last hop; a signed record names the anonymous key (`signer`) |
+| A node can alter the answer | every proxy filters and merges | no | last hop can omit or invent; signed records are checked |
+| Answer | back along the chain | direct | back along the path, one layer per hop |
+| Direct path back | planned as `RET`, not built | – | no |
+| Without a path | direct | – | fails; never direct |
+
+**Similar:** both end in an ordinary iterative lookup by a node that is not the requester. ed3k's
+last hop has the part of the NeoKad node with `HOPS` 1.
+
+**Not adopted: recursive forwarding.**
+
+- Each relay would learn target and query, and the first one the requester with them.
+- A single relay decides where the lookup goes, so it can steer it to nodes of its own or drop
+  it. In an iterative lookup the requester sees who answered and asks others.
+- A counter in clear text tells each relay how far the walk is, and a first relay that knows the
+  usual start value, that its neighbour is the requester.
+- A tree of branches lets one request cost work at many nodes.
+
+**Not adopted: a direct path back.**
+
+- It names the requester to the node that answers, and to every relay that carries the address.
+  That is what the hops are there to prevent.
+- A return address that the sender states lets it point answers at a third party. It would need a
+  proof of the address, such as a token from it, i.e. a round trip with each answering node. That
+  is most of what the direct lookup costs in the first place.
+- A requester behind a NAT can't be reached by a node it has never sent to. The answer would need
+  a hole punch or a relay.
+- What is left is latency for requesters that don't hide. Each step of an iterative lookup is one
+  exchange, 3 in parallel, which leaves little to gain.
+
+If a leaf on a weak link ever needs a cheaper lookup, the fitting form is a lookup delegated to
+one connected `ROUTER` that answers on the same connection: one node to trust, no return address,
+no counter.
 
 ## 9. Changes made to ed3k
 

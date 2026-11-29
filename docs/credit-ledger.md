@@ -55,10 +55,10 @@ statement of the rules, and a history anyone can re-check.
 | **Operators admitted by vote** (chosen) | no token with a price; no key of the project after genesis over rules (the license signer, below, only signs licenses); stock software | permissioned; someone has to find the first operators |
 | Proof of stake in a token of the chain | anyone may validate | the token needs a market value to secure anything, which makes the project an issuer; a cheap token is a cheap takeover |
 | Stake in credits | no second token | credits decay and are farmable within limits; the ledger would secure itself with what it defines |
-| Stake in E3S, the stake token made from burned credits (§10) | the token exists; anyone who uploaded can get it | no staking contract yet; the token has a market price, so the con of the second row holds; farmed credits become stake |
+| Stake in ED3K, the stake token made from burned credits (§10) | the token exists; anyone who uploaded can get it | no staking contract yet; the token has a market price, so the con of the second row holds; farmed credits become stake |
 
 **The stake token** exists ([`credit.md`](../extensions/credit.md) §6.7): credits can be burned
-for E3S, a token without decay that is traded on exchanges. It is meant as stake for a staking
+for ED3K, a token without decay that is traded on exchanges. It is meant as stake for a staking
 contract that may come later. Until one exists, validators stay operators admitted by vote.
 
 **What the operators can do**
@@ -173,7 +173,7 @@ Rules that follow from transfers ([`credit.md`](../extensions/credit.md) §6.5):
 | a pool at an exchange holds credits | every address decays, contracts too |
 | credits shown for a bid are moved away before the uploader settles | a hold (§6.5 there) locks at least one turn plus the tranche paid ahead per uploader for six hours; a transfer cannot dip into it, the payer cannot lower it in that time, and the uploader settles before it runs out |
 | a holder settles late, against a balance that has decayed, and the issuer is flagged for good | a receipt older than one day takes what is there and sets no flag (§6.2 there) |
-| credits are kept from decay by turning them into a token and back | the stake token is made by a burn, not a wrap: the credit is gone, and nothing turns E3S back (§10) |
+| credits are kept from decay by turning them into a token and back | the stake token is made by a burn, not a wrap: the credit is gone, and nothing turns ED3K back (§10) |
 
 The standard interface is kept so that wallets and explorers show a balance. Two things differ
 from a plain ERC-20 and have to be said to anyone who integrates it: the balance falls without
@@ -189,7 +189,7 @@ credit converts into a token that is traded, so credits are no longer without a 
 
 | | Credits (chosen) | Payments |
 |---|---|---|
-| Fake identities | bounded by maturity and limits; what they farm can be burned for E3S | no gain at all |
+| Fake identities | bounded by maturity and limits; what they farm can be burned for ED3K | no gain at all |
 | Setup for a user | none | a funded wallet |
 | What is public | who traded how much with whom | the same, and the wallet leads to a name at an exchange |
 | The uploader | earns priority, and through a burn a token with a price | is paid for distributing files, which is a far worse position in law |
@@ -230,13 +230,13 @@ most 90 %: a payment to one's own second key loses no less than a transfer.
 
 ## 10. The stake token
 
-Credits can be burned for E3S, a plain ERC-20 without decay
+Credits can be burned for ED3K, a plain ERC-20 without decay
 ([`credit.md`](../extensions/credit.md) §6.7). It is meant as stake for validators, through a
 staking contract that is not part of the spec, and it is traded freely.
 
 | | Pro | Con |
 |---|---|---|
-| **Burn credits, mint E3S after a delay** (chosen) | the credit is gone; decay and the limits keep applying to every credit that is not burned | one way only; a credit that is burned buys no priority |
+| **Burn credits, mint ED3K after a delay** (chosen) | the credit is gone; decay and the limits keep applying to every credit that is not burned | one way only; a credit that is burned buys no priority |
 | Wrap credits: lock, mint, unwrap | reversible | a wrapped credit does not decay, and unwrapping brings back credits that skipped their decay |
 | No second token | credits keep no lasting value | nothing to stake with; a staking contract later would need a token of its own |
 
@@ -250,13 +250,13 @@ farming lower the rate for later burns, or set it to 0.
 **Why the operators set the values.** The ledger has no owner (§3), and a key of the project
 after genesis was rejected. The operator contract already admits and removes validators by a
 vote of two thirds of all current operators; the same vote sets the rate, the delay and the
-conversion cap per address and day. The delay is bounded at 365 days, so a vote cannot lock
-claims away for longer. A license ([`credit.md`](../extensions/credit.md) §6.8) shortens the
+conversion cap per address and day. The rate is bounded at 10 ED3K for 1 credit and the delay
+at 7 to 365 days: a vote can neither print ED3K at once nor lock claims away for longer. A license ([`credit.md`](../extensions/credit.md) §6.8) shortens the
 delay and raises the cap for one address, signed by the license signer (§3), within bounds the
 vote sets.
 
 **Why a bridge.** Only the operator contract deploys on the L1, so the L1 has no exchange. The
-operators deploy the home contract of Avalanche Interchain Token Transfer (ICTT), and E3S is
+operators deploy the home contract of Avalanche Interchain Token Transfer (ICTT), and ED3K is
 traded on the C-Chain, where exchanges and liquidity exist. An exchange on the L1 would have
 none of either.
 
@@ -272,9 +272,9 @@ none of either.
 
 - Who the first operators are, and how the operator contract and the validator manager are
   wired. Neither is specified.
-- Whether credits that can be sold, and E3S that is traded, are acceptable in law. Not checked.
-- A staking contract for E3S, and whether stake replaces the vote of operators or adds to it.
+- Whether credits that can be sold, and ED3K that is traded, are acceptable in law. Not checked.
+- A staking contract for ED3K, and whether stake replaces the vote of operators or adds to it.
 - The bridge contracts, who deploys them, and who pays their relayers.
-- How the operators set the rate of E3S, and from what data.
+- How the operators set the rate of ED3K, and from what data.
 - A light check of a remote node by the validators' signatures.
 - Measurements: gas per receipt and per hold, state per year, disk of a node that follows the L1.

@@ -177,7 +177,7 @@ id        = H("ed3k v1 url", canonical)                          32 B
 
 **Publisher.** Publishes `SAME` when ≥ 1 block fetched from the link verified under the root
 (block hashes from ed3k, `Protocol.md` §12.4), or the whole file from the link gave the root,
-or the hoster checksum from its own resolver's Check matches the whole file whose root it
+or the hoster checksum (hash ≥ 128 bits, no CRC) from its own resolver's Check matches the whole file whose root it
 computed (bytes got elsewhere, e.g. via a proxy, [`proxy.md`](proxy.md) §6.3), or it uploaded
 the file there itself. A node sharing the file does so unless it holds
 links back (§4.1); so does one that deleted it after unpacking ([`alias.md`](alias.md) §3
@@ -212,9 +212,14 @@ Nobody published the file, or the client has no ed3k source for it.
   and doesn't hold links back (below) publishes the link's `ALIAS` record, attaches the link to
   its `SOURCE` record, hands it to its downloaders (§2). Holds for user-pasted links as for any
   other, and for links that came with a known root.
+- **A told checksum is a name too.** A client whose complete file matched an MD5, SHA-1 or SHA-256 it was told (hoster's
+  API or page, HTTP header, magnet link) SHOULD also publish that hash's `ALIAS SAME` ([`alias.md`](alias.md) §4.1), and
+  SHOULD look it up when a link's own record isn't found: so a link to the same bytes at another hoster leads to the root.
+  Found root = claim, checked as there. Nothing told: a client SHOULD NOT compute a hash to make a record. Not
+  published for a link held back (below).
 - **Holding links back**: setting, **off by default**; links shared like their files. A link is
   often a hoster file's only protection, so a user given a link meant to stay private switches
-  it on. Then client does none of the three: no `ALIAS` record of the link, no
+  it on. Then client does none of the three: no `ALIAS` record of the link (nor of its checksum), no
   link at its `SOURCE` record, none handed to downloaders; also no link in a manifest it makes.
   **The file is shared all the same,** under its root, like any file. Setting covers every link the
   client knows, also those from peers.
@@ -421,8 +426,6 @@ entries.
   cost: an aging registry.
 - **Block hashes for a link w/o ed3k source.** A `hashes` URL is one way; nobody named to host
   it.
-- **Passing on a hoster's checksum** as an `ALIAS` record of `md5` or `sha1`
-  ([`alias.md`](alias.md) §4.1).
 - Test vectors for `canonical` (§4): [`tests/vectors-v1.md`](../tests/vectors-v1.md).
 - Whether `NEEDS_USER` should say which of its four causes applied: it would tell an uploader more, and
   a peer something about the user.

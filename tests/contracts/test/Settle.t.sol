@@ -248,6 +248,46 @@ contract SettleTest is Base {
         assertEq(L.balanceOf(alice), b);
     }
 
+    /// A payer cannot void its payment with a receipt of its own: each counter by itself (credit.md §6.2).
+    function test_payerCannotVoidPayment() public {
+        fundKib(root2Pk, root, 1 << 20); // 1 GiB of credits to pay with
+        uint256 b = L.balanceOf(root);
+        vm.prank(root);
+        L.hold(bob, 500 * UNIT);
+        CreditLedger.Receipt memory paid = rc(root, bob, today(), 100 * 1024, uint64(400 * UNIT));
+        settle1(rootPk, rc(root, bob, today(), uint64(50 << 20), 0)); // before bob settles
+        uint256 c = L.balanceOf(bob);
+        settle1(rootPk, paid);
+        assertEq(L.balanceOf(bob) - c, 40 * UNIT); // share 10 %
+        assertEq(L.balanceOf(root), b - 400 * UNIT);
+        (uint64 k, uint64 sp,) = L.settled(root, bob, today());
+        assertEq(k, 50 << 20);
+        assertEq(sp, 400 * UNIT);
+    }
+
+    /// The mirror: a receipt that only pays does not void a delivery.
+    function test_paymentDoesNotVoidDelivery() public {
+        fund(alice, 10);
+        vm.prank(address(ops));
+        L.setBootstrapPeriod(30 days);
+        settle1(alicePk, rc(alice, bob, today(), 0, 10));
+        settle1(alicePk, rc(alice, bob, today(), 4096, 0));
+        assertEq(L.balanceOf(bob), 4 * UNIT + 1);
+    }
+
+    function test_operatorsChangeTheGasReward() public {
+        vm.expectRevert(CreditLedger.NotOperators.selector);
+        L.setGasReward(1);
+        vm.startPrank(address(ops));
+        vm.expectRevert(CreditLedger.BadParam.selector);
+        L.setGasReward(1e18 + 1);
+        L.setGasReward(0);
+        vm.stopPrank();
+        uint256 n = minter.count();
+        fund(alice, 10);
+        assertEq(minter.count(), n);
+    }
+
     function test_lengthMismatch() public {
         CreditLedger.Receipt[] memory rs = new CreditLedger.Receipt[](1);
         bytes[] memory ss = new bytes[](0);

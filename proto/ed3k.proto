@@ -28,6 +28,7 @@
 //  45 NameAnswer      46 Market          47 MarketAck
 //  48–63 reserved (Protocol.md §10.6)
 //  64 GwRequest       65 GwEvent         (two-byte tags from 64 on)
+//  66 RoomListQuery   67 RoomList
 //
 // Messages without a type are file formats or sub-messages carried inside another message.
 
@@ -832,6 +833,7 @@ message RoomInfo {
   uint32 keep_hours = 10;     // history kept, read as 24 to 720; 0 = 24   room.md §4.3
   uint32 keep_posts = 11;     // posts kept, read as 1,000 to 10,000; 0 = 1,000
   bool   files = 12;          // other small files allowed with media_max; off = media only   room.md §2.6
+  uint64 listed = 13;         // public room: may be listed until then, read as at most issued + 30 days; 0 = not listed   room.md §5.1
 }
 
 message Admit {
@@ -912,6 +914,18 @@ message RoomProof {
   uint64 minute = 1;          // Unix time / 60, rounded down                  room.md §4.2
   bytes  sig = 2;             // 64 B, by the member key over "ed3k v1 room proof" ‖ room(16) ‖ sender's node ID(16) ‖ receiver's node ID(16) ‖ minute(8)
 }
+
+// A room list file = "ed3kroom" ‖ 0x01 ‖ RoomList, at most 256 KiB; also type 67 (room.md §5.1, §5.2).
+message RoomList {
+  repeated RoomEntry rooms = 1;  // at most 32
+}
+
+message RoomEntry {
+  bytes    id = 1;            // 1 to 16 B
+  RoomItem info = 2;          // room info; `info.key` = room key
+}
+
+message RoomListQuery { }     // type 66; answer RoomList
 
 enum RoomRefusal {
   ROOM_OK = 0;                // room.md §4

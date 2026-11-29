@@ -9,7 +9,8 @@
 // The numbers marked (initial) were not simulated.
 // Licenses, conversion cap and gas grant (credit.md §6.6–§6.8) added 2026-11-28, activity per pair and
 // day, grant on a mint only and licensed age from activation 2026-11-29, all tested the same way;
-// bootstrap period and uploader share as operator values 2026-11-29.
+// bootstrap period, uploader share and gas reward as operator values 2026-11-29; receipt counters independent
+// of each other since the review of 2026-11-29.
 // Creates its stake token (StakeToken.sol, credit.md §6.7) at deployment.
 pragma solidity ^0.8.24;
 
@@ -22,7 +23,7 @@ interface INativeMinter {
 
 /// The operator contract of the chain (credit.md §7.2). Not specified yet.
 /// After a vote of two thirds it calls the setters of CreditLedger marked "the operator contract only"
-/// (credit.md §6.6–§6.8).
+/// (credit.md §6.2, §6.3, §6.6–§6.8).
 interface IOperators {
     /// True for the one credit address of each operator.
     function isRoot(address account) external view returns (bool);
@@ -55,12 +56,15 @@ contract CreditLedger {
     uint256 public constant MAX_UPLOADER_SHARE_PCT = 100 - TRANSFER_BURN_PCT; // paying oneself is never cheaper than a transfer
     uint256 public constant MAX_BOOTSTRAP = 3650 days; // bound on bootstrapPeriod (credit.md §6.3)
     uint256 public constant CALLER_REWARD_PCT = 60;
-    uint256 public constant MAX_STAKE_DELAY = 365 days; // bound on what the operators can set (credit.md §6.7)
+    // bounds on what the operators can set (credit.md §6.7), the delay of licensed addresses (§6.8) included
+    uint256 public constant MIN_STAKE_DELAY = 7 days;
+    uint256 public constant MAX_STAKE_DELAY = 365 days;
+    uint256 public constant MAX_STAKE_RATE = 10e18; // 10 ED3K for 1 credit
     uint256 public constant MAX_LIC_GRACE = 30 days; // bound on licGrace (credit.md §6.8)
     uint256 public constant LIC_MIN_AGE = 7 days; // floors of the licensed maturity (credit.md §6.8)
     uint64 public constant LIC_MIN_KIB = 256 << 10;
     uint16 public constant LIC_MIN_ISSUERS = 2;
-    uint256 public constant MAX_GAS_GRANT = 1e18; // bound on gasGrant, wei (credit.md §6.6)
+    uint256 public constant MAX_GAS_GRANT = 1e18; // bound on gasGrant and gasReward, wei (credit.md §6.6)
 
     INativeMinter public constant MINTER = INativeMinter(0x0200000000000000000000000000000000000001);
     /// Gas for one mintNativeCoin: an error of a precompile burns all gas it is given.
@@ -84,8 +88,6 @@ contract CreditLedger {
     // ───────────────────────── deployment parameters ─────────────────────
 
     IOperators public immutable operators;
-    /// Native coin minted per (issuer, holder, day) for the first receipt that did useful work (credit.md §6.6).
-    uint256 public immutable gasReward;
     /// Minted for burned credits (credit.md §6.7). Created by this contract, which is its only minter.
     StakeToken public immutable stakeToken;
 
@@ -172,9 +174,9 @@ contract CreditLedger {
     /// payer → payee → highest nonce used in holdFor
     mapping(address => mapping(address => uint256)) public holdNonces;
 
-    /// Stake token base units per whole credit (UNIT µ); 0 = burning is off. Set by the operators.
+    /// Stake token base units per whole credit (UNIT µ); 0 = burning is off. Set by the operators, at most MAX_STAKE_RATE.
     uint128 public stakeRate;
-    /// Time from a burn to its claim. Set by the operators, at most MAX_STAKE_DELAY.
+    /// Time from a burn to its claim. Set by the operators, MIN_STAKE_DELAY .. MAX_STAKE_DELAY.
     uint64 public stakeDelay;
 
     /// A burn waiting for its delay. Rate and delay are fixed at the burn.
@@ -195,14 +197,18 @@ contract CreditLedger {
     /// Per cent of spent credits that go to the uploader, the rest is burned (credit.md §6.2). Set by the operators.
     uint8 public uploaderSharePct;
 
+    /// Native coin minted per (issuer, holder, day) for the first receipt that did useful work (credit.md §6.6).
+    /// 0 = none. Set by the operators.
+    uint256 public gasReward;
+
     /// Values of a licensed address (credit.md §6.8). Set by the operators.
     struct LicensedParams {
         uint64 matureAge; // seconds, LIC_MIN_AGE .. MATURE_AGE
         uint64 matureKib; // LIC_MIN_KIB .. MATURE_KIB
         uint16 matureIssuers; // LIC_MIN_ISSUERS .. MATURE_ISSUERS
-        uint64 stakeDelay; // licStakeDelay, at most stakeDelay
+        uint64 stakeDelay; // licStakeDelay, MIN_STAKE_DELAY .. stakeDelay
         uint64 convCap; // licConvCap µ per day, at least convCap
-        uint64 grace; // licGrace, GRACE .. MAX_LIC_GRACE
+        uint64 grace; // licGrace, whole days, GRACE .. MAX_LIC_GRACE
         uint32 daily; // licenseDaily: activations per day over the chain; 0 = none
     }
 
@@ -247,6 +253,7 @@ contract CreditLedger {
     event Licensed(address indexed account, uint64 until, uint64 indexed serial);
     event LicenseRevoked(address indexed account);
     event RevokeCleared(address indexed account);
+    event GasReward(uint256 amount);
     event GasGrantParams(uint256 amount, uint256 daily, uint256 perSource);
     event GasGranted(address indexed account, uint256 amount);
 
@@ -296,7 +303,6 @@ contract CreditLedger {
     ) {
         operators = operators_;
         deployedAt = uint64(block.timestamp);
-        gasReward = gasReward_;
         _chainId = block.chainid;
         _domainSeparator = _buildDomainSeparator();
         stakeToken = new StakeToken();
@@ -306,6 +312,7 @@ contract CreditLedger {
         _setStakeParams(stakeRate_, stakeDelay_);
         _setConvCap(convCap_);
         _setLicensedParams(licensed_);
+        _setGasReward(gasReward_);
         _setGasGrant(grantAmount_, grantDaily_, grantPerSource_);
         _setBootstrapPeriod(bootstrapPeriod_);
         _setUploaderShare(uploaderSharePct_);
@@ -611,7 +618,11 @@ contract CreditLedger {
         _setGasGrant(amount, daily, perSource);
     }
 
-    // ────────────────────────────── internals ────────────────────────────
+    /// Only the operator contract (credit.md §6.6); 0 turns the reward off.
+    function setGasReward(uint256 amount) external {
+        _onlyOperators();
+        _setGasReward(amount);
+    }
 
     /// Only the operator contract (credit.md §6.3). Counted from deployment, so it can end or extend a
     /// running period and start an ended one again.
@@ -626,6 +637,8 @@ contract CreditLedger {
         _setUploaderShare(pct);
     }
 
+    // ────────────────────────────── internals ────────────────────────────
+
     function _onlyOperators() private view {
         if (msg.sender != address(operators)) revert NotOperators();
     }
@@ -635,10 +648,17 @@ contract CreditLedger {
         if (
             p.matureAge < LIC_MIN_AGE || p.matureAge > MATURE_AGE || p.matureKib < LIC_MIN_KIB
                 || p.matureKib > MATURE_KIB || p.matureIssuers < LIC_MIN_ISSUERS || p.matureIssuers > MATURE_ISSUERS
-                || p.stakeDelay > stakeDelay || p.convCap < convCap || p.grace < GRACE || p.grace > MAX_LIC_GRACE
+                || p.stakeDelay < MIN_STAKE_DELAY || p.stakeDelay > stakeDelay || p.convCap < convCap
+                || p.grace < GRACE || p.grace > MAX_LIC_GRACE || p.grace % 1 days != 0
         ) revert BadParam();
         _licensed = p;
         emit LicensedParamsSet(p);
+    }
+
+    function _setGasReward(uint256 amount) private {
+        if (amount > MAX_GAS_GRANT) revert BadParam();
+        gasReward = amount;
+        emit GasReward(amount);
     }
 
     function _setGasGrant(uint256 amount, uint32 daily, uint32 perSource) private {
@@ -681,9 +701,10 @@ contract CreditLedger {
         emit GasGranted(who, amount);
     }
 
-    /// Refused when the licensed delay would no longer be the shorter one (credit.md §6.7).
+    /// Refused past the bounds, or when the licensed delay would no longer be the shorter one (credit.md §6.7).
     function _setStakeParams(uint256 rate, uint256 delay) private {
-        if (rate > type(uint128).max || delay > MAX_STAKE_DELAY || delay < _licensed.stakeDelay) revert BadParam();
+        // a licensed delay is never below MIN_STAKE_DELAY, so neither is the free one
+        if (rate > MAX_STAKE_RATE || delay > MAX_STAKE_DELAY || delay < _licensed.stakeDelay) revert BadParam();
         stakeRate = uint128(rate);
         stakeDelay = uint64(delay);
         emit StakeParams(rate, delay);
@@ -719,8 +740,8 @@ contract CreditLedger {
         if (r.kib > MAX_RECEIPT_KIB) return (false, false);
         if (_recoverSig(receiptDigest(r), sig) != r.issuer) return (false, false);
 
+        // each counter on its own: a receipt with more kib and no spent must not void one that pays
         Settled storage st = settled[r.issuer][r.holder][r.day];
-        if (r.kib < st.kib || r.spent < st.spent) return (false, false);
 
         Account storage issuer = _accounts[r.issuer];
         Account storage holder = _accounts[r.holder];
@@ -924,13 +945,14 @@ contract CreditLedger {
     }
 
     function _reward(address caller, address holder) private {
-        if (gasReward == 0) return;
+        uint256 amount = gasReward;
+        if (amount == 0) return;
         if (caller == holder) {
-            _mintCoin(holder, gasReward);
+            _mintCoin(holder, amount);
         } else {
-            uint256 toCaller = gasReward * CALLER_REWARD_PCT / 100;
+            uint256 toCaller = amount * CALLER_REWARD_PCT / 100;
             _mintCoin(caller, toCaller);
-            _mintCoin(holder, gasReward - toCaller);
+            _mintCoin(holder, amount - toCaller);
         }
     }
 

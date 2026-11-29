@@ -34,7 +34,10 @@ contract StakeTest is Base {
         vm.expectRevert(CreditLedger.BadParam.selector);
         newLedger(ops, REWARD, STAKE_RATE, 365 days + 1);
         vm.expectRevert(CreditLedger.BadParam.selector);
-        newLedger(ops, REWARD, uint256(type(uint128).max) + 1, STAKE_DELAY);
+        newLedger(ops, REWARD, 10e18 + 1, STAKE_DELAY);
+        vm.expectRevert(CreditLedger.BadParam.selector);
+        newLedger(ops, REWARD, STAKE_RATE, 7 days - 1);
+        newLedger(ops, REWARD, 10e18, 7 days);
     }
 
     // ───────── burn ─────────
@@ -145,7 +148,7 @@ contract StakeTest is Base {
         vm.prank(alice);
         uint256 id = L.burnForStake(10 * UNIT, alice);
         uint256 t = block.timestamp;
-        ops.setStake(L, 5e17, 1 days);
+        ops.setStake(L, 5e17, 8 days);
         vm.prank(alice);
         uint256 id2 = L.burnForStake(10 * UNIT, alice);
 
@@ -154,7 +157,7 @@ contract StakeTest is Base {
         assertEq(a1, 10e18);
         assertEq(r1, t + 30 days);
         assertEq(a2, 5e18);
-        assertEq(r2, t + 1 days);
+        assertEq(r2, t + 8 days);
     }
 
     function test_onlyOperatorsSetParams() public {
@@ -167,20 +170,30 @@ contract StakeTest is Base {
         vm.expectRevert(CreditLedger.BadParam.selector);
         ops.setStake(L, 1, 365 days + 1);
         vm.expectRevert(CreditLedger.BadParam.selector);
-        ops.setStake(L, uint256(type(uint128).max) + 1, 1);
+        ops.setStake(L, 10e18 + 1, 7 days);
+        vm.expectRevert(CreditLedger.BadParam.selector);
+        ops.setStake(L, 1, 7 days - 1);
+        vm.expectRevert(CreditLedger.BadParam.selector);
+        ops.setStake(L, 1, 0);
 
-        ops.setStake(L, 2e18, 0);
+        ops.setStake(L, 10e18, 365 days); // the edges pass
+        ops.setStake(L, 2e18, 7 days);
         assertEq(L.stakeRate(), 2e18);
-        assertEq(L.stakeDelay(), 0);
+        assertEq(L.stakeDelay(), 7 days);
     }
 
-    function test_zeroDelayClaimsAtOnce() public {
+    /// The most one vote can do: 10 ED3K for 1 credit, a week later.
+    function test_highestRateShortestDelay() public {
         fund(alice, 10);
-        ops.setStake(L, STAKE_RATE, 0);
+        ops.setStake(L, 10e18, 7 days);
         vm.prank(alice);
         uint256 id = L.burnForStake(UNIT, alice);
+        vm.warp(block.timestamp + 7 days - 1);
+        vm.expectRevert(CreditLedger.NotReady.selector);
         L.claimStake(id);
-        assertEq(T.balanceOf(alice), 1e18);
+        vm.warp(block.timestamp + 1);
+        L.claimStake(id);
+        assertEq(T.balanceOf(alice), 10e18);
     }
 
     // ───────── claim ─────────
@@ -293,7 +306,7 @@ contract StakeTest is Base {
 
     function testFuzz_burnAmount(uint256 credits, uint256 rate, uint256 value) public {
         credits = bound(credits, 1, 1000);
-        rate = bound(rate, 1, type(uint128).max);
+        rate = bound(rate, 1, 10e18);
         fund(alice, credits);
         ops.setStake(L, rate, STAKE_DELAY);
         value = bound(value, 1, credits * UNIT);

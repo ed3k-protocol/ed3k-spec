@@ -3,7 +3,7 @@
 
 Run from the forge project root:  python3 -I gas/measure.py
 Starts anvil itself on port 8547 (ANVIL_PORT), deploys MockOperators + CreditLedger (gasReward 1e15,
-stake rate 1e18, stake delay 30 days, the other values initial, but licensed stake delay 0 and the gas
+stake rate 1e18, stake delay 30 days, the other values initial, but licensed stake delay 7 days and the gas
 grant off, so rows stay comparable; one row at the end with the grant on),
 puts a no-op (STOP) at the native minter address (its gas cap is still checked), and prints receipt gasUsed (incl. 21,000
 and calldata, after refunds).
@@ -21,7 +21,7 @@ RECEIPT_T = "(address,address,uint32,uint64,uint64)"
 DAY = 86400
 U = 10**6
 # constructor arguments after gasReward: stake rate, delay, convCap, licensed values, grant amount/daily/perSource, bootstrap, share
-LIC = f"(1296000,524288,2,0,{20_000 * U},1209600,1000)"
+LIC = f"(1296000,524288,2,604800,{20_000 * U},1209600,1000)"
 
 
 def ledger_args(ops, reward, grant=0):
@@ -241,16 +241,9 @@ def run():
     rec("burnForStake: first burn of the ledger", send(T1K, L, "burnForStake(uint256,address)", str(10 * U), T1))
     rec("burnForStake: later burn, same account", send(T1K, L, "burnForStake(uint256,address)", str(10 * U), T1))
     rec("setStakeParams (through the operator contract)",
-        send(dep, ops, "setStake(address,uint256,uint256)", L, str(10**18), "0"))
+        send(dep, ops, "setStake(address,uint256,uint256)", L, str(10**18), str(7 * DAY)))
     send(T1K, L, "burnForStake(uint256,address)", str(10 * U), T2)
-    rec("claimStake: first stake tokens of an address", send(caller, L, "claimStake(uint256)", "3"))
     send(T1K, L, "burnForStake(uint256,address)", str(10 * U), T2)
-    rec("claimStake: to an address that holds stake tokens", send(caller, L, "claimStake(uint256)", "4"))
-    ST = call(L, "stakeToken()(address)")
-    rec("stake token: transfer to a new address", send(K[14], ST, "transfer(address,uint256)",
-                                                       "0x000000000000000000000000000000000000bEEF", str(10**18)))
-    rec("stake token: transfer to an existing holder", send(K[14], ST, "transfer(address,uint256)",
-                                                           "0x000000000000000000000000000000000000bEEF", str(10**18)))
 
     # sweep: P2's hold for A[10] runs out
     at(T[0] + 6 * 3600 + 60)
@@ -297,6 +290,15 @@ def run():
     rec("transfer: no decay due, sender T5 → T4 again", send(T5K, L, "transfer(address,uint256)", T4, str(5 * U)))
     rec("poke (no decay due)", send(caller, L, "poke(address)", T4))
     rec("poke (decay due, H2 idle since D+1)", send(caller, L, "poke(address)", H2))
+
+    # ───────── stake claims, after the shortest delay ─────────
+    rec("claimStake: first stake tokens of an address", send(caller, L, "claimStake(uint256)", "3"))
+    rec("claimStake: to an address that holds stake tokens", send(caller, L, "claimStake(uint256)", "4"))
+    ST = call(L, "stakeToken()(address)")
+    rec("stake token: transfer to a new address", send(K[14], ST, "transfer(address,uint256)",
+                                                       "0x000000000000000000000000000000000000bEEF", str(10**18)))
+    rec("stake token: transfer to an existing holder", send(K[14], ST, "transfer(address,uint256)",
+                                                           "0x000000000000000000000000000000000000bEEF", str(10**18)))
 
     # ───────── reward variants ─────────
     D8 = D + 8

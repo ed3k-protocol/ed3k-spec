@@ -94,6 +94,9 @@ contract LicenseTest is Base {
         CreditLedger.LicensedParams memory s = specLic();
         vm.expectRevert(CreditLedger.BadParam.selector);
         new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, p, 0, 1, 1, 0, 50);
+        p.stakeDelay = 7 days - 1; // below the floor
+        vm.expectRevert(CreditLedger.BadParam.selector);
+        new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, p, 0, 1, 1, 0, 50);
         vm.expectRevert(CreditLedger.BadParam.selector); // convCap above licConvCap
         new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 20_000 * UNIT + 1, s, 0, 1, 1, 0, 50);
         vm.expectRevert(CreditLedger.BadParam.selector);
@@ -148,6 +151,9 @@ contract LicenseTest is Base {
         p.stakeDelay = uint64(STAKE_DELAY + 1);
         _refused(p);
         p = specLic();
+        p.stakeDelay = 7 days - 1;
+        _refused(p);
+        p = specLic();
         p.convCap = uint64(10_000 * UNIT - 1); // below convCap
         _refused(p);
         p = specLic();
@@ -158,7 +164,7 @@ contract LicenseTest is Base {
         _refused(p);
 
         // the floors and the edges pass; licenseDaily any
-        setParams(CreditLedger.LicensedParams(7 days, 256 << 10, 2, 0, uint64(10_000 * UNIT), 3 days, 0));
+        setParams(CreditLedger.LicensedParams(7 days, 256 << 10, 2, 7 days, uint64(10_000 * UNIT), 3 days, 0));
         setParams(CreditLedger.LicensedParams(30 days, 1 << 20, 3, uint64(STAKE_DELAY), type(uint64).max, 30 days, 1));
     }
 

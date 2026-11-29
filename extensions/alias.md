@@ -179,7 +179,11 @@ root; an alias only adds sources. One started from a foreign name is judged by t
 ### 4.1 A hash of the whole file
 
 `md5`, `sha1`, `sha256`: whole-file hash, can't check parts. From magnet links (`urn:sha1`),
-download pages, file hosters.
+HTTP headers (`Repr-Digest`, `Content-MD5`), download pages, file hosters.
+
+- **Published** once the complete file matched, if told by such a source or if the client already has it for another reason. A client
+  computes only the told type, once, for that check; it SHOULD NOT compute further hashes to publish them.
+- A header counts only for the whole file as sent: no `Content-MD5` or `Content-Digest` of a range or a compressed body. An `ETag` isn't a hash.
 
 - Client downloads under the claimed root; every block verified under it, so every sender known.
 - When complete, the client computes the hash; if it equals the name, the claim is true. Else it tells the user another file was found, doesn't show it

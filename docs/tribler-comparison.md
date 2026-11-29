@@ -172,3 +172,51 @@ its own UDP onion layer.
 path it built, and shares are reached through a gate at the end of a path it also built outwards
 (§3.1). A LowID node can download and share hidden. Since `hops` 0.2 it can also be a hop when its NAT
 is cone (§4.2).
+
+## 6. Accounting and blockchain parts: all removed
+
+Added 2026-11-29. Not about `hops`. Same client commit as above; reasons come from the git history, issues and
+wiki of `Tribler/tribler`.
+
+**Today: none in the client.** `components.py` loads content discovery, database, torrent checker, DHT,
+RSS, tunnels, versioning and watch folder. No ledger, token, wallet or market. One dead leftover:
+`download_manager.py` still sends `tribler_torrent_peer_update` with a `balance` (libtorrent's byte
+count per peer, comment "payout manager"); nothing subscribes to it.
+
+**IPv8** at the pin has no `trustchain` directory. It keeps `ipv8/attestation` (`identity`,
+`tokentree`, `wallet`), seen as a directory listing only. Tribler's component list doesn't launch it.
+
+| Part | Removed | Reason |
+|---|---|---|
+| Market community | 2019-12 `e23f99d32` | leftover: "only held the BloomFilter class", moved to AnyDex |
+| TrustChain: signed per-user bandwidth records, no global consensus | 2020-10 `8141ba4b9`, v7.6 | replaced by simpler accounting, see below |
+| AnyDex (decentralised market, wallets) | 2020-10 `6dd092a39`, v7.6 | **none found** (wiki: was "disabled by default") |
+| TrustGraph | 2023-12 `7fe164612` | no longer visible in the UI (#7738), "not used in Tribler anymore" (PR #7761) |
+| `BandwidthCommunity` (the replacement) | 2024-01 `959169ed1`, gone in v8.0.0 | crashes; "not been used for at least a couple of years" (#7336) |
+
+**Why not a blockchain** (design wiki, last edited 2024-09, marks itself outdated). Preventing fraud
+such as double spending "comes at a significant performance loss and a requirement for transaction
+fees to reward the effort of miners". So: "This makes blockchain technology unsuitable for accounting
+purposes." TrustChain was the answer to that: it "orients around fraud *detection* instead of
+*prevention*".
+
+**Why not TrustChain either.** A simpler scheme was enough: per pair of peers keep only the last
+dual-signed transaction with a running total. "Implementing this approach allows us to get rid of the
+TrustChain implementation." Problems the wiki lists: Sybil, whitewashing, linking a downloader to its
+exit through the records, self-reported balances a relay can't check, transaction spam. Issue #4255
+names the same linkability ("correlation attack based on TrustChain records").
+
+**The replacement struggled too.** The 7.6.0-exp1 announcement called the new accounting ("LedgerZero")
+"extremely unstable", to be disabled in the final 7.6.0 and re-enabled later (search summary only, the forum was
+unreachable).
+
+**Reputation was not given up.** 2023-05 a maintainer wanted `BandwidthCommunity` repaired: "we need a
+reputation graph". 2024-01 they agreed to "delete it all now" so MeritRank could start clean (#7336). In the
+commit read here, no accounting or reputation component is loaded.
+
+Sources: [design wiki](https://github.com/Tribler/tribler/wiki/The-design-of-a-trustworthy-ecosystem-around-media-sharing),
+[#7336](https://github.com/Tribler/tribler/issues/7336),
+[#7738](https://github.com/Tribler/tribler/issues/7738),
+[#7761](https://github.com/Tribler/tribler/pull/7761),
+[#4255](https://github.com/Tribler/tribler/issues/4255),
+[7.6.0-exp1](https://forum.tribler.org/t/tribler-7-6-0-exp1-is-released-today/6326).
