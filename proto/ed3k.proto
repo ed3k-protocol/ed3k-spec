@@ -854,6 +854,7 @@ message Presence {
   string nick = 3;            // at most 64 B of UTF-8
   bool   left = 4;
   uint64 gen = 5;             // closed room: the newest generation whose key I hold; 0 = none
+  bool   invites = 6;         // I take invites to a private chat                room.md §2.7
 }
 
 message RoomPost {
@@ -868,6 +869,12 @@ message RoomText {
   string text = 1;            // 1 to 4,096 B of UTF-8                         room.md §2.5
   bytes  reply_to = 2;        // 16 B post id; absent = none
   RoomMedia media = 3;        // a file: media or, with RoomInfo.files, another small file   room.md §2.6; absent = none
+  bytes  invite = 4;          // 384 B: e(32) ‖ ChaCha20-Poly1305(kw, 0, len(2) ‖ RoomInvite ‖ zeros)   room.md §2.7; absent = none
+}
+message RoomInvite {          // sealed in RoomText.invite                     room.md §2.7
+  bytes key = 1;              // 32 B room key of the private room
+  bytes id = 2;               // 1 to 16 B
+  bytes secret = 3;           // 32 B
 }
 message RoomMedia {           // room.md §2.6; checked when used, never as content
   bytes  root = 1;            // 32 B, root of the file as transferred (sealed in a room with a secret)
@@ -1531,6 +1538,8 @@ message GwHold {              // also renews: a hold of a held room replaces del
   GwDelegation delegation = 4;
   string nick = 5;            // at most 64 B, for delegated presence
   uint64 since = 6;           // client's last post time of this room; history after it follows
+  // 7: admit
+  bool   invites = 8;         // of the delegated presence                     room.md §2.7
 }
 
 message GwPost {
@@ -1582,14 +1591,14 @@ message ProxyState {          // in FileStatus                                 p
   Reason reason = 2;          // REFUSED only
   uint64 quota = 3;           // bytes sellable today, whole pieces; hint      proxy.md §3
   bool   resumable = 4;       // hoster resumes at an offset                   proxy.md §8
-  uint64 resume_at = 5;       // PAUSED: Unix seconds when budget returns; REFUSED{BUSY}: when room is expected, 0 = unknown; else 0
+  uint64 resume_at = 5;       // PAUSED: Unix seconds when budget returns; REFUSED{BUSY}, {FETCH_FAILED}: when room is expected, 0 = unknown; else 0
   repeated PieceCommit commits = 6;  // at most 64 per FileStatus; only pieces not yet committed on this stream
   bytes  root = 7;            // 32 B; once the proxy holds the whole file and knows its root
   uint32 keep = 8;            // days fetched pieces are kept after the last paid one
   string checksum = 9;        // hoster's checksum from Check, "md5:", "sha1:" or "sha256:" + lower-case hex; a claim; empty = none
 
   enum State { STATE_NONE = 0; CHECKING = 1; FETCHING = 2; READY = 3; PAUSED = 4; REFUSED = 5; CHANGED = 6; }
-  enum Reason { REASON_NONE = 0; NO_ACCOUNT = 1; NO_RESOLVER = 2; GONE = 3; TOO_LARGE = 4; FILTERED = 5; NOT_RESUMABLE = 6; BUSY = 7; LIMIT = 8; }
+  enum Reason { REASON_NONE = 0; NO_ACCOUNT = 1; NO_RESOLVER = 2; GONE = 3; TOO_LARGE = 4; FILTERED = 5; NOT_RESUMABLE = 6; BUSY = 7; LIMIT = 8; FETCH_FAILED = 9; SIZE = 10; }
 }
 
 message PieceCommit {         // proxy.md §6.2

@@ -67,7 +67,8 @@ contract that may come later. Until one exists, validators stay operators admitt
   They can censor: leave transactions out.
 - Two thirds of them set the rate and the delay of the stake token (§10). A change applies to
   later burns only.
-- Two thirds of them set the conversion cap per address and day, the gas grant for new
+- Two thirds of them set the conversion cap per address and day, the bootstrap period and the uploader's share within
+  their bounds, the gas reward, the gas grant for new
   addresses, the licensed values within their floors and bounds, and the license signer; they
   revoke a license and clear a revoke ([`credit.md`](../extensions/credit.md) §6.6–6.8).
 - **The license signer is a key outside the vote**, held by the site selling licenses. It
@@ -220,7 +221,7 @@ tenth goes to the uploader and the rest is burned.
 receipts of issuers that are immature or at their limit, and those are exactly the buyers
 whose payments would otherwise stay unsettled. The gain from a false bid is real but small,
 and it is bounded by the bidder's own maximum. The row on law is the one that could change
-this. The share is a constant of the contract.
+this. *(Superseded by the change below.)*
 
 **Changed 2026-11-29: 50 %, set by the operators** (`setUploaderShare`, 0 to 90 %). A hoster proxy that
 sells a file without a root earns nothing but this share ([`proxy.md`](../extensions/proxy.md) §6.2); a
@@ -255,7 +256,7 @@ at 7 to 365 days: a vote can neither print ED3K at once nor lock claims away for
 delay and raises the cap for one address, signed by the license signer (§3), within bounds the
 vote sets.
 
-**Why a bridge.** Only the operator contract deploys on the L1, so the L1 has no exchange. The
+**Why a bridge.** Nothing deploys on the L1 without a vote of the operators ([`credit.md`](../extensions/credit.md) §7.2), so the L1 has no exchange. The
 operators deploy the home contract of Avalanche Interchain Token Transfer (ICTT), and ED3K is
 traded on the C-Chain, where exchanges and liquidity exist. An exchange on the L1 would have
 none of either.

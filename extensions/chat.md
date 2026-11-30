@@ -1,11 +1,11 @@
 # Extension: chat (`chat`)
 
-**Status:** draft 0.1 (2026-10-11). Not implemented. Optional in wire version 1.
+**Status:** draft 0.1 (2026-10-11). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §13.1. § = that document.
 **Capability:** bit 4, `CHAT`. Message types 16 and 18. Offline delivery by [`mail.md`](mail.md) §3.1.
 
 `CHAT` = node accepts text messages from other nodes. A message goes to one node; rooms with many
-members: [`room.md`](room.md).
+members, and reaching one of them alone: [`room.md`](room.md) §2.7.
 
 ## 1. Messages
 
@@ -25,7 +25,7 @@ message ChatAck { }
   it has taken the message.
 - Sent only to a peer whose `Hello` set `CHAT`; a node without it answers `Error{UNSUPPORTED}`.
 - Sender = node ID of the connection (T1); a message cannot be attributed to another node.
-- `text` MUST NOT be longer than 4,096 bytes in UTF-8. Longer → `Error{MALFORMED}`; sender splits
+- `text` MUST be 1 to 4,096 bytes of UTF-8. Empty or longer → `Error{MALFORMED}`; sender splits
   longer text into several messages.
 - Whom to accept messages from is local policy. Refused message → `Error{DENIED}`, or `ChatAck`
   if the node does not want to reveal that the sender is blocked.
@@ -65,7 +65,8 @@ message ChatAck { }
   time until the first entry can go, not taken, so no `id` is forgotten before its 10 min. Of
   the 256, at most 16 *(initial)* are of one host address (IPv4 /32, IPv6 /64); a further
   sender of that host → `Error{BUSY}` with `retry_after` = time until that host's first entry
-  can go. A sender counts at the host address of the message that made its entry, until the
+  can go. A friend ([`friend.md`](friend.md) §1) counts in neither: its entry is beyond the 256,
+  so strangers can't lock it out. A sender counts at the host address of the message that made its entry, until the
   entry is gone.
 
 ## 3. Open points

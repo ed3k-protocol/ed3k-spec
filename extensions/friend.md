@@ -1,6 +1,6 @@
 # Extension: finding a known node (`friend`)
 
-**Status:** draft 0.2 (2026-10-12). Not implemented. Optional in wire version 1.
+**Status:** draft 0.2 (2026-10-12). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §9, §10.1, §10.3, §13.2. § = that document unless this one is named; "§n here" = this document.
 **Capability:** none. Record kind 10. One field in `Store`, one in `KadAnswer`, one link.
 **Required of every `ROUTER`:** storing and returning the record kind `FRIEND` (§4 here). The rest is optional.
@@ -52,7 +52,7 @@ k   = H("ed3k v1 friend pair", ss ‖ key of the publishing node ‖ key of the 
 - `key`, `s`, `r`: base32 per `Protocol.md` §13.2: written lower case without padding, read
   either way.
 - Link invalid if `key` missing, repeated or not 32 bytes; `s` not 32 bytes; `r` not 8 bytes;
-  or `s`, `r` or `dn` repeated. `mb`: node takes mail under `key`, rules in
+  or `s`, `r` or `dn` repeated. Own node key as `key` → refused. `mb`: node takes mail under `key`, rules in
   [`mail.md`](mail.md) §6; allowed in every form.
 
 ---

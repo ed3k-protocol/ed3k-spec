@@ -233,7 +233,9 @@ message CreditOffer {
   withdraws it.
 - Bid change = `FileRequest` with another `max_price`. A **raise** at most once per 10 min
   *(initial)*, counted from the last raise. A **lower** `max_price`, `0` included, any time, not
-  counted, so a bidder can stop paying at once. Same value or none = no change, not counted. Over
+  counted. **Inside a turn** it doesn't lower that turn's price or hold checks (§5.2): they use the `max_price` at
+  its grant, or a later raise the hold covers; the lower one counts from the entry's next turn. One below the stream's
+  `floor`, or `0`, ends the turn as by the downloader. Who wants to stop paying signs no more or closes. Same value or none = no change, not counted. Over
   the limit: on an open stream ignored (an `Error` would end it). On a new stream's first
   `FileRequest` a raise counts as an early return of `Protocol.md` §12.5 and is answered per
   §12.5; a lower bid is no reason to return early (an entry away pays nothing).
@@ -241,8 +243,9 @@ message CreditOffer {
   turn goes on at the same `price`, `due` keeps counting. Except a switch to or from a `proxy`
   stream: ends the turn ([`proxy.md`](proxy.md) §2).
 - A `payer` other than the queue entry's **voids the bid** (§5.2): entry keeps its normal-queue
-  place, no bid until a `max_price` and a receipt with `proof` for the new `payer` arrive. Not
-  one of the two void bids of §5.2.
+  place, no bid until a `max_price` and a receipt with `proof` for the new `payer` arrive; a running
+  priority turn ends as by the downloader. Not one of the two void bids of §5.2, except before a turn's
+  first payment (there).
 - `last` = receipt of newest `day` held from `payer`, w/o `proof`; lets a downloader that lost
   its counters go on. Downloader MUST verify the signature is its own, uses values only if `day`
   is its own day, continues from the higher of own and these. Whoever names `payer` gets `last`,
@@ -352,10 +355,16 @@ message CreditRelayAnswer {   // type 37, answer
   `spent` growth exceeds that balance sets `overdrawn` before its mint (§6.2), so mints nothing
   either. Holds for other payees cannot be read, so this is an upper bound. `settle` returns
   nothing, so nothing to simulate.
+- **A payment earning no reward** (pair and day rewarded already, taken ≥ 1 credit by the rule above). Asked over the issuer's own
+  connection, a node whose own credit address is the receipt's `issuer` (the payer) MUST send it, at its own cost
+  (~90,000 gas): it owes the payment. Except a hiding one, or one without coin: `Error{BUSY}`. Only when the asker is the node it
+  signed that receipt to (else anyone learns whose address `issuer` is; to others it is any relay), and when the last one it sent for that uploader is ≥ 1 h
+  *(initial)* ago or the payment is ≥ half of the hold there; else `Error{BUSY}` with `retry_after`. Any
+  other relay MAY, ≤ 4 *(initial)* per asker and day, ≤ 32 *(initial)* in all (node IDs cost nothing).
 - **Nothing worth sending** (verifying receipts all below threshold, no hold the relay sends) →
   `Error{BUSY}` with `retry_after` above 0. Relay keeps nothing; asker returns with newer
   receipts. Until `retry_after` passes it sends those receipts to no relay: every relay computes
-  the same.
+  the same. Not so for a payment earning no reward: asker tries the payer, then others.
 - **A hold** = one `holdFor` call each (§6.5). Amount in µ, fits `uint64` like `spent`. No ledger
   reward for holds: a hold burns and mints nothing, so a reward would pay for filling blocks. Its
   `payee` has the reason to send it: earns the uploader's share (§6.2) of the enabled turn. A node SHOULD send a hold naming its own
@@ -363,7 +372,8 @@ message CreditRelayAnswer {   // type 37, answer
 - **Whom to ask** *(SHOULD)*: hold → its `payee` (above); receipts → connected peer with
   `CREDIT`, receipts' issuer first. A hiding node asks only peers of its sessions (§9.1), never
   its own main node; the main node asks no peer over a path. Receipts and holds in separate
-  requests, since one failing item fails the request.
+  requests, since one failing item fails the request. Payments earning no reward in a request of their own too, one `issuer`
+  each: a node sends of a mixed one only what it owes or takes, the rest stays out of its `settle`.
 - Asker checks the outcome itself: `settle` by tx hash or `settled()`, hold by `holdOf()`, or,
   if it cannot read (§9.1), a hold by the slot offered and a `settle` by a second relay (§9.1).
 - Part of each reward goes to the receipt's holder, so a node needs a relay for its first
@@ -435,6 +445,11 @@ A **hold** makes the bid honest: downloader locks that amount for this uploader 
   are served meanwhile. The bidder raises and renews its hold as it sees the settlement, or before it, so the turn needn't wait. Paid per tranche, so a hold of 20 ×
   suffices between settlements. `holdOf` not back at that within 5 min
   *(initial)* of the settlement's block → turn ends as for a late payment; entry keeps its bid.
+- **An uploader that can't send `settle` itself** (hiding, §9.1, or no coin) settles via §4.3: later payments of
+  a pair and day via the payer, else a relay. None sends it within 5 min *(initial)* of being due (hold used up as above,
+  else the uploader's own schedule, ≥ 1 h *(initial)* after the first; growth < 1 credit isn't waited for) → no
+  further `due`, turn ends as for a late payment, and no priority slot for that payer until the payment is
+  settled. Its risk: one hold's amount.
 - A hiding node (§9.1) sends no transaction of its own; it signs its hold and sends it via a
   relay, as a rule the uploader it bids at (§4.3).
 
@@ -446,6 +461,10 @@ price = min( own max_price,  max( floor,  highest other waiting eligible bid + t
 tick  = 10,000 µ per MiB (initial)
 ```
 
+- **`max_price` of a running turn**, here, in the hold checks above and in §5.3 = the one at its grant, or a
+  later raise; never a lower one (§4.1). Else a bidder could bid high to win, then lower it. A raise counts in the turn only once
+  `holdOf` less unsettled reads ≥ 20 × it; else one could shut out higher bids with a price it holds nothing for.
+
 - Second-price rule: winner pays just above the next bidder, not its own maximum; naming the
   true maximum is the best bid.
 - **The price holds for a tranche.** Waiting bids change → uploader recomputes the price and sends it in a
@@ -455,11 +474,16 @@ tick  = 10,000 µ per MiB (initial)
 - Downloader sends the turn's first receipt (§3.2) within 30 s *(initial)* of the `FileStatus`
   carrying `price`, sent on an open stream. Else uploader takes the slot away and the bid is
   **void**: entry stays in the normal queue, no priority slot until a valid receipt from it
-  arrives; after two void bids none for 24 h *(initial)*.
+  arrives; after two void bids none for 24 h *(initial)* (counted below).
 - A failed `SlotOffer` (`Protocol.md` §12.5) is no void bid (no `price` was sent); the failure
   counts as that section says.
-- Void bids counted **per node ID, never per `payer`**. A `payer` not one's own is never
-  eligible, so naming it gains nothing and costs its owner nothing.
+- **Leaving before the first payment is void too**: bid withdrawn or lowered below `floor`, another `payer`, stream
+  closed (once the 30 s hold of `Protocol.md` §12.5 passed without a new one) or connection lost, between the `FileStatus` with `price` and the turn's first payment.
+- Void bids counted **per node ID and per `payer`**, each for 24 h *(initial)*, also when paid turns come between; two under either withhold it
+  for 24 h from the second. Only an entry with
+  a verifying `proof` gets a slot, so nobody can cause them for another's `payer`.
+- **No outstanding range** (`Protocol.md` §12.5): its 30 s don't run while the uploader owes a `due` (hold not raised
+  yet above, or budget, [`proxy.md`](proxy.md) §3).
 - A later payment 30 s late (from the `FileStatus` carrying its `due`) → uploader takes the slot
   away; entry stays in the normal queue with its bid. A tomorrow-dated receipt covering `due` is
   not late (§4.2).
@@ -1056,7 +1080,7 @@ no root is mature by that rule; the call does not fail, `settle` goes on.
 | Uploader overcharges to earn its share | downloader pays up to its maximum | never above `max_price`; gain = the share (half) of the difference |
 | Bidder's turn ended by a higher bid | loses what it paid ahead, if no other turn that day | one tranche |
 | Farming credits to sell them | credits get a price (§10) | decay, 10 % on transfer, the limits |
-| Node bids under another's `payer` | none | not eligible w/o a `proof` by that key over its own queue entry's `challenge` (§5.2); a replayed receipt makes nothing eligible; void bids count per node ID |
+| Node bids under another's `payer` | none | not eligible w/o a `proof` by that key over its own queue entry's `challenge` (§5.2); a replayed receipt makes nothing eligible; so it can't cause void bids of that `payer` |
 | Uploader settles a payment late | issuer's balance has decayed | receipt older than 1 day sets no flag (§6.2); uploader gets what is there |
 | Bidder moves credits away after the turn | none while the hold runs | hold cannot be lowered for 6 h; uploader settles before `until` (§5.2) |
 | Relay drops a request | delay | asker asks another |

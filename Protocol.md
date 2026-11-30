@@ -2492,7 +2492,10 @@ stream isn't a protocol fault (§12.3). If uploader answers the new stream with 
 and its stream. While queued, a switch counts in the 30 min budget of an early return (below),
 connected or not; a slot holder switches freely. A `FileRequest` answered with a short slot
 ([`extensions/name.md`](extensions/name.md) §6.4) counts nowhere in that budget and changes no
-queue entry: file and position stay; coming back to the queued file after it is no switch either.
+queue entry: file and position stay; coming back to the queued file after it is no switch either. Likewise a media slot of a room
+([`extensions/room.md`](extensions/room.md) §4.6).
+A stream for a late receipt ([`extensions/proxy.md`](extensions/proxy.md) §4) is no file stream of
+the entry: replaces and closes none, counts nowhere.
 A sent-away entry asking for it before its come-back time is still early (below).
 
 **Stay or come back.** The first `FileStatus` to a queued downloader carries `recheck`; a later
@@ -2578,7 +2581,8 @@ kept 30 min *(initial)* for downloader to come back, then removed.
   ([`extensions/proxy.md`](extensions/proxy.md) §2).
 - After the turn (16 MiB and 1 min), or after 1 h, uploader MAY go on while nobody else is
   waiting.
-- A slot with no outstanding range for 30 s *(initial)* is taken away.
+- A slot with no outstanding range for 30 s *(initial)* is taken away. In a priority turn the 30 s don't run while
+  uploader owes a `due` ([`extensions/credit.md`](extensions/credit.md) §5.2).
 - A slot outlives its stream only by a hold: when downloader closes or resets the stream
   holding its slot, or uploader answers the `FileRequest` on a `SlotOffer` exchange with
   `NOT_FOUND`, uploader holds the slot 30 s *(initial)* for a new file stream, then takes it
@@ -2594,7 +2598,7 @@ kept 30 min *(initial)* for downloader to come back, then removed.
 - A downloader holding a slot (`rank` = 0) MAY open a file stream for another file. It replaces
   the open one, and uploader MUST keep the slot: the turn's bytes and time go on counting
   across files. Exceptions: a short slot for a member of a website
-  ([`extensions/name.md`](extensions/name.md) §6.4); a switch to or from a hoster proxy stream
+  ([`extensions/name.md`](extensions/name.md) §6.4) and a room's media slot ([`extensions/room.md`](extensions/room.md) §4.6); a switch to or from a hoster proxy stream
   ends the turn ([`extensions/proxy.md`](extensions/proxy.md) §2).
 - Uploader answers the new `FileRequest` with `rank` = 0, or `Error{NOT_FOUND}`; after
   `NOT_FOUND` the slot stays on the old stream, or is held as above when there is none.
@@ -3020,14 +3024,15 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Anonymous paths: `HopCreated` awaited by a hop from next hop; held back by last hop; awaited by owner after `HopCreate` / answer after `HopGate`; seen build `e` kept, build `time` off by at most; refused session not opened again to that node ID for | 30 s; random 0–1 s; 60 s / 10 s; 20 min, 10 min; 60 s |
 | Anonymous paths: next message of session handshake awaited; `HopLookup` answered by last hop at latest / awaited by owner | 10 s; 60 s / 70 s |
 | Anonymous paths: replay window for stream numbers of path and of session, PING on path link every | 1,024, 20 s |
-| Browse: entries per answer; pages and entries requester takes from one node, max | 1,000; 100 and 10,000 |
-| Chat: message ids of sender remembered for, max; senders remembered max, of them per host address; resends after lost connection max, within | 10 min, 1,024; 256, 16; 3, 10 min |
+| Browse: entries per answer; pages and entries requester takes per directory, entries per node, max; requests per peer (burst) | 1,000; 100 and 10,000, 100,000; 1 per s (10) |
+| Chat: message ids of sender remembered for, max; senders remembered max, of them per host address; resends after lost connection max, within | 10 min, 1,024; 256, 16 (friends apart); 3, 10 min |
 | Rooms, media and history: `media_max` read as at most; history read as (hours, posts); media slots at once; media budget (bucket, refill); media requests per neighbour and minute; downloader asks again every, for | 16 MiB; 24–720, 1,000–10,000; 8; 64 MiB, 180 KiB/s; 30; 60 s, 10 min |
 | Rooms: item max (room info, `KeyDrop`); clock tolerance; moderators, admits, bans and lifts, presences per room; permanent bans; ban max; lift kept for; ban window of moderator kept after ban (when no longer in `mods`), windows per key | 8 KiB (72 KiB); 1 h; 8, 1,024, 4,096, 4,096; 4,096; 30 days; 30 days; 30 days, 64 |
-| Rooms: presence renewed every, own presences at least apart, `expires` max after `issued`, `issued` remembered after `expires`; history by default (age, posts), `since` slack, dropped post ids kept; passed on per author and minute (posts, presences), per signer and minute (admits, bans, keys); taken per neighbour and minute | 5 min, 60 s, 15 min, 1 h; 24 h, 1,000, 1 h, 1 h; 20, 1 (+1 `left`); 60; 600 |
-| Rooms: neighbours aimed at / kept, rooms per node, bad neighbour refused for, item awaiting its room info (time, items per room); member proof clock tolerance; `SUB` target of private room changes every, neighbour hours searched in first / last | 3 / 2–4, 16, 24 h, 60 s, 64; 10 min; 1 h, 10 min / 10 min |
+| Rooms: presence renewed every, own presences at least apart, `expires` max after `issued`, `issued` remembered after `expires`, of keys max; history by default (age, posts), `since` slack, dropped post ids kept, of them max; passed on per author and minute (posts, presences), per signer and minute (admits, bans, keys); taken per neighbour and minute | 5 min, 60 s, 15 min, 1 h, 16,384; 24 h, 1,000, 1 h, 1 h, 65,536; 20, 1 (+1 `left`); 60; 600 |
+| Rooms: neighbours aimed at / kept, rooms per node, bad neighbour refused for, item awaiting its room info (time, items per room); member proof clock tolerance; `SUB` target of private room changes every, neighbour hours searched in first / last; first answers per node ID and room, per host address, in; `peers` per exchange | 3 / 2–4, 16, 24 h, 60 s, 64; 10 min; 1 h, 10 min / 10 min; 3, 64 MiB, 10 min; 32 |
 | Rooms, listed: `listed` ahead of `issued` max; entries, size of a room list max; `RoomListQuery` answered per peer, asked again by client | 30 days; 32, 256 KiB; 1 per 10 s, 5 min |
-| Rooms, generations: started again after (with posts), post of older one dropped after, `KeyDrop`s held, wraps per `KeyDrop`; post awaiting its `KeyDrop` (time, posts per room); moderator starts new generation once current one has `KeyDrop`s; key forgotten after later generation (no post held / at latest) | 24 h, 2 min, 64, 1,032; 60 s, 64; 32; 1 h / history window + 24 h |
+| Rooms, invites: `sent` at most old when taken; open per author, in all; asked again for one member by an inviter after; declined rooms remembered | 24 h; 1, 16; 10 min; 256 |
+| Rooms, generations: started again after (with posts), post of older one dropped after, `KeyDrop`s held (per further 24 h of history window), wraps per `KeyDrop`; post awaiting its `KeyDrop` (time, posts per room); moderator starts new generation once current one has `KeyDrop`s, waits before a late wrap / over another's banned key, generations over banned keys per signer of the wraps; key forgotten after later generation (no post held / at latest) | 24 h, 2 min, 64 (+4), 1,032; 60 s, 64; 32, 0–30 s / 10–60 s, 1 per 10 min; 1 h / history window + 24 h |
 | HTTP sources: per `FileStatus`, per source record, per Kad answer; results until source is dropped; redirects followed; sealed source's `expires` ahead min | 8, 3, 16; 3; 3; 120 s |
 | HTTP sources: live sealed sources before no further chunk is published; failed or pending fetches per hour, per host / site / block, counted per file and, over all files, per namer of URL; over all files and namers together, per host; host is exempt over all files after verified block for | 2; 2 / 4 / 8; 8; 1 h |
 | File sets, manifest max: size, `files`, `dirs`, path component, components in path, depth, files with all inner sets | 4 MiB, 65,536, 65,536, 1–255 B, 32, 8, 1,000,000 |
@@ -3061,18 +3066,20 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Offline messages: record `sealed` **(wire)**, message part max, parts per message, bucket width default / range, bucket aim records per day, `b` change at most once per / old `b` fetched for, records per target (per host / site), records per search answer, lifetime after a target's first record at a node, sender store spread / re-store every, failed store retry after / max, profile `b` read within, recipient fetch every / days back, recipient search closest set / further nodes, parts kept for / incomplete messages held, `sent` max age / ahead, delivered ids kept, chat ids kept per sender, ack collected for, `MailFile` shared for | 1,024 B, 962 B, 64, 8 / 0–16, 64–1,024, 7 days / 16 days, 4,096 (256 / 512), 256, 8 days, 1 h / 12 h, 10 min / 3, 24 h, 30 min / 9, 8 / 4, 9 days / 4,096, 9 days / 1 h, 10 days, 4,096, 1 h, 9 days after `sent` |
 | Market: profile / listing / rating file max, listings per order together, items per order, nodes per profile, sections per order / `FULFILL` of them, section max / `ORDER` max, `ORDER` time off the vendor's clock (online) / mail's `sent`, section time ahead, store unreachable before mail after, `Delivery.file` shared at most after `FULFILL` | 64 KiB / 256 KiB / 16 KiB, 512 KiB, 64, 8, 64 / 8, 56 KiB / 576 KiB, 1 h / 1 h, 1 h, 2 min, 9 days |
 | Links at hosters: per `FileStatus`, per source record, per Kad answer, per member of set; results until link is dropped; streams per hoster and account | 8, 3, 16, 4; 3; 1 |
-| Hoster proxy: share of `trafficMax` sold / reserve / day cap if unlimited, account read every, `PROXY` record lifetime, records per target (per host / site), Checks per buyer node ID / per `payer`, Check answered within, commits per `FileStatus`, pieces pinned for (`keep`), cache cap (LRU), free-disk floor, rootless single-proxy download max, samples per proxy, non-resumable file max (proxy's choice) / such turns at once / hold raised within or queued reserve lost / buyer takes less in that turn than, in, own Checks of mirrors apart ≤, `ALIAS` publisher sites for an independent root / mirror | 50 % / 0 / 40 GiB, 10 min, 24 h, 64 (4 / 8), 10 / 10 per h, 60 s, 64, 7 days, 50 GiB, 10 GiB, 4 GiB, 1 per 64 pieces (≥ 1), 4 GiB / 1 / 5 min / 4 MiB, 5 min, 24 h, 3 |
+| Hoster proxy: share of `trafficMax` sold / reserve / day cap if unlimited, account read every, `PROXY` record lifetime, records per target (per host / site), Checks per buyer node ID / per `payer`, Check answered within, commits per `FileStatus`, pieces pinned for (`keep`), cache cap (LRU), free-disk floor, rootless single-proxy download max, samples per proxy, non-resumable file max (proxy's choice) / such turns at once / hold raised within or queued reserve lost / buyer takes less in that turn than, in, own Checks of mirrors apart ≤, `ALIAS` publisher sites for an independent root / mirror, tries per piece within, wait for a hoster stream, asked again after | 50 % / 0 / 40 GiB, 10 min, 24 h, 64 (4 / 8), 10 / 10 per h, 60 s, 64, 7 days, 50 GiB, 10 GiB, 4 GiB, 1 per 64 pieces (≥ 1), 4 GiB / 1 / 5 min / 4 MiB, 5 min, 24 h, 3, 3 in 2 min, 5 min, 10 min |
 | Credits: tranche, priority slots max, time for payment (from `FileStatus` with `price` or `due`), bid raise (a lower bid any time), ledger read valid for | 4 MiB, 2/3, 30 s, 1 per 10 min, 10 min |
-| Credits: void bids before priority is withheld (per node ID), withheld for | 2, 24 h |
+| Credits: void bids before priority is withheld (per node ID, per `payer`), counted for, withheld for | 2, 24 h, 24 h |
+| Credits: payments earning no reward sent: own ones for an uploader per, or from this part of its hold; for others per asker and day, in all; unsent for, turn ends | 1 h, half; 4, 32; 5 min |
 | Credits: bid ends turn that has more left than, rate measured over; uploader's share of payment (set by the operators) | 60 s, 10 s; 50 % |
 | Credits, ledger: grace (licensed), settled pair-day that counts as activity, decay, floor, burned on transfer, settle within (no payment / with payment) | 3 days (14 days), 64 MiB, 10 % per day, 10 credits, 10 %, 48 h / before the hold's `until` |
 | Credits: receipts / holds per `CreditRelay`, `floor` min, `tick`, gas reward (paid once per (issuer, holder, day) entry, to its first receipt that earns); holds ÷ 0.9 + uncovered payments of client max | 32 / 8, 2,000,000 µ per MiB (proxy turn 3,000,000), 10,000 µ per MiB, 200,000 wei (set by the operators); 80 % of the balance |
 | Credits, ledger: receipt age at settlement, hold for bid, `kib` per receipt, minted per issuer and 7 days, minted per issuer and holder and 7 days, maturity (age, contribution, issuers) | 7 days, 6 h, 50 GiB, 100 GiB, 10 GiB, 30 days / 1 GiB / 3 |
 | Credits, hold: amount min, `until` ahead min, renewed every, deadline of signed hold max, stream kept open for bidder's first receipt | 20 × `max_price` µ (16 MiB turn + tranche paid ahead), 2 h, 3 h, 10 min, 30 s |
 | Credits, ledger: short payment sets `overdrawn` up to | 1 day after the receipt's `day` |
-| Credits, stake token: rate, delay (max), conversion cap per address and day | 1 ED3K per credit, 30 days (365 days), 10,000 credits |
+| Credits, stake token: rate (max), delay (min / max), conversion cap per address and day | 1 ED3K per credit (10), 30 days (7 / 365 days), 10,000 credits |
 | Credits, gas grant (on a mint only): amount, per day over the chain, per issuer and day | gas of 20 `settle` calls of one receipt, 10,000, 4 |
-| Credits, license: maturity age from activation / contribution / issuers (floors), stake delay, conversion cap, grace (bounds), activations per day over the chain | 15 days / 512 MiB / 2 (7 days / 256 MiB / 2), 15 days, 20,000 credits, 14 days (3–30 days), 1,000 |
+| Credits, license: maturity age from activation / contribution / issuers (floors), stake delay, conversion cap, grace (bounds), activations per day over the chain; stake delay floor | 15 days / 512 MiB / 2 (7 days / 256 MiB / 2), 15 days, 20,000 credits, 14 days (3–30 days), 1,000; 7 days |
+| Credits, ledger: bootstrap period from deployment (max), uploader's share bounds | 180 days (3,650 days), 0–90 % |
 | Paid subscriptions: season length, horizon on online nodes, pass length max (recommended), pass `issued` ahead max, offer `issued` ahead max, proof clock tolerance, span of sighting minutes in share report, requests for missing tip per scope | about 30 days, 7 days, 7 days, 1 h, 1 h, 10 min, 80 min, 1 per day |
 | Paid subscriptions: next epoch counts as current in last, key requests answered per holder key, `devices` when 0, proofs counted over, reports per holder key and scope | 10 % of an epoch (at most 10 min), 6 per hour, 3, 1 h, 1 per day |
 | Paid subscriptions, seasons: chain steps per message max, chain `base` ahead of clock max, planned season's chain accepted before epoch before its `base` max; node whose key failed not used for | 2^20, 1 h (plus 1 epoch), 1 h; 24 h |
@@ -3095,7 +3102,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
   `canonical` of hoster links, the hash body; of paid subscriptions: scopes, a season with its
   tip, an offer, a pass, a proof, a key exchange, sealed forms and a share report; the node list
   tag, keys of private channels, hop session, pair key of friend records; of rooms: names,
-  proofs, keys and a sealed post; of readable names: targets, a delegation, a `NAME` and a
+  proofs, keys, a sealed post and an invite; of readable names: targets, a delegation, a `NAME` and a
   `CLAIM` record; of offline messages: box, bucket targets and a two-part sealed message; of the
   market: a listing, an order with its id and frame, a chain to `FULFILL`, its `MarketAck` and a rating; and credit
   signatures of a bid and a receipt, under a test domain: chain ID and contract of the public

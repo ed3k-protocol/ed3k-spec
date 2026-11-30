@@ -1,6 +1,6 @@
 # Extension: room gateway (`gateway`)
 
-**Status:** draft 0.2 (2026-11-26, from proposal 0.2 of 2026-11-20). Not implemented. Optional in wire version 1.
+**Status:** draft 0.2 (2026-11-26, from proposal 0.2 of 2026-11-20). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`room.md`](room.md) §2, §2.4, §4.1, §4.2, §4.5; [`Protocol.md`](../Protocol.md) §2, §5.1. § = this document unless a document is named.
 **Capability:** bit 22, `GATEWAY`. Message types 64 `GwRequest`, 65 `GwEvent` (first two-byte tags). Fields in `RoomItem`, `RoomJoin`, `RoomState`.
 **Test vectors:** [`tests/vectors-v1.md`](../tests/vectors-v1.md), *Room gateway*.
@@ -77,6 +77,8 @@ message GwHold {              // also renews: a hold of a held room replaces del
   GwDelegation delegation = 4;
   string nick = 5;            // at most 64 B, for delegated presence
   uint64 since = 6;           // phone's last post time of this room; history after it follows
+  // 7: admit
+  bool   invites = 8;         // `invites` of the delegated presence (room.md §2.7)
 }
 
 message GwPost {
@@ -148,9 +150,11 @@ A ban of the member ends every delegation of it. Phone renews at every connect.
 
   With `delegation` set: body MUST be a `Presence`; `key` = `delegation.member`; `sigs` by
   `delegation.gateway` over the usual item input (room.md §2). A node checks §3.1 and the
-  signature under `delegation.gateway`; failure = signature failure (room.md §4.4). It counts as
+  signature under `delegation.gateway`. Form (sizes, `room`, `not_after` ≤ `issued` + 7 d) or a signature
+  failing = signature failure (room.md §4.4); over or ahead = time check; member banned or not admitted =
+  dropped by a rule: no fault of neighbour, which may not have known. It counts as
   that member's presence (room.md §2.4 rules, rate per member key) until `not_after`. Any other
-  body with `delegation` fails content check. **Posts never carry a delegation.**
+  body with `delegation`, of an unknown kind too, fails content check (a later kind needs its own mark like `gw`, §3.3). **Posts never carry a delegation.**
 - **Delegated closed-room proof** (room.md §4.2 steps 2–3).
 
   ```protobuf
@@ -175,6 +179,8 @@ bool gw = 8;                  // in RoomJoin and in RoomState: I take delegated 
 - A gateway joins a closed room with a delegated proof only at a peer whose first `RoomState`
   set `gw`; elsewhere it closes the exchange and looks further.
 - Client marks a delegated presence "via gateway" (shown, not hidden).
+- Invites (room.md §2.7) are opened on the phone. A gateway holding the new private room reads it
+  like any private room; client tells its user.
 
 ## 4. Gateway duties
 

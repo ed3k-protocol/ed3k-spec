@@ -109,7 +109,7 @@ hoster as one), per **budget day**:
 
 ```
 sell_max   = share × trafficMax                    share: user setting per hoster, initial 50 %
-sell_today = min(sell_max − sold, trafficLeft − reserve)
+sell_today = min(sell_max − sold, trafficLeft − fetched − reserve) − promised
 ```
 
 | Term | Meaning |
@@ -117,26 +117,29 @@ sell_today = min(sell_max − sold, trafficLeft − reserve)
 | `trafficMax`, `trafficLeft` | as the resolver reads them from the account, at each fetch start and at least every 10 min while fetching |
 | `reserve` | bytes the user keeps for own downloads; user setting, initial 0 |
 | `sold` | hoster bytes fetched for buyers this budget day: paid, prefetched, refetched, failed. Counted as fetched, not as sold |
+| `fetched` | hoster bytes fetched, for buyers or the user, since `trafficLeft` was read |
+| `promised` | hoster bytes promised and not fetched yet: reserves of non-resumable links, and pieces (other links) in an open `due` or paid and not held. Kept across a budget-day change |
 | budget day | from one hoster refill to the next, when the resolver knows it; else local midnight to midnight |
 | unlimited or unknown `trafficMax` | `sell_max` = fallback cap, user setting per hoster, bytes per budget day, initial 40 GiB |
 
 - **Non-resumable: reserve at accept.** Accept = the `FileStatus` ending `CHECKING` (§4).
   Proxy accepts a non-resumable link only when its remaining size fits `sell_today`, and then
-  reserves it: counted in `sold` at once, held while the entry waits queued, released as
-  unfetched when the entry leaves or the fetch ends early. So concurrent buyers can't spend it
+  reserves it: counted in `promised` at once, held while the entry waits queued, its unfetched rest released
+  when the entry leaves or the fetch ends early. So concurrent buyers can't spend it
   mid-file.
 - **A queued reserve can be lost**, only until its turn starts: entry → `REFUSED{BUSY}`, reserve released, when
   (a) it is no longer eligible ([`credit.md`](credit.md) §5.2), or (b) an eligible entry (hold
   included) with higher `max_price` asks a non-resumable link, the same or another: that one is
-  accepted in its place, if its size then fits. Equal bid displaces nothing. For (a): hold too low
+  accepted in its place, if its size then fits. Equal bid displaces nothing. The displacing entry withdrawing,
+  lowering below the displaced bid, or leaving before its turn's first payment = a void bid ([`credit.md`](credit.md) §5.2), counted when the entry ends (30 min after a lost
+  connection) or at a switch; never when the proxy ends it. For (a): hold too low
   after a raised bid or a settlement → 5 min *(initial)* to raise it. A ledger read that aged out
   isn't ineligibility by itself (RPC down), but ends the reserve 2 h before the `until` last read.
-- `sell_today` ≤ 0 → proxy stops fetching for buyers, finishes no piece beyond what is paid,
+- `sell_today` ≤ 0 → proxy fetches for buyers only what is promised already (a reserved turn runs on), else
   answers `PAUSED` with `resume_at` = next budget day (§8). A proxy MUST NOT put in `due` a piece
   it can't fetch within `sell_today`: buyer never prepays a piece the budget won't cover.
-  Pieces in an open `due`, or paid, and not yet fetched or held count in `sold` too (released if
-  the `due` lapses unpaid or the entry leaves), so two `due`s never promise the same bytes.
-  Not those of a non-resumable link: its reserve covers them. Room missing **only** because of
+  `promised` counts pieces from the `due` on (released if
+  the `due` lapses unpaid or the entry leaves), so two `due`s never promise the same bytes. Room missing **only** because of
   other streams' open `due`s: proxy waits with its `due`, or keeps the entry queued; they are paid
   or lapse within the 30 s of [`credit.md`](credit.md) §5.2. `PAUSED` only if it is missing then too.
 - Nothing is handed out, so nothing carries over: next day is a fresh cap.
@@ -168,14 +171,14 @@ message ProxyState {
   Reason reason = 2;          // REFUSED only
   uint64 quota = 3;           // §3, bytes; hint
   bool   resumable = 4;       // hoster resumes at an offset (§8)
-  uint64 resume_at = 5;       // PAUSED: unix seconds when budget returns; REFUSED{BUSY}: when room is expected, 0 = unknown; else 0
+  uint64 resume_at = 5;       // PAUSED: unix seconds when budget returns; REFUSED{BUSY}, {FETCH_FAILED}: when room is expected, 0 = unknown; else 0
   repeated PieceCommit commits = 6;  // §6.2; at most 64 per FileStatus; only for pieces not yet committed on this stream
   bytes  root = 7;            // 32 B; once the proxy holds the whole file and knows its root
   uint32 keep = 8;            // days the proxy pins fetched pieces of this link after the last paid one (§8); kept longer while its cache has room (§10.1)
   string checksum = 9;        // hoster's checksum from Check, "md5:", "sha1:" or "sha256:" + lower-case hex; a claim; empty = none
 
   enum State { STATE_NONE = 0; CHECKING = 1; FETCHING = 2; READY = 3; PAUSED = 4; REFUSED = 5; CHANGED = 6; }
-  enum Reason { REASON_NONE = 0; NO_ACCOUNT = 1; NO_RESOLVER = 2; GONE = 3; TOO_LARGE = 4; FILTERED = 5; NOT_RESUMABLE = 6; BUSY = 7; LIMIT = 8; }
+  enum Reason { REASON_NONE = 0; NO_ACCOUNT = 1; NO_RESOLVER = 2; GONE = 3; TOO_LARGE = 4; FILTERED = 5; NOT_RESUMABLE = 6; BUSY = 7; LIMIT = 8; FETCH_FAILED = 9; SIZE = 10; }
 }
 
 message PieceCommit {
@@ -197,11 +200,13 @@ message PieceCommit {
   `brief`, and `proxy` with empty `link` (not invalid here; `root` must be a link id the proxy
   fetched for this `payer` on a stream of this node ID, else `Error{NOT_FOUND}`: `payer` is unsigned, so anyone could else ask what an address bought). Proxy answers a `FileStatus` with `credit` (`payee`, `last`) and `rank` = 1 (no meaning here),
   no `proxy`, `size` or `have`; takes the `Receipt` (§6.2), answers a further `FileStatus` whose
-  `credit.last` = the receipt it now holds for that `day` (not the sent one → dropped); touches no
-  queue entry, asks no Check; then the buyer closes. **Answer lost** → buyer sends the same signed
+  `credit.last` = the receipt it now holds for that `day` (not covering the sent one → dropped); touches no
+  queue entry, asks no Check; then the buyer closes. Not a file stream of the entry: replaces and closes none, no
+  switch (§2), also inside a turn. **Dropped** → buyer takes those bytes off its `kib` for that `day` again, unless it signed another
+  receipt of that `day` there since: a `kib` too high fails every later receipt. **Answer lost** → buyer sends the same signed
   receipt again (counters are cumulative, nothing counts twice), unless the first `FileStatus.credit.last`
-  covers it: same `day`, `kib` and `spent` not lower (`last` of another day shows nothing); past its accepted days a new-dated one for the same bytes, dropped by the
-  uncovered-bytes counter if the first was taken. MUST NOT add the bytes to its counters again.
+  covers it: same `day`, `kib` and `spent` not lower (`last` of another day shows nothing); past its accepted days a new-dated one for the same bytes, only if no bytes not in a receipt were
+  delivered since (the uncovered-bytes counter then drops it if the first was taken), else it forgoes them. MUST NOT add the bytes to its counters again.
 - First `FileStatus` of a `proxy` stream (late receipt apart) carries `proxy`, `rank`, `recheck`, `credit`.
   **Exception to [`Protocol.md`](../Protocol.md) §12.1:** while `CHECKING` it carries no
   `size` and no `have`; they come once, in the `FileStatus` ending `CHECKING`. `size`: from
@@ -225,14 +230,16 @@ message PieceCommit {
   queued: an added case of [`Protocol.md`](../Protocol.md) §12.5 "While connected". Each commit at most once per stream, at most 64 per
   `FileStatus` *(initial)*. On a new stream proxy sends commits only for pieces it sends on it;
   buyer keeps the earlier ones (§8).
-- `ProxyAsk.size` ≠ resolver's size → `FileStatus.size` tells; buyer decides (two sizes, two
-  files, [`Protocol.md`](../Protocol.md) §12.1).
+- `ProxyAsk.size` ≠ resolver's size → `REFUSED{SIZE}`, that `FileStatus` carrying the real `size`; before any reserve,
+  displacement or slot, so no void bid. Two sizes, two files ([`Protocol.md`](../Protocol.md) §12.1): a buyer wanting that one asks anew
+  with its size. `have` with pieces of this proxy: `CHANGED` instead (§8). Any other reason that fits goes before `SIZE`.
 - `REFUSED` ends the stream with the `FileStatus`. Reasons: `NO_ACCOUNT` above; `NO_RESOLVER`
   no resolver for the hoster, link host not resolving, or Check over time; `GONE` hoster says file gone; `TOO_LARGE`
   above the proxy's max size (§2 non-resumable max included); `NOT_RESUMABLE` not resumable and
   not fitting `sell_today` (§3, §8); `FILTERED` by the proxy's filter or the link checks
   (§10.2); `BUSY` no proxy turn free and none queued, store full of pinned blobs (§10.1), or a
-  non-resumable link already reserved, or this entry's reserve lost (§2, §3), `resume_at` a hint; `LIMIT` over the Check rate.
+  non-resumable link already reserved, or this entry's reserve lost (§2, §3), `resume_at` a hint; `LIMIT` over the Check rate;
+  `FETCH_FAILED` fetch from the hoster failed for good (§5), `resume_at` a hint; `SIZE` above.
 - **Queue entry after the end.** `REFUSED` and `CHANGED` remove the entry, bid with it.
   `PAUSED` ends the turn and removes the entry too; its `recheck` = `resume_at` − now within
   the bounds of [`Protocol.md`](../Protocol.md) §12.5, but with no entry it schedules nothing:
@@ -265,7 +272,10 @@ message PieceCommit {
 - **Ranges wait for the fetch.** **Exception to [`Protocol.md`](../Protocol.md) §12.2:** on a
   `proxy` stream a range in a paid piece not in `have` is not answered with `have`; it stays
   outstanding until the piece is fetched and committed, then is sent. A piece the proxy can't
-  fetch (hoster error) → `FileStatus` with `have` and new `state`, ranges void as in §12.2.
+  fetch: tried ≤ 3 times *(initial)*, within 2 min, traffic counted in `sold`; a non-resumable stream that broke isn't tried again. Waiting
+  for a free hoster stream (§3) is no try, ≤ 5 min *(initial)*; a hoster's "wait n" not naming used-up traffic ends the tries. Then
+  `REFUSED{FETCH_FAILED}` (file gone: `GONE`; `trafficLeft` used up: `PAUSED`): turn ended by the proxy, ranges void, unserved paid piece = carry. Buyer SHOULD
+  ask that piece elsewhere, and this proxy at `resume_at`, else after 10 min *(initial)*.
 - **Commit before sending.** A piece's commitment (§6.2) goes out before any block of it, so a
   piece is fetched whole before its first block is sent. Streaming latency +1 piece.
 - **Order** = buyer's `BlockRequest` order. A seek = new hoster stream at the new offset, if
@@ -308,7 +318,7 @@ signed = "ed3k v1 proxy commit" ‖ link id(32) ‖ size(8) ‖ index(4) ‖ day
   its fetch day.
 - Buyer checks: signature by the stream's node key; `index` < pieces of `size`; `blocks` =
   32 B × blocks in that piece; `blocks` combine to `cv` (BLAKE3 parent nodes); `day` of a piece
-  fetched for this turn = buyer's today ±1 (store pieces: ≤ today + 1); each received block
+  fetched for this turn = buyer's today ±1 (store pieces, i.e. in `have` at the end of `CHECKING`: ≤ today + 1); each received block
   against its value in `blocks`. Any failure → proxy sent other than it committed, or a bad
   commitment → stop paying, drop proxy.
 - So a commitment binds the proxy to bytes before the buyer pays the next piece. It does **not**
@@ -322,7 +332,7 @@ signed = "ed3k v1 proxy commit" ‖ link id(32) ‖ size(8) ‖ index(4) ‖ day
   **late receipt**: `kib` raised by the verified bytes of pieces got from that proxy, `spent` = buyer's `spent` counter for
   that `day` at this holder, dated its day of verification. Holder accepts it as any receipt: `day` today,
   yesterday or tomorrow by its clock, `kib` growth within its uncovered-bytes counter for this
-  issuer, which counts over all days ([`credit.md`](credit.md) §4.2). Buyer MAY spread
+  issuer, which counts over all days and links ([`credit.md`](credit.md) §4.2). Buyer MAY spread
   it over several days within `keep`: each receipt ≤ 50 GiB, and the pair limit of 10 GiB counts per week
   ([`credit.md`](credit.md) §6.3). Proxy keeps that counter
   `keep` days (§8) after the buyer's last paid piece; a later verification mints nothing.
@@ -348,8 +358,10 @@ Only an independent root lifts the rootless rule (below) and triggers a late rec
 Mismatch → **evidence**: signed commitments of the piece(s) that differ. Anyone fetching that
 range from the link checks it. Counts only against a fetch on `day` or `day` + 1 (clock skew),
 or a hoster checksum; against a later fetch inconclusive (hoster may have replaced the file,
-§8). The buyer's `day` check (§6.2) bounds back-dating to one day, so a check fetch the day
-the piece arrived always counts.
+§8). The buyer's `day` check (§6.2) bounds back-dating to one day, except for store pieces (the proxy's claim).
+That limits evidence shown to **others**. For the buyer itself its own fetch ≤ 24 h *(initial)* after it got the piece
+decides whatever `day` says: differs → proxy dropped, unless it sent `CHANGED`: its own Check on that stream (§4) would
+have told a replaced file by size or checksum.
 Consequence is local (proxy dropped, never asked again); the ledger knows no proxy, slashes
 nothing.
 
@@ -417,8 +429,8 @@ of these holds:
 
 | Shown by | Condition |
 |---|---|
-| root | both deliver blocks verifying under one root, block hashes from an ed3k source (§6.1; a claimed root too: each block is checked under the same one) |
-| checksum | buyer's **own** resolver Checks of both, ≤ 24 h *(initial)* apart: same type (MD5, SHA-1, SHA-2, or another hash ≥ 128 bits; no CRC), same value. A checksum in neither: not shown |
+| root | both deliver blocks verifying under one root, block hashes from an ed3k source (§6.1; a claimed root too: each block is checked under the same one). First piece of an untried link not fitting → no mirror, nobody blamed; `rooted` only after one fits |
+| checksum | buyer's **own** resolver Checks of both, ≤ 24 h *(initial)* apart (time in which a link's Checks told the value; a re-Check telling it again extends it): same type (MD5, SHA-1, SHA-2, or another hash ≥ 128 bits; no CRC), same value. A checksum in neither or only one: not shown |
 | Kad | `ALIAS SAME` records of both link ids ([`hoster.md`](hoster.md) §4) name one root, each from ≥ 3 *(initial)* publisher sites (`KadAnswer.sites`); block hashes not needed |
 
 Not enough: name and size alone, `ProxyState.checksum`, `ProxyState.root`. Own Checks with
@@ -438,9 +450,12 @@ differing checksums of one type → not mirrors, whatever else agrees. A differi
   pieces), drops the other's pieces, blames nobody. No third source → the same, no evidence.
 - **`CHANGED` on A:** A's link leaves the mirrors; its pieces stay if B's Check still gives the checksum both had, or they
   verify under the root; else dropped.
+- **Pieces stand** when every proxy whose bytes are used had ≥ 1 piece another source of the **same** link sent too (own fetch, or
+  a proxy at another site).
 - **At completion** §6.3 with any link's own checksum; paired by Kad: computed root = that root, else the records are
-  false or bytes wrong (as below); whole file wrong → not mirrors if each link has own pieces that
-  stand, else §6.3.
+  false or bytes wrong: Kad pairs none of this file any more, no proxy is dropped on the records' word, the file goes to the other checks of §6.3.
+  Whole file wrong by a checksum: each link's pieces stand → not mirrors, else §6.3.
+- **A checksum's own record** ([`hoster.md`](hoster.md) §4.1) names no link id: its sites prove nothing for a proxy download; a hint, an own piece decides.
 - **Late receipt:** one per proxy, over its verified pieces of all mirrors; `root` = any of their link ids it fetched for the buyer.
 - **Publishing** per link, by §6.3: a link's `ALIAS SAME` needs that link's own checksum match or own fetched block.
 - Non-resumable links: whole, from one proxy (§7).
@@ -465,7 +480,7 @@ One proxy, one file, budget for part of it:
 - **Proxy resumes** the hoster: resolver re-logs in, re-Checks (size, checksum), re-resolves
   the link (download addresses expire), then `Open(link, offset)` at the piece directly before
   the first asked one if it holds and committed it, re-fetched and its `cv` compared (counted in
-  `sold`), then on; else at the asked piece, the re-Check alone telling a change. Never a piece
+  `sold`; only with `sell_today` ≥ 2 pieces, else the one piece goes into it each day), then on; else at the asked piece, the re-Check alone telling a change. Never a piece
   further back: reaching it would fetch unpaid pieces (§5).
   New pieces get new commitments; earlier ones stay valid: they name piece index and fetch
   `day`, not session.
@@ -481,7 +496,7 @@ One proxy, one file, budget for part of it:
   re-Check giving another size or checksum → hoster replaced the file: proxy drops the store of
   that link and sends `CHANGED` on every stream that got commitments of it or whose `have` holds
   pieces of it; buyer stops: its earlier pieces belong to another file. A stream holding nothing
-  of it gets new `size`, `have`, `checksum` in a `FileStatus` instead (as ending `CHECKING`, §4)
+  of it gets `REFUSED{SIZE}` (§4) when the size is another than it was told; else new `have`, `checksum` in a `FileStatus` (as ending `CHECKING`, §4)
   and goes on. `CHANGED` found by another `cv`, without a Check: new size unknown, so such an
   entry is checked again (counts in the Check rate, §4), nothing sent until that ends.
 - **Another proxy next day** is §7: commitments from day one stay the buyer's evidence; the new
@@ -629,11 +644,14 @@ An extension or name filter doesn't protect the proxy's machine: the proxy never
 | Proxy | second node publishes `ALIAS SAME` with the garbage's root and seeds it | late `kib`, "verified" garbage | ≥ 3 publisher sites or an own fetched piece (§6.3); three Sybil sites pass where nobody fetches a piece |
 | Proxy | pads garbage to the hoster's CRC | late `kib`, false `ALIAS` | CRCs prove nothing (§6.3) |
 | Anyone | false `ALIAS` pairs two links | a paid mix of two files | sample first (§7.1); checked at completion; Kad alone needs ≥ 3 sites per link |
-| Proxy | back-dates `day` so evidence stays inconclusive | escapes evidence | buyer's `day` check (§6.2) |
+| Proxy | back-dates `day` so evidence stays inconclusive | escapes evidence | buyer's `day` check (§6.2); store pieces: the buyer's own fetch decides for itself (§6.3), others aren't warned |
+| Buyer | lowers its bid inside an unbroken turn | none | price and hold by the bid at grant ([`credit.md`](credit.md) §5.2) |
+| Buyer | displaces a reserve, or takes a slot, and leaves unpaid | delay | void bids per node ID and `payer` ([`credit.md`](credit.md) §5.2) |
 | Proxy | many node IDs filling the ads of a host | all buyers, collusion on samples | per-address and per-site limits, site rotation when full (§9); samples from other sites (§7) |
 | Proxy | sends other than committed | one piece | block check against commitment (§6.2) |
 | Proxy | claims high `quota` in record | buyers come | `FileStatus` counts; buyer loses nothing |
 | Proxy | `PAUSED` early | nothing | buyer goes to another proxy |
+| Buyer | asks with a wrong `size` to displace a reserve | nothing | `SIZE` before any reserve (§4) |
 | Buyer | stops paying | one piece of hoster traffic; non-resumable: up to the file, reserved anyway | paid + 1 ahead (§5); a non-resumable blob fetched whole stays in the cache (§8) |
 | Buyer | many proxy requests, no bid | proxy load, Checks on the proxy's account | no Check before an eligible bid with `proof`, Checks per node ID and per `payer` rate-limited (§4); no turn without bid ≥ `floor` (§2); hold before fetch ([`credit.md`](credit.md) §5.2) |
 | Buyer | reads a non-resumable file slowly | holds lane slot and reserve | < 4 MiB in 5 min ends the turn (§2) |

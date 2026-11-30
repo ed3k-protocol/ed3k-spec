@@ -1,6 +1,6 @@
 # Extension: rooms (`room`)
 
-**Status:** draft 0.3 (2026-11-18: media, other small files, owner-set history, §2.6, §4.6; 2026-11-29: listed and recommended rooms, §5.1, §5.2). Optional in wire version 1.
+**Status:** draft 0.3 (2026-11-18: media, other small files, owner-set history, §2.6, §4.6; 2026-11-29: listed and recommended rooms, §5.1, §5.2; private chat invites, §2.7). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.3 and §13, [`chat.md`](chat.md), [`pubsub.md`](pubsub.md) §2 and §5, [`live.md`](live.md) §10. § = this document unless a document is named.
 **Capability:** bit 19, `ROOM`. Message types 42, 43, 66 and 67. `ed3k:room` links. Room list file format (§5.1).
 **Required of every `ROUTER`:** nothing. Rooms use record kind `SUB` of [`pubsub.md`](pubsub.md) §5, which every `ROUTER` already stores.
@@ -20,6 +20,7 @@ between them. A **room** carries posts among many members.
   stranger stores a post.
 - A post MAY carry an **image or video**, or where owner allows **another small file** (§2.6),
   fetched from room neighbours only.
+- A member taking **invites** can be invited by another member to a private room of their own (§2.7).
 - Owner names **moderators**: they admit and ban members, and in a closed room hand out keys.
 - A room is **public**, **private** or **closed**:
 
@@ -127,7 +128,8 @@ message RoomBody {            // exactly one field is set
 
 - `room` per §1.2, so an item is invalid in another room, and a private room's item invalid in
   the public room of same key and `id`.
-- `RoomBody` with no field or >1 set fails content check (§4.4). Unknown fields ignored.
+- `RoomBody` with >1 known field set fails content check (§4.4). Unknown fields ignored. **No known
+  field** = a kind of a later version: signature valid → dropped without fault, not passed on.
 - **Size.** `RoomItem` ≤ 8 KiB *(initial)*; item of `info` or `key_drop` ≤ 72 KiB *(initial)*;
   measured like a `Signed` in [`Protocol.md`](../Protocol.md) §10.7 but with `key` counted: over
   `body`, `key` and `sigs`. Larger fails content check.
@@ -165,7 +167,10 @@ message RoomInfo {
 - Node holds one room info per room: highest `seq`; on equal `seq`, lower `body` as byte string.
 - No room info → room is public or private per its link, no moderators, neither closed nor
   moderated, no admits, bans or keys. Owner SHOULD sign a room info with `seq` 1 on creating
-  room.
+  room; MUST in a room with a secret, unless it is a thin client ([`gateway.md`](gateway.md)).
+- **With a secret and no room info** room may be a closed one whose room info is being kept from node, by
+  a removed member that could then read. Node posts nothing until it holds a room info, or its user,
+  told so, wants to. Not asked in a room it made, or joined by an invite (§2.7).
 - `closed` valid only if link has `s`; node refuses a room info with `closed` in a public room
   as content failure.
 - Content check fails on a `mods` key that is room key, not 32 bytes, or twice; and on an
@@ -210,8 +215,8 @@ Admit lets a member key into a closed room, or lets it post in a moderated one.
   then be shown again: admit without end ends only with a ban.
 - Moderator is admitted by room info listing it; needs no admit.
 - In a public or private room not `moderated`, admits are kept and passed on and change nothing.
-- Node holds admits of ≤ 1,024 *(initial)* keys per room, not counting banned keys or keys whose
-  admit is over. It drops and doesn't pass on a further one; a moderator wanting more members removes
+- Node holds admits of ≤ 1,024 *(initial)* keys per room, not counting banned keys, keys whose
+  admit is over, or admits whose signer doesn't count (§2.1). It drops and doesn't pass on a further one; a moderator wanting more members removes
   some first.
 - Admit ends with `until` or a ban; no other revocation. A room wanting to recheck members uses
   ending admits and renews them.
@@ -250,7 +255,8 @@ message Ban {
   before the ban, and passes none on (§2.5). In a closed room it also closes exchange of a
   neighbour that showed that key (§4.2) and refuses it with `ROOM_BLOCKED` while the ban lasts;
   banning moderator starts a generation without it (§3.2).
-- Node holds ≤ 4,096 *(initial)* bans and lifts per room; beyond, drops those ending first.
+- Node holds ≤ 4,096 *(initial)* bans and lifts per room, not counting those whose signer doesn't
+  count (§2.1); beyond, drops those ending first, a lift ending 30 days after its `issued` for this.
 
 ### 2.4 Presence
 
@@ -261,17 +267,19 @@ message Presence {
   string nick = 3;            // at most 64 B of UTF-8
   bool   left = 4;            // the member has left
   uint64 gen = 5;             // closed room: the newest generation whose key I hold (§3.2); 0 = none
+  bool   invites = 6;         // I take invites to a private chat (§2.7)
 }
 ```
 
 - Member signs a presence on join, every 5 min *(initial)* while in room, and one with
   `left` on leaving; each with later `issued` than the previous.
 - **≥ 60 s *(initial)* between a member's presences**, as receivers pass on 1 per minute (§4.4).
-  A change (nick, `gen`) within that time waits, sent once at its end with the newest state.
+  A change (nick, `gen`, `invites`) within that time waits, sent once at its end with the newest state.
   `left` waits for nothing.
 - Node holds the presence with latest `issued` per member key. Doesn't give out one whose
   `expires` passed; remembers its `issued` until 1 h *(initial)* after that `expires`, so an
-  older one can't be shown again (on-air notice rule, [`pubsub.md`](pubsub.md) §4.2).
+  older one can't be shown again (on-air notice rule, [`pubsub.md`](pubsub.md) §4.2); of ≤ 16,384
+  *(initial)* keys, earliest `expires` forgotten first.
 - Held presences = node's list of members in room. ≤ 4,096 *(initial)* per room, oldest
   dropped beyond.
 - Presence of a banned key, and in a closed or `moderated` room of a non-admitted key, is
@@ -279,6 +287,7 @@ message Presence {
 - `gen` is 0 outside a closed room. Node ignores it there: room info that turned room
   may not have reached every node yet.
 - `nick` is a claim; two members can pick the same (§6).
+- `invites` off by default, set only when the user allows it. A node predating it reads it off.
 
 ### 2.5 Post
 
@@ -295,11 +304,12 @@ message RoomText {
   string text = 1;            // 1 to 4,096 B of UTF-8
   bytes  reply_to = 2;        // 16 B id of the post this one answers; absent = none
   RoomMedia media = 3;        // a file shown or offered with the post (§2.6); absent = none
+  bytes  invite = 4;          // 384 B, an invite to a private chat for one member (§2.7); absent = none
 }
 ```
 
 ```
-post id = H("ed3k v1 room post", room ‖ body)[0..16)          body = RoomItem.body
+post id = H("ed3k v1 room post", room ‖ member key ‖ body)[0..16)          RoomItem.key, RoomItem.body
 ```
 
 - Public: `text`, no `sealed`, `gen` or `key_id`. Private: `sealed` only. Closed: `sealed`,
@@ -314,13 +324,14 @@ post id = H("ed3k v1 room post", room ‖ body)[0..16)          body = RoomItem.
 - `sent` orders posts for display. Author's claim; node checks only that it's not more than 1 h
   ahead (§2) and not older than history (§4.3).
 - Same post id as one held or remembered = duplicate; dropping is normal (posts arrive via
-  several neighbours).
+  several neighbours). Member key is in the id: the same body signed by another is another post,
+  so a copy can't push out the original.
 - **Who may post.** Node drops a post without fault, not passing it on, when: author banned
   (§2.3); room `moderated` or `closed` and author not admitted (§2.2); in a closed room, its
   generation is behind (§3.2); over its author's rate (§4.4). The relaying neighbour may not have
   known; the item still had a valid signature.
 - Node that can't open `sealed` (lacks that generation's key) still keeps and passes on the
-  post, once it holds a `KeyDrop` of it (§3.2); reads it once it has the key.
+  post; one of current or higher `gen` only once it holds a `KeyDrop` of it (§3.2). Reads it once it has the key.
 - `reply_to` naming no held post is shown as answer to a post node lacks.
 
 ### 2.6 Media
@@ -369,6 +380,55 @@ as transferred = ChaCha20(key, nonce = 12 zero bytes, file)          RFC 8439, c
   unless its user shares that file anyway. A source record would tie the author's member key to
   its node (§1.1); an answer without `room` would tell anyone knowing a root who holds it.
 - `type` and `width`/`height` are the author's claims; client decides by the bytes (§6).
+
+### 2.7 Private chat invite
+
+A room shows member keys, not nodes, so one member can't reach another alone. Member A invites member
+B: A makes a **new private room** (§3.1) and posts its link in the shared room, **sealed to B's member
+key**. Only B opens it; both then talk in the new room. Nothing else is new: no message, record or item kind.
+
+```protobuf
+message RoomInvite {
+  bytes key = 1;              // 32 B room key of the new room
+  bytes id = 2;               // 1 to 16 B
+  bytes secret = 3;           // 32 B
+}
+```
+
+```
+x        = B's member key converted to X25519 (Protocol.md §6.4)
+kw       = H("ed3k v1 room invite", X25519(e's private key, x) ‖ e ‖ B's member key ‖ A's member key ‖ room(16))
+plain    = len(2) ‖ serialised RoomInvite ‖ zero bytes up to 336 B          len = size of the serialised message, big-endian
+invite   = e(32) ‖ ChaCha20-Poly1305(kw, nonce = 12 zero bytes, plain)      RFC 8439, empty associated data; 384 B
+```
+
+- `room` = shared room (§1.2). `e` MUST be new for every invite; zero nonce safe for that reason. Checks of
+  [`Protocol.md`](../Protocol.md) §6.4 apply; tag failure, all-zero X25519 output, `len` beyond `plain`,
+  or a `RoomInvite` not decoding or with a field of another size = no invite for this node.
+- A's and the room's key in `kw`: an invite copied into another author's post, or another room, opens to nobody.
+- Invite names no recipient: B tries its member key on every invite (one X25519). Others learn only
+  that A invited someone.
+- **Sent** only to a member whose newest held presence sets `invites`, is in force and isn't `left`. In a post
+  A may make (§2.5): a closed room needs the generation's key, a moderated one an admit.
+- `text` stays required (§2.5): a fixed line such as "Private chat invitation", for clients
+  predating this. A client reading `invite` doesn't show a post whose `invite` is 384 B, its own neither; it keeps it and
+  passes it on like any post. **Any other length is ignored**: shown as text, never a fault. `media`, `reply_to` of
+  a post with an invite aren't used.
+- **Taken** only when B's own `invites` is on, author isn't B, muted (§6) or banned, `sent` ≤ 24 h
+  *(initial)* old, B didn't answer that post before, and the named room isn't one B is in or declined (last 256 *(initial)* remembered). Else
+  dropped silently. Rooms made and joined so count in the 16 of §4.5. B keeps ≤ 1 open invite per author and 16 *(initial)* in all; a newer one of the same author replaces
+  the older, further ones are dropped.
+- **Never joined without the user.** Asked with A's nick, part of A's member ID, and the shared room.
+  Decline → nothing sent, A isn't told. Accept → joined like any link (§5), with a new member key (§1.1).
+- A owns the new room. `RoomInfo.title` ≤ 128 B as any; a room made by a thin client MAY have no room info.
+- **Same key on both sides of the wall.** A member in the shared room under its anonymous key
+  ([`hops.md`](hops.md) §1) MUST make, or join, the new room under it, never under its node key.
+- A and B become neighbours in the new room: each learns the other's node ID and address, or only the
+  anonymous key of one that hides (§8). Client tells its user so before the invite, and at the question.
+- Both hold the secret, so either can pass the link on. Client SHOULD show when a third member appears.
+- Inviting again (lost, not answered) names the same room. Inviter's client SHOULD send ≤ 1 invite per
+  member and 10 min *(initial)*. Posts count in the author rate (§4.4).
+- Dropping `invites` ends new invites only; rooms made stay until left.
 
 ---
 
@@ -452,10 +512,12 @@ wrap     = ChaCha20-Poly1305(kw, nonce = 12 zero bytes, g)                 RFC 8
   other, once node holds a `KeyDrop` of that `key_id` (below).
 - Several `KeyDrop`s can carry one generation: one starting it, later ones adding wraps for
   members admitted since; each has its own `e`. Node holds every `KeyDrop` of a generation it
-  holds a post of, and of the current one, ≤ 64 *(initial)* per room, dropping oldest
+  holds a post of, and of the current one, ≤ 64 *(initial)* per room plus 4 per started 24 h of
+  history window beyond the first (180 at 30 days), dropping oldest
   generations' first. A `KeyDrop` of a generation below current, with no held post, is dropped
   without fault, not passed on: a later wrap of an earlier generation reaches the members holding
-  its posts.
+  its posts. **Not during a first answer or catch-up** (§4.3): their `KeyDrop`s come before the posts.
+  Node takes them, and drops those still without a held post, and their keys, only after `synced`.
 - Generation **began** = earliest `issued` of its counting `KeyDrop`s node holds.
 - **A member posts under current generation**, only when holding its key. A member knowing a
   current generation whose key it lacks posts nothing and waits for a wrap (below).
@@ -474,6 +536,7 @@ above current, a new `g`, and wraps for every admitted, non-banned member it kno
 | When | |
 |---|---|
 | It bans a member of a closed room | MUST, at once, without that member |
+| It banned a key, and a counting `KeyDrop` of current generation's `key_id` has a wrap for that key (e.g. another moderator's generation won, or a wrap added by one not knowing the ban) | MUST, at once, while the ban lasts; another moderator that sees it SHOULD, after a random 10–60 s *(initial)* if still so. Over wraps of one signer ≤ 1 per 10 min *(initial)* each: a moderator wrapping on for a banned key could give it `g` anyway, only owner ends that |
 | Owner removes a moderator, or turns room closed (§2.1) | MUST, at once |
 | 24 h *(initial)* after current generation began, when a post of that `gen` was made | SHOULD |
 | Room was made | owner MUST, with `gen` 1, before the first post |
@@ -484,8 +547,9 @@ under its current generation.
 **Wraps for members that lack the key.** A moderator holding the current generation's key that
 learns a presence of an admitted member with `gen` below current, when no held `KeyDrop` of the
 current generation has a wrap for that member, SHOULD send a `KeyDrop` of same `gen`, `key_id`
-and `g` with a wrap for that member and every other known admitted member still lacking one. A
-moderator MAY do the same on admitting a member, so the key waits for it in room. This is how
+and `g` with a wrap for that member and every other known admitted member still lacking one. It waits
+a random 0–30 s *(initial)* first and sends only what is still lacking, so several moderators don't
+send the same. A moderator MAY do the same on admitting a member, so the key waits for it in room. This is how
 a member admitted, or offline, when the generation began gets the key. A moderator whose current
 generation already has 32 *(initial)* counting `KeyDrop`s, of any `key_id` of that `gen`, starts
 a new generation instead. A moderator MAY likewise add wraps of earlier generations it still
@@ -570,7 +634,7 @@ RoomState.proof  = H("ed3k v1 room answer", k ‖ joiner's node ID ‖ peer's no
   Either side leaves by closing exchange.
 - Two nodes keep ≤ one room exchange per room, per [`pubsub.md`](pubsub.md) §2.1 rule for topic
   exchanges.
-- `peers` MUST be peers sender itself had as neighbours of this room within the last hour
+- `peers`: ≤ 32 *(initial)* per exchange, further ones ignored. They MUST be peers sender itself had as neighbours of this room within the last hour
   *(initial)*, and in a closed room peers whose admit it checked (§4.2).
 - **Limits.** `RoomJoin` names ≤ 2 relays per family, at addresses acceptable in the network
   ([`Protocol.md`](../Protocol.md) §8.2 (7)). `RoomState` = one frame, ≤ 1 MiB
@@ -579,7 +643,11 @@ RoomState.proof  = H("ed3k v1 room answer", k ‖ joiner's node ID ‖ peer's no
 - **Order of checks** for `RoomJoin`: `Error{UNSUPPORTED}` without the capability;
   `Error{MALFORMED}` for `room` ≠ 16 bytes, `proof` neither empty nor 16 bytes, or relays over the
   limits above; `ROOM_LEFT` for a room it's not in or failing proof; then `ROOM_BLOCKED` for a
-  node it refuses (§4.4); in a closed room the admit (§4.2); then `ROOM_FULL`.
+  node it refuses (§4.4); then `Error{BUSY}` (below); in a closed room the admit (§4.2); then `ROOM_FULL`.
+- **First answers are rated**, as they can be large: ≤ 3 *(initial)* per node ID and room, and ≤ 64 MiB *(initial)* over all
+  rooms per host address (IPv4 /32, IPv6 /64), in any 10 min. One begun below both goes out whole (the longest history
+  alone is more than 64 MiB). Beyond → `Error{BUSY}` with `retry_after`; joiner
+  tries another peer, no fault.
 
 ### 4.2 Closed room: admitted members only
 
@@ -629,7 +697,10 @@ RoomProof.sig = Ed25519 signature by the member key over
 
 - Node keeps a room's posts of the last `keep_hours` by `sent`, ≤ `keep_posts`, the newest
   (§2.1: 24 h and 1,000 unless owner sets more), kept as they arrived, `sealed` included. Drops
-  posts with older `sent`; remembers post ids dropped for age 1 h *(initial)* longer. **History
+  posts with older `sent`; remembers ids of posts dropped, for age or by `keep_posts`, until 1 h *(initial)* past history
+  window, ≤ 65,536 *(initial)* of them, lowest `sent` forgotten first (a flood with new member keys
+  would else grow them for 30 days). A forgotten one can come back only while fewer than `keep_posts` are held. Holding `keep_posts` posts, one older than all of them is dropped without fault, not passed on
+  (equal `sent`: lower post id is older); else it would circulate for ever. **History
   window** = `keep_hours` of the room info node holds.
 - A node MAY keep less than room info asks, e.g. for disk; it SHOULD keep what is asked. A node
   that predates `keep_hours` keeps 24 h and drops older posts as a time check (§4.4), no fault.
@@ -649,7 +720,7 @@ RoomProof.sig = Ed25519 signature by the member key over
   gets what it missed plus the hour before, whatever authors' clocks, and sends back only that
   hour, not its whole history. Node with `since` 0 gets the whole history, sends no post.
 - Node MAY keep its history across a restart, with the admits, bans and `KeyDrop`s it holds
-  and its `since`; kept items pass §4.4 checks again when taken back, posts past 24 h dropped.
+  and its `since`; kept items pass §4.4 checks again when taken back, posts past the history window dropped.
 - History posts pass §2.5 and §4.4 checks like any other, except the rate.
 - Members hold history, only while in room; a room whose members all leave keeps
   nothing. Nobody else stores posts, unlike chat, which stores nothing at all
@@ -715,8 +786,11 @@ file stream of [`Protocol.md`](../Protocol.md) §12, on the connection of the ro
   author doesn't learn who reads, and room media stays inside room.
 - **Uploader serves** a `FileRequest` with `room` when: requester is its neighbour of that room on
   this connection; it holds a post of that room whose `media` names `root`, valid by §2.6;
-  `size` ≤ the room's `media_max`; it holds the whole file. Otherwise `Error{NOT_FOUND}`, also
-  for a node in no such room: says nothing of other files.
+  `size` ≤ the room's `media_max`; it holds the whole file **as media of that room** (fetched for a post of it, or
+  posted there by its user), of exactly that `size`. Otherwise `Error{NOT_FOUND}`, also
+  for a node in no such room: says nothing of other files. A shared file, or media of another room, isn't
+  served: a post can name any root, and an answer would tell who holds it. Which room a held file belongs to is kept over a restart; unknown →
+  not served until fetched or posted again.
 - **Media slot.** A served request gets `FileStatus` with `rank` = 0 at once: a slot beside the
   regular ones and the short slots of [`name.md`](name.md) §6.4, with its rules. Belongs to that
   file, ends with its stream without the hold of [`Protocol.md`](../Protocol.md) §12.5, counts
@@ -725,8 +799,8 @@ file stream of [`Protocol.md`](../Protocol.md) §12, on the connection of the ro
 - **Media budget.** Uploader takes a served file's `size` from a bucket of bytes holding at most
   64 MiB *(initial)*, refilled at 180 KiB/s *(initial)*, over all rooms. A request whose `size`
   the bucket doesn't hold → `Error{BUSY}`, `retry_after` = time until it does. So any hour
-  carries ≤ 64 MiB + 648 MiB: ≤ 200 KiB/s on average, with bursts. At the 16 MiB cap that is
-  ≥ 44 full-size files an hour. Per neighbour ≤ 30 *(initial)* media requests a minute, `BUSY`
+  carries ≤ 64 MiB + 633 MiB: ≤ 200 KiB/s on average, with bursts. At the 16 MiB cap that is
+  43 full-size files an hour. Per neighbour ≤ 30 *(initial)* media requests a minute, `BUSY`
   beyond. Media slots count towards the upload rate the node allows, like any slot.
 - `want_sources` ignored, `sources` empty: a member's sources are its neighbours.
 - Blocks, hashes, bad blocks: [`Protocol.md`](../Protocol.md) §12.2 to §12.4 unchanged. A bad
@@ -790,10 +864,11 @@ message RoomEntry {
 - **Entry valid** when `info` is a room info passing the checks of §2 under
   `room = H("ed3k v1 room", info.key ‖ id)[0..16)` with `info.key` as room key and without secret
   (so never `closed`), and `listed` is in the future. Reader drops an invalid entry, keeps the rest;
-  of two entries for one room, the winner by §2.1. `info.key` and `id` are the link (§1.3).
+  of two entries for one room, the winner by §2.1. A room info reader holds
+  of that room counts too: unlisted there, or a later one, beats the entry. `info.key` and `id` are the link (§1.3).
 - File ≤ 256 KiB *(initial)*, magic included, as is an answer of §5.2; larger is refused. Writer
   leaves out entries that don't fit.
-- **Owner** shares a file with its room's entry alone, named `<title>.ed3kroom`; keywords are whole
+- **Owner** shares a file with its room's entry alone, named `<title>.ed3kroom` (`/`, `\`, control characters as `_`); keywords are whole
   words, so it MAY add beginnings of title words (≥ 4 characters, at most 16) after the title.
   **Room list files only**: no other file or record gets word beginnings, its keywords stay those of
   [`Protocol.md`](../Protocol.md) §10.1. Publishes and
@@ -817,7 +892,7 @@ Request and answer ([`Protocol.md`](../Protocol.md) §5.2) between friends ([`fr
   with an empty `RoomList`. Being in a room recommends nothing. Never a room with a secret, nor one joined under its
   anonymous key.
 - **No hearsay**: entries of other friends' answers are not passed on.
-- Only friends are answered; `Error{DENIED}` to any other node. Node without `ROOM` answers
+- Only friends are answered; `Error{DENIED}` to any other node, and to all under an anonymous key ([`hops.md`](hops.md) §3.3). Node without `ROOM` answers
   `Error{UNSUPPORTED}`. Check order: `UNSUPPORTED`, `MALFORMED`, `DENIED`, then ≤ 1 answer per peer
   and 10 s *(initial)*: `Error{BUSY}` with `retry_after`.
 - Asker finds the friend by its `FRIEND` record ([`friend.md`](friend.md) §4), then asks on the
@@ -849,9 +924,9 @@ Request and answer ([`Protocol.md`](../Protocol.md) §5.2) between friends ([`fr
   ([`filter-list.md`](filter-list.md)). A list doesn't stop it passing those posts on, nor
   taking that member as neighbour ([`filter-list.md`](filter-list.md) §3).
 - User muting, for themselves alone, is local; a ban is what a moderator does for room.
-- One member writing another alone uses chat ([`chat.md`](chat.md)), which needs node ID; a
-  room shows only member keys. A member wanting private contact posts a friend link
-  ([`friend.md`](friend.md)).
+- One member writing another alone: an invite to a private room (§2.7), offered by the client only for
+  members that set `invites`. Chat ([`chat.md`](chat.md)) needs a node ID, which a room doesn't show; a member
+  wanting lasting contact gives a friend link ([`friend.md`](friend.md)), in the private room.
 
 ---
 
@@ -878,7 +953,13 @@ Request and answer ([`Protocol.md`](../Protocol.md) §5.2) between friends ([`fr
 | **Unlawful media** | Members that show media hold it on disk; a moderator bans, `media_max` 0 turns media off, `files` off other files; client MAY not fetch without a click |
 | **List a room that isn't one's own, or with a false title** | Entry needs the room key's signature (§5.1) |
 | **Flood the listing** with many rooms | Keys cost nothing: signatures don't stop it. Keyword limits per publisher key and site ([`Protocol.md`](../Protocol.md) §10.8); friends' recommendations (§5.2); filter lists on the publisher |
-| **Two moderators start a generation at once** | Every node takes the same one (§3.2); nothing lost |
+| **Invite spam** (§2.7) | `invites` off by default; one open invite per author, 16 in all; mute; author rate; moderators ban. New member keys cost nothing: a flooded user turns `invites` off |
+| **Copy or replay an invite** | Author and room are in `kw`; post id known, `sent` ≤ 24 h, a declined room isn't asked about again |
+| **Invite to learn a node's address** | Accepting shows it, as any room does its neighbours; user is told; anonymous key for those who hide |
+| **Two moderators start a generation at once** | Every node takes the same one; if it wraps a key one of them banned, that one starts another (§3.2) |
+| **Re-sign another's post** to push it out | Post id covers the member key (§2.5): two posts |
+| **Show a newcomer a closed room as a private one** | Posts nothing without a room info (§2.1) |
+| **Join again and again** for the history | First answers rated (§4.1) |
 
 ---
 
@@ -895,6 +976,8 @@ Request and answer ([`Protocol.md`](../Protocol.md) §5.2) between friends ([`fr
 | A neighbour | which media of the room the member fetches (§4.6) |
 | Anyone, of a listed room | room info; that the publishing node lists the room (§5.1) |
 | A friend | rooms the user marked as recommended (§5.2), so likely rooms it is in |
+| Every member, of an invite (§2.7) | that its author invited someone, and when; not whom, nor what. Which members take invites |
+| The other member of an accepted invite | node ID and address, or the anonymous key; that both member keys are one person's |
 
 - Member key keeps rooms apart, and apart from node: neighbours see node ID, but a post
   reaches the rest of room without it.
@@ -913,6 +996,7 @@ Request and answer ([`Protocol.md`](../Protocol.md) §5.2) between friends ([`fr
 | Media | ≤ `media_max` per post, ≤ 16 MiB; at an uploader ≤ 200 KiB/s on average per hour (§4.6) |
 | Connections | ~3 per room, held open; ~48 for 16 rooms |
 | `SUB` record | one store per 30 min, on ~8 nodes |
+| Invite | a post of ~550 B, once; one X25519 per invite at members taking invites |
 
 A room of 1,000 members, all present, sends each member ~0.5 KB/s of presences per neighbour.
 Protocol doesn't limit room size, except admits of 1,024 keys in a closed room (§2.2).
@@ -935,6 +1019,10 @@ Protocol doesn't limit room size, except admits of 1,024 keys in a closed room (
 | **A sender key per member**, as in Signal groups | removed member reads nothing new; no moderator for keys | every member hands its key to every other over two-party channels at every change: n² messages |
 | **Sealing each post to every member** | no shared key | post grows with room |
 | **A key per epoch in a hash chain**, as for paid scopes ([`subscription.md`](subscription.md) §4) | no moderator online per epoch | chain can't leave out a member: holder of a key holds every earlier one of its season |
+| **Private messages inside the room**, each sealed to one member | no second room; node stays unknown to the other | every member carries, keeps and counts strangers' talk; shows who talks, when, how much; no media |
+| **A chat request naming the node** | chat as it is | ties member key to node for good; only while both are online |
+| **Invite naming its recipient** | others needn't try their key | room sees who talks to whom |
+| **A body of its own for invites** | no `text` line at old clients | a new `RoomBody` field is a content fault at older nodes: neighbour refused for 24 h |
 | **Listing all rooms under one target** | a full list in one lookup | hot spot, flood target ([`live.md`](live.md) §11) |
 | **A Kad record per friend holding its rooms** | found while the friend is offline | record size; a store per friend and 4 h; the friend is reached for chat anyway |
 | **Rate limits by proof of work** on new member keys | flooding costs something | honest low-power members pay too; moderation cheaper |
@@ -958,5 +1046,6 @@ Protocol doesn't limit room size, except admits of 1,024 keys in a closed room (
   allows `devices` ([`subscription.md`](subscription.md) §5.3).
 - **A room with every member away** keeps nothing (§4.3). A store outside room (Kad records
   of sealed posts) was left out on purpose (§10).
+- Private chat as a closed room, for forward secrecy: the inviter doesn't know the other's new member key yet.
 - Media from members that don't show it: a neighbour lacking a file could fetch it for the
   asker. Left out: it would cache files its user chose not to.

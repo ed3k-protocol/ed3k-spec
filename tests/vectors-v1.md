@@ -1352,7 +1352,29 @@ RoomItem    = 0a2e2a2c0880e9b5d6061a18000102030405060708090a0b48a7a68735c996d7bd
               f9c35104cc081fc559b82e97263b258a1331dd2f6fd8fb6feab359c18aa60de18a826e63897dd3593c1039ade317acee
               288b0c1b05448202
               (152 bytes)
-post id     = H("ed3k v1 room post", room ‖ RoomBody)[0..16) = 1d439ceaba84d68ffb34094e5fcc8458
+post id     = H("ed3k v1 room post", room ‖ member key ‖ RoomBody)[0..16) = 58c09ebe9c7c2fa33adac5347b9d9384
+```
+
+**A private chat invite** (room.md §2.7), in the public room above, to the second key as member key; the
+author's member key is the sample key (for the vectors only: it's the room key too). `(x, e)` as above:
+
+```
+RoomInvite  = { key = sample key, id = "sid1", secret = sample secret }
+            = 0a20d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a1204736964311a20373635343332
+              31303f3e3d3c3b3a393827262524232221202f2e2d2c2b2a2928
+              (74 bytes)
+kw          = H("ed3k v1 room invite", X25519 ‖ e ‖ member key ‖ author key ‖ room (public)) = e26547ff71df09a1121de6628cf1d0b86d7b599719dd5ee0b085b2ace17852c5
+invite      = 8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6afa884ed94d7afdad7b46199761818953
+              d5bd233b6ef19ac480fb07699fc62c3c29134219a32f3762dbd110c0e69eb35253e06a19de360cb06c128ab8a485c9c3
+              3ba5a1ffcb783f4d194ebeb10a4b889172dffb5c3728c8b6e3f3524ac18937d1742232b8b90d007b59f9ed33132878d0
+              b8fefdce91949704b8df088b4d4382ca31b80a4a5c502e61cb9997d78e7aba6d71b916f93dfcb51872a22d672766c934
+              17f65e19a3e34733744d5a716f5c5489a83b1d15fcaa9d0632d04457c92078795b74e1f5f87526a9bff7f3e5f57beed7
+              16d36be7cb29f4075c7a02b6c33c6e807726ddef53dbf1a483449ee875226b77beeae2da94a7482cbe238f004a8b9dac
+              a40e32c18dfb7b9eff2960e30664c42fb043c18e2ffcadee7b7b658ed6d395ac44f8a8f462f1dd03649f04b04b6d6fae
+              6501be101465f851b6c9e68d78afe24cc6d305dd692a03be11c241f57cf1596e8e230789bedfbe77e30646bb06f9a53d
+              (384 bytes)
+RoomText    = { text = "Private chat invitation", invite }      (412 bytes)
+            H("ed3k v1 room post", RoomText)[0..16) = 9b5add08d0fc61e8a22134a501fa6095      checksum only
 ```
 
 ## Names (name.md §2, §3.2 and §4.2)

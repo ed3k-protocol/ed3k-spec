@@ -1,6 +1,6 @@
 # Extension: browsing a peer's shared files (`browse`)
 
-**Status:** draft 0.1 (2026-10-11). Not implemented. Optional in wire version 1.
+**Status:** draft 0.1 (2026-10-11). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §13.1. § = that document.
 **Capability:** bit 3, `BROWSE`. Message types 14 and 15.
 
@@ -41,7 +41,9 @@ message BrowseAnswer {
   `BROWSE` only in the `Hello` of a connection to a friend. A change reaches a connected peer
   as §2 says.
 - Check order: `UNSUPPORTED` (no capability, or nobody answered), then `MALFORMED` (`dir`), then
-  `DENIED` (friends only), then `NOT_FOUND`.
+  `DENIED` (friends only), then `BUSY`, then `NOT_FOUND`.
+- **Rate.** Per peer ≤ 1 `Browse` per second, bursts of 10 *(initial)*; beyond → `Error{BUSY}` with
+  `retry_after`, whole seconds rounded up. Requester waits that long.
 - Answer is one frame, compressed as usual (§5.3); 1 MiB frame limit (§5.2) applies.
 
 **Paging**
@@ -52,8 +54,8 @@ message BrowseAnswer {
   the listing: node dropped for it.
 - Requester asks again with `offset` + entries received (`dirs` plus `files`) until an answer
   lacks `more`.
-- Per node, a requester asks at most 100 *(initial)* pages and takes at most 10,000
-  *(initial)* entries; a node still answering `more` after that is dropped for this listing.
+- Per directory, a requester asks at most 100 *(initial)* pages and takes at most 10,000
+  *(initial)* entries, 100,000 *(initial)* over all directories of a node; a node still answering `more` after that is dropped for this listing.
 - Each page is its own exchange; no state kept between pages. If the directory changes in
   between, entries can be missed or seen twice; requester merges directories by name, files by
   root.
