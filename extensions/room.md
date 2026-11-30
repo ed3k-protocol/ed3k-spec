@@ -170,7 +170,7 @@ message RoomInfo {
   room; MUST in a room with a secret, unless it is a thin client ([`gateway.md`](gateway.md)).
 - **With a secret and no room info** room may be a closed one whose room info is being kept from node, by
   a removed member that could then read. Node posts nothing until it holds a room info, or its user,
-  told so, wants to. Not asked in a room it made, or joined by an invite (§2.7).
+  told so, wants to. Not asked in a room it made, or joined by accepting an invite (§2.7; one only received changes nothing).
 - `closed` valid only if link has `s`; node refuses a room info with `closed` in a public room
   as content failure.
 - Content check fails on a `mods` key that is room key, not 32 bytes, or twice; and on an
@@ -413,7 +413,8 @@ invite   = e(32) ‖ ChaCha20-Poly1305(kw, nonce = 12 zero bytes, plain)      RF
 - `text` stays required (§2.5): a fixed line such as "Private chat invitation", for clients
   predating this. A client reading `invite` doesn't show a post whose `invite` is 384 B, its own neither; it keeps it and
   passes it on like any post. **Any other length is ignored**: shown as text, never a fault. `media`, `reply_to` of
-  a post with an invite aren't used.
+  a post with an invite aren't used. A moderator's client SHOULD show invite posts as a count per author, so one flooding the
+  history with posts nobody sees can be banned.
 - **Taken** only when B's own `invites` is on, author isn't B, muted (§6) or banned, `sent` ≤ 24 h
   *(initial)* old, B didn't answer that post before, and the named room isn't one B is in or declined (last 256 *(initial)* remembered). Else
   dropped silently. Rooms made and joined so count in the 16 of §4.5. B keeps ≤ 1 open invite per author and 16 *(initial)* in all; a newer one of the same author replaces
@@ -645,7 +646,8 @@ RoomState.proof  = H("ed3k v1 room answer", k ‖ joiner's node ID ‖ peer's no
   limits above; `ROOM_LEFT` for a room it's not in or failing proof; then `ROOM_BLOCKED` for a
   node it refuses (§4.4); then `Error{BUSY}` (below); in a closed room the admit (§4.2); then `ROOM_FULL`.
 - **First answers are rated**, as they can be large: ≤ 3 *(initial)* per node ID and room, and ≤ 64 MiB *(initial)* over all
-  rooms per host address (IPv4 /32, IPv6 /64), in any 10 min. One begun below both goes out whole (the longest history
+  rooms per host address (IPv4 /32, IPv6 /64), in any 10 min. Its whole size counts when it begins, so many opened at once
+  don't all pass. One begun below both goes out whole (the longest history
   alone is more than 64 MiB). Beyond → `Error{BUSY}` with `retry_after`; joiner
   tries another peer, no fault.
 
@@ -954,6 +956,7 @@ Request and answer ([`Protocol.md`](../Protocol.md) §5.2) between friends ([`fr
 | **List a room that isn't one's own, or with a false title** | Entry needs the room key's signature (§5.1) |
 | **Flood the listing** with many rooms | Keys cost nothing: signatures don't stop it. Keyword limits per publisher key and site ([`Protocol.md`](../Protocol.md) §10.8); friends' recommendations (§5.2); filter lists on the publisher |
 | **Invite spam** (§2.7) | `invites` off by default; one open invite per author, 16 in all; mute; author rate; moderators ban. New member keys cost nothing: a flooded user turns `invites` off |
+| **Flood the history with hidden invite posts** | Moderators see a count per author (§2.7); author rate; moderators ban |
 | **Copy or replay an invite** | Author and room are in `kw`; post id known, `sent` ≤ 24 h, a declined room isn't asked about again |
 | **Invite to learn a node's address** | Accepting shows it, as any room does its neighbours; user is told; anonymous key for those who hide |
 | **Two moderators start a generation at once** | Every node takes the same one; if it wraps a key one of them banned, that one starts another (§3.2) |

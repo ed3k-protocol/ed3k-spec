@@ -359,7 +359,9 @@ message CreditRelayAnswer {   // type 37, answer
   connection, a node whose own credit address is the receipt's `issuer` (the payer) MUST send it, at its own cost
   (~90,000 gas): it owes the payment. Except a hiding one, or one without coin: `Error{BUSY}`. Only when the asker is the node it
   signed that receipt to (else anyone learns whose address `issuer` is; to others it is any relay), and when the last one it sent for that uploader is ≥ 1 h
-  *(initial)* ago or the payment is ≥ half of the hold there; else `Error{BUSY}` with `retry_after`. Any
+  *(initial)* ago or the payment (all days summed) is ≥ half of the hold there; else `Error{BUSY}` with `retry_after`. Never
+  a second one while a `settle` it sent for that uploader isn't in a block, or its views are older than that block: the
+  same payment asked again would cost gas each time. Any
   other relay MAY, ≤ 4 *(initial)* per asker and day, ≤ 32 *(initial)* in all (node IDs cost nothing).
 - **Nothing worth sending** (verifying receipts all below threshold, no hold the relay sends) →
   `Error{BUSY}` with `retry_after` above 0. Relay keeps nothing; asker returns with newer
@@ -463,7 +465,8 @@ tick  = 10,000 µ per MiB (initial)
 
 - **`max_price` of a running turn**, here, in the hold checks above and in §5.3 = the one at its grant, or a
   later raise; never a lower one (§4.1). Else a bidder could bid high to win, then lower it. A raise counts in the turn only once
-  `holdOf` less unsettled reads ≥ 20 × it; else one could shut out higher bids with a price it holds nothing for.
+  `holdOf` less unsettled reads ≥ 20 × it; else one could shut out higher bids with a price it holds nothing for. A raise
+  not counted yet is gone with a lower bid.
 
 - Second-price rule: winner pays just above the next bidder, not its own maximum; naming the
   true maximum is the best bid.
@@ -482,6 +485,7 @@ tick  = 10,000 µ per MiB (initial)
 - Void bids counted **per node ID and per `payer`**, each for 24 h *(initial)*, also when paid turns come between; two under either withhold it
   for 24 h from the second. Only an entry with
   a verifying `proof` gets a slot, so nobody can cause them for another's `payer`.
+  One entry's leaving counts once, also when it displaced a reserve ([`proxy.md`](proxy.md) §3).
 - **No outstanding range** (`Protocol.md` §12.5): its 30 s don't run while the uploader owes a `due` (hold not raised
   yet above, or budget, [`proxy.md`](proxy.md) §3).
 - A later payment 30 s late (from the `FileStatus` carrying its `due`) → uploader takes the slot
@@ -766,13 +770,13 @@ that coin for useful work, via the chain's native minter:
 
 - per receipt in a `settle` that minted or took ≥ 1 credit, once per (issuer, holder, day): a
   later receipt of the same pair and day earns nothing, in this call or a later one, so
-  splitting a delivery does not pay. Amount `gasReward` *(initial 200,000, about what one settlement costs)*, set by the operators
+  splitting a delivery does not pay. Amount `gasReward` *(initial 150,000: what one settlement costs, §11)*, set by the operators
   (§7.2) with `setGasReward`, at most 10¹⁸ wei, 0 = none;
 - 60 % to the caller, 40 % to the receipt's holder; all to the holder if it is the caller.
 
 **Gas grant.** Every new address gets native coin once, so it can send its own transactions:
 
-- `gasGrant` *(initial: the gas of 20 `settle` calls of one receipt each)* minted to an address
+- `gasGrant` *(initial 4,000,000: about 28 `settle` calls of one receipt each)* minted to an address
   the first time it is issuer or holder in a receipt that **mints** ≥ 1 credit (so its issuer is
   mature, §6.3). Once per address, ever (`granted` flag).
 - Transfers and payments alone (a receipt that only takes) grant nothing: every sender or payer
@@ -797,7 +801,8 @@ function gasGrant() external view returns (uint256 amount, uint32 daily, uint32 
 
 A receipt that changes less, a failed call, a transfer and a hold (`hold`, `holdFor`, `release`,
 `sweep`) earn nothing and cost gas. Settling own receipts gains a little coin each; other
-transactions use it up.
+transactions use it up. The reward stays below twice the gas of the cheapest receipt that earns it (about 101,000), so made-up
+receipts pay for themselves at 1 wei only: who adds 1 wei per gas goes before them.
 
 ### 6.7 Stake token
 
@@ -1237,8 +1242,24 @@ Stake token (§6.7), measured the same way 2026-10-27 (Foundry 1.8.6):
 
 No hold call earns a reward (§6.6). A bidder pays holds with coin earned settling receipts as
 holder; a never-uploading node has none and has the uploader send its holds (§4.3), paying gas
-from what it earns from the turn. The initial `gasReward` (200,000,
-§6.6) is about the second `settle` row plus the minter's cost; a settlement cheaper than it still gains coin (§13).
+from what it earns from the turn.
+
+**What the reward covers.** Measured 2026-11-30 on a local L1 (Subnet-EVM, minter included, 1 wei), `gasReward` 150,000, holder
+settling for itself:
+
+| Receipt | Gas | Coin after it |
+|---|---|---|
+| minting, known accounts, first contact of the pair (batch of 19) | 139,800 | +10,200 |
+| minting, pair seen before, another day (batch of 19) | 101,300 | +48,700 |
+| the same, alone in its call | 146,300 | +3,700 |
+| minting, issuer new on the chain (batch of 20; issuer gets its grant) | 241,300 | −91,300 |
+| minting and paying, first of the day (batch of 10) | 125,300 | +24,700 |
+| paying, later that day: batch of 10 / alone | 74,600 / 113,200 | all of it |
+| `hold`, raised | 41,800 | all of it |
+
+A heavy uploader thus lives on its receipts. Not covered: many payments of one pair and day, and holds. A node that only buys
+runs out of coin (grant: about 95 raised holds) and goes by relay (§4.3); larger holds (§5.2) need fewer of both. A relay of one
+known pair's receipt gets 90,000 for 101,300 to 146,300: relays lose a little (§13).
 
 ## 12. Alternatives considered
 
@@ -1296,6 +1317,9 @@ On the stake token (§6.7):
 - **`overdrawn` for good** is harsh for a client bug. A way back, at a price, not designed.
 - **An expired hold still shields its amount** from payments to other holders until swept
   (§6.5). Anyone can sweep it, the holder awaiting payment first of all.
+- **Coin of a node that only buys**: payments after the first of a pair and day and holds cost coin and earn none (§11). A refund of
+  the gas used instead of a fixed reward would cover them and leave nothing to farm; not taken.
+- **Relays lose coin**: 60 % of the reward is below what a receipt costs (§11).
 - **A hold earns no reward,** so a coinless bidder depends on the uploader to send its holds,
   and an uploader pays gas for bids that never win.
 - **Registration is free.** A receipt with `kib = 0`, valid signature, day in the window registers
