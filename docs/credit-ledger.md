@@ -68,7 +68,7 @@ contract that may come later. Until one exists, validators stay operators admitt
 - Two thirds of them set the rate and the delay of the stake token (§10). A change applies to
   later burns only.
 - Two thirds of them set the conversion cap per address and day, the bootstrap period and the uploader's share within
-  their bounds, the gas reward, the gas grant for new
+  their bounds, the gas reward and sale, the gas grant for new
   addresses, the licensed values within their floors and bounds, and the license signer; they
   revoke a license and clear a revoke ([`credit.md`](../extensions/credit.md) §6.6–6.8).
 - **The license signer is a key outside the vote**, held by the site selling licenses. It
@@ -150,6 +150,9 @@ filled by whoever wants to.
   source is a mature issuer, at most 4 grants a day each *(initial)*. Transfers and payments
   grant nothing: every sender would be a source of its own, and the chain's daily grants could
   be bought for a fraction of a credit each.
+- The operators can lower the reward and the grant or turn them off, and sell coin for burned ED3K
+  ([`credit.md`](../extensions/credit.md) §6.9): coin is then paid with uploads made before. The sale has a limit per day over the chain,
+  so that ED3K, farmed or bought, cannot buy every block. Burned, not paid to the operators: nobody earns by making coin dear.
 - A hold earns no reward: it burns and mints nothing, and a payer could raise one in many
   small steps. A bidder without coin signs its hold, and the uploader it bids at sends it
   (`holdFor`), for the share it earns from the turn.

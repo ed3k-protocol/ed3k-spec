@@ -559,7 +559,7 @@ remaining = bytes left of that turn / its rate over the last 10 s (initial)
 ## 6. The ledger
 
 One contract holds every balance; immutable, no owner. The operator contract (§7.2) can set the
-bootstrap period (§6.3), uploader's share (§6.2), stake token parameters and conversion cap (§6.7), gas reward and grant (§6.6), the license signer and
+bootstrap period (§6.3), uploader's share (§6.2), stake token parameters and conversion cap (§6.7), gas reward and grant (§6.6), the gas sale (§6.9), the license signer and
 licensed parameters, and revoke a license or clear a revoke (§6.8); nothing else. This section says what the ledger
 does; source: [`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol). Where the two differ,
 that is a fault to report, and this text is meant.
@@ -833,7 +833,7 @@ function stakeToken() external view returns (address);
 - A burn never dips into holds: like a transfer it leaves the holds ÷ 0.9 (§6.5). An `overdrawn`
   account cannot burn. A burn coming to 0 stake units is refused.
 - A burn is not activity, does not count for maturity, earns no gas reward (§6.6).
-- Irreversible; nothing turns stake tokens back into credits.
+- Irreversible; nothing turns stake tokens back into credits. They buy gas coin (§6.9).
 - A burn's `id` is in its log `StakeBurned(uint256 indexed id, address indexed from,
   address indexed to, uint256 credits, uint256 amount, uint64 readyAt)` in the receipt, from the
   ledger's address. `claimStake` logs `StakeClaimed(uint256 indexed id, address indexed
@@ -864,7 +864,7 @@ others' would break a bound of §6.8 (e.g. `stakeDelay` below `licStakeDelay`, `
 `licConvCap`): a change in both goes in the order that keeps every bound.
 
 **The token.** ED3K: plain ERC-20, `permit` of EIP-2612 and 18 decimals. No decay, transfers burn
-nothing, no owner. Ledger creates it at deployment, sole minter. EIP-712 domain
+nothing, no owner. Ledger creates it at deployment, sole minter; burns it only for a purchase of its owner (§6.9). EIP-712 domain
 `{name: "ED3K", version: "1",
 chainId, verifyingContract}` of the token, not the ledger.
 
@@ -953,6 +953,37 @@ travels (profile, room, market) is for those extensions.
 services of its own nodes). The protocol treats a licensed node like any other: no queue
 place, bid or slot depends on a license.
 
+### 6.9 Gas coin for ED3K
+
+The free coin of §6.6 can be lowered or turned off by vote (`setGasReward`, `setGasGrant`, 0 = none). Coin can be bought too:
+ED3K burned, coin minted. So: upload → credits → ED3K (§6.7) → gas coin.
+
+```solidity
+struct GasBuy { address owner; uint256 value; address to; uint256 minCoin; uint256 fee; uint256 deadline; }
+function buyGas(uint256 value, address to, uint256 minCoin) external returns (uint256 coin);
+function buyGasFor(GasBuy calldata b, bytes calldata sig) external returns (uint256 coin);
+function setGasSale(uint256 rate, uint256 daily) external;   // the operator contract only
+function gasRate() external view returns (uint128);          // wei per whole ED3K, 0 = no sale
+function gasSaleDaily() external view returns (uint128);     // wei per day over the chain
+function gasSaleLeft() external view returns (uint256);      // wei still sold today
+```
+
+- `value` (ED3K units) burned from the caller, `value × gasRate / 10¹⁸` wei minted to `to`; less than `minCoin` → refused (rate
+  changed). 0 wei, or `to` = 0 → refused. No approval needed: only the owner's own call or signature burns.
+- The tokens go only if the coin is minted: a failing minter reverts, unlike a reward (§6.6).
+- **Off at deployment** (`gasRate` 0). `gasRate` and `gasSaleDaily` at most 10¹⁸; no constructor argument.
+- `gasSaleDaily`: wei sold per day (`day` of §1, chain clock) over the chain; a purchase past it is refused whole. Bounds the
+  blocks ED3K can buy, farmed ED3K too.
+- `buyGasFor`: for an owner without coin; anyone sends it. EIP-712 by the owner, ledger domain (§3), 65 bytes as for a receipt, over
+  `GasBuy(address owner,uint256 value,address to,uint256 minCoin,uint256 fee,uint256 nonce,uint256 deadline)`, `nonce` =
+  `nonces(owner)`, shared with `permit`. Of the coin, `fee` wei go to the sender, the rest to `to`; `minCoin` is what `to`
+  gets at least.
+- One way; no coin buys ED3K. Not activity, earns no reward.
+- `burnForStake` and its sender need coin, `claimStake` can be sent by anyone, the claim waits ≥ 7 days. So operators SHOULD keep
+  the grant (§6.6) on when they turn the reward off, else a new node has no way to its first coin but a transfer or a relay (§4.3).
+
+Gas *measured* 2026-11-30 on a local L1, minter included: `buyGas` 101,300, `buyGasFor` with a fee 147,500.
+
 ## 7. The chain and the RPC
 
 ### 7.1 Parameters of a network
@@ -980,7 +1011,7 @@ when it has them. Test vectors use a test domain: chain ID 31337 and contract ad
 - **Only by a vote of the operator contract are contracts deployed** (Subnet-EVM checks the sender of the
   transaction: the vote enables an account in the deployer allow list, a later one removes it), so the chain carries only the ledger, its
   stake token (§6.7), the operator contract and the bridge's home contract.
-- Operator contract sets the bootstrap period (§6.3), the uploader's share (§6.2), the gas reward (§6.6), the stake token parameters and conversion cap (§6.7), the license
+- Operator contract sets the bootstrap period (§6.3), the uploader's share (§6.2), the gas reward (§6.6), the gas sale (§6.9), the stake token parameters and conversion cap (§6.7), the license
   signer and licensed parameters, revokes and clears revokes (§6.8), the gas grant (§6.6). Each
   after a vote of two thirds of all current operators.
 - **Joining is by vote only.** No node becomes an operator without two thirds of all current
@@ -1004,7 +1035,7 @@ JSON-RPC (`https://<host>/ext/bc/<blockchain ID>/rpc`).
 |---|---|
 | Is this the right chain | `eth_chainId` |
 | Balance, `overdrawn`, maturity, what is settled, holds (views below); own coin | `eth_call`, `eth_getBalance` |
-| Send `settle`, `hold`, `holdFor`, `release`, `sweep`, `transfer`, `poke`, `burnForStake`, `claimStake`, `activateLicense` | `eth_getTransactionCount`, `eth_estimateGas`, `eth_sendRawTransaction` |
+| Send `settle`, `hold`, `holdFor`, `release`, `sweep`, `transfer`, `poke`, `burnForStake`, `claimStake`, `buyGas`, `buyGasFor`, `activateLicense` | `eth_getTransactionCount`, `eth_estimateGas`, `eth_sendRawTransaction` |
 | Outcome; a burn's `id`, from its `StakeBurned` log | `eth_getTransactionReceipt` |
 
 Views this document relies on, as in the source:
@@ -1034,6 +1065,8 @@ function licenseOf(address account) external view returns (uint64 until, bool re
 function licensedParams() external view returns (LicensedParams memory);             // §6.8
 function gasGrant() external view returns (uint256 amount, uint32 daily, uint32 perSource);  // §6.6
 function granted(address account) external view returns (bool);                      // §6.6
+function gasRate() external view returns (uint128);                                  // §6.9
+function gasSaleLeft() external view returns (uint256);                              // §6.9
 function licenseSigner() external view returns (address);                            // §6.8, 0 = none
 function serialUsed(uint64 serial) external view returns (bool);                     // §6.8
 
@@ -1094,6 +1127,8 @@ no root is mature by that rule; the call does not fail, `settle` goes on.
 | Farming credits to burn for ED3K | farming pays in a token with a market price | limits of §6.3, decay up to the burn, delay of §6.7; **the limits now guard a token with a price** (§13) |
 | Burn, then move credits away before the claim | none | credits gone at the burn |
 | Operators change rate or delay | later burns get more/less, or wait longer | never a waiting claim; rate at most 10 ED3K for 1 credit, delay 7 to 365 days (§6.7) |
+| Farmed ED3K buys coin to fill blocks | chain busy | `gasSaleDaily`; ED3K burned; off by vote (§6.9) |
+| Sender of a `buyGasFor` changes receiver or fee | none | both signed; `nonce` once |
 | License signer key leaks | licensed addresses for anyone: mature sooner, each minting up to the weekly limit | `licenseDaily` activations a day; licensed maturity floors 7 days after activation (pre-aging does not count), 256 MiB from 2 mature issuers (§6.8); vote replaces the signer, revokes one by one (§13) |
 | Licensed addresses buy maturity for a group | faster colluding growth | license price per key; floors above; weekly limits stay (§6.8) |
 | One key farms gas grants | coin for block filling, honest new addresses wait | only a mint grants, so a source is a mature issuer; `gasGrantPerSource` per issuer and day, `gasGrantDaily` (§6.6); transfers and payments grant nothing |
@@ -1188,7 +1223,7 @@ credits off under its anonymous key.
   uploading users, and what setting the rate and running the bridge means for operators **was
   not checked by a lawyer**. An implementation MAY say so where the feature is switched
   on.
-- The chain's native coin is transferable like any EVM chain's; no use but gas at 1 wei.
+- The chain's native coin is transferable like any EVM chain's; no use but gas at 1 wei. While sold for ED3K (§6.9) it has a price.
 
 ## 11. Cost
 
@@ -1319,6 +1354,8 @@ On the stake token (§6.7):
   (§6.5). Anyone can sweep it, the holder awaiting payment first of all.
 - **Coin of a node that only buys**: payments after the first of a pair and day and holds cost coin and earn none (§11). A refund of
   the gas used instead of a fixed reward would cover them and leave nothing to farm; not taken.
+- **Free coin off**: the reward pays relays (§4.3); without it nobody has a reason to relay a settlement. The rate of §6.9 and when to
+  turn the reward off: not simulated.
 - **Relays lose coin**: 60 % of the reward is below what a receipt costs (§11).
 - **A hold earns no reward,** so a coinless bidder depends on the uploader to send its holds,
   and an uploader pays gas for bids that never win.

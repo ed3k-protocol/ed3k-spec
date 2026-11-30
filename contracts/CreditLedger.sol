@@ -11,6 +11,7 @@
 // day, grant on a mint only and licensed age from activation 2026-11-29, all tested the same way;
 // bootstrap period, uploader share and gas reward as operator values 2026-11-29; receipt counters independent
 // of each other since the review of 2026-11-29.
+// Gas coin for ED3K (credit.md §6.9) added 2026-11-30.
 // Creates its stake token (StakeToken.sol, credit.md §6.7) at deployment.
 pragma solidity ^0.8.24;
 
@@ -65,6 +66,7 @@ contract CreditLedger {
     uint64 public constant LIC_MIN_KIB = 256 << 10;
     uint16 public constant LIC_MIN_ISSUERS = 2;
     uint256 public constant MAX_GAS_GRANT = 1e18; // bound on gasGrant and gasReward, wei (credit.md §6.6)
+    uint256 public constant MAX_GAS_RATE = 1e18; // bound on gasRate and gasSaleDaily, wei (credit.md §6.9)
 
     INativeMinter public constant MINTER = INativeMinter(0x0200000000000000000000000000000000000001);
     /// Gas for one mintNativeCoin: an error of a precompile burns all gas it is given.
@@ -79,6 +81,9 @@ contract CreditLedger {
     bytes32 public constant HOLD_TYPEHASH =
         keccak256("Hold(address payer,address payee,uint256 amount,uint256 nonce,uint256 deadline)");
     bytes32 public constant LICENSE_TYPEHASH = keccak256("License(address account,uint64 until,uint64 serial)");
+    bytes32 public constant GASBUY_TYPEHASH = keccak256(
+        "GasBuy(address owner,uint256 value,address to,uint256 minCoin,uint256 fee,uint256 nonce,uint256 deadline)"
+    );
     bytes32 private constant DOMAIN_TYPEHASH =
         keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
 
@@ -234,6 +239,23 @@ contract CreditLedger {
     /// issuer of the receipts → grants it caused on `day`
     mapping(address => DayCount) private _grantSrc;
 
+    /// Gas coin for ED3K (credit.md §6.9): wei per whole ED3K; 0 = no sale. Starts at 0, set by the operators.
+    uint128 public gasRate;
+    /// Wei sold per day over the chain. Set by the operators.
+    uint128 public gasSaleDaily;
+    uint128 private _soldToday; // wei
+    uint32 private _soldDay;
+
+    /// A signed purchase; `minCoin` is what `to` gets at least, `fee` goes to the sender.
+    struct GasBuy {
+        address owner;
+        uint256 value;
+        address to;
+        uint256 minCoin;
+        uint256 fee;
+        uint256 deadline;
+    }
+
     event Transfer(address indexed from, address indexed to, uint256 value);
     event Approval(address indexed owner, address indexed spender, uint256 value);
     event Registered(address indexed account);
@@ -256,6 +278,8 @@ contract CreditLedger {
     event GasReward(uint256 amount);
     event GasGrantParams(uint256 amount, uint256 daily, uint256 perSource);
     event GasGranted(address indexed account, uint256 amount);
+    event GasSale(uint256 rate, uint256 daily);
+    event GasBought(address indexed owner, address indexed to, uint256 value, uint256 coin, uint256 fee);
 
     error AmountTooLarge();
     error OutOfGas();
@@ -280,6 +304,9 @@ contract CreditLedger {
     error NotLater();
     error Revoked();
     error DailyLimit();
+    error SaleOff();
+    error TooLittle();
+    error MintFailed();
 
     // ───────────────────────────── construction ──────────────────────────
 
@@ -557,6 +584,43 @@ contract CreditLedger {
         _setConvCap(cap);
     }
 
+    // ─────────────────────────── gas coin for ED3K ───────────────────────
+
+    /// Burns `value` ED3K units of the caller for gas coin, minted to `to` (credit.md §6.9).
+    /// Refused when that is less than `minCoin` wei: the rate may have changed.
+    function buyGas(uint256 value, address to, uint256 minCoin) external returns (uint256 coin) {
+        return _buyGas(msg.sender, value, to, minCoin, 0);
+    }
+
+    /// `buyGas` for an owner without gas coin: anyone may hand in its signature and gets `fee` wei of the coin.
+    /// `nonce` is `nonces(owner)`, shared with `permit`. `sig` is 65 bytes, r ‖ s ‖ v.
+    function buyGasFor(GasBuy calldata b, bytes calldata sig) external returns (uint256 coin) {
+        if (block.timestamp > b.deadline) revert BadDeadline();
+        bytes32 digest = _digest(
+            keccak256(
+                abi.encode(GASBUY_TYPEHASH, b.owner, b.value, b.to, b.minCoin, b.fee, nonces[b.owner]++, b.deadline)
+            )
+        );
+        if (b.owner == address(0) || _recoverSig(digest, sig) != b.owner) revert BadSignature();
+        return _buyGas(b.owner, b.value, b.to, b.minCoin, b.fee);
+    }
+
+    /// Only the operator contract: wei per whole ED3K, wei sold per day over the chain; 0 turns the sale off.
+    function setGasSale(uint256 rate, uint256 daily) external {
+        _onlyOperators();
+        if (rate > MAX_GAS_RATE || daily > MAX_GAS_RATE) revert BadParam();
+        gasRate = uint128(rate);
+        gasSaleDaily = uint128(daily);
+        emit GasSale(rate, daily);
+    }
+
+    /// Wei still sold today (credit.md §6.9).
+    function gasSaleLeft() public view returns (uint256) {
+        uint256 sold = _soldDay == uint32(block.timestamp / 1 days) ? _soldToday : 0;
+        uint256 daily = gasSaleDaily;
+        return sold < daily ? daily - sold : 0;
+    }
+
     // ────────────────────────────── licenses ─────────────────────────────
 
     /// Activates a license signed by `licenseSigner` (credit.md §6.8). Anyone may send it.
@@ -699,6 +763,37 @@ contract CreditLedger {
         a.granted = true;
         _mintCoin(who, amount);
         emit GasGranted(who, amount);
+    }
+
+    /// Rules of `buyGas` and `buyGasFor`. The ED3K are gone only if the coin is minted: unlike a reward,
+    /// a failing minter reverts.
+    function _buyGas(address owner, uint256 value, address to, uint256 minCoin, uint256 fee)
+        private
+        returns (uint256 coin)
+    {
+        if (to == address(0)) revert ZeroAddress();
+        uint256 rate = gasRate;
+        if (rate == 0) revert SaleOff();
+        uint256 total = value * rate / 1e18;
+        if (total == 0) revert ZeroAmount();
+        uint256 left = gasSaleLeft();
+        if (total > left) revert DailyLimit();
+        if (total < fee || total - fee < minCoin) revert TooLittle();
+        _soldDay = uint32(block.timestamp / 1 days);
+        _soldToday = uint128(uint256(gasSaleDaily) - left + total);
+        stakeToken.burn(owner, value);
+        coin = total - fee;
+        if (coin != 0) _mintCoinStrict(to, coin);
+        if (fee != 0) _mintCoinStrict(msg.sender, fee);
+        emit GasBought(owner, to, value, coin, fee);
+    }
+
+    function _mintCoinStrict(address to, uint256 amount) private {
+        // without code there, a call would succeed and mint nothing
+        if (address(MINTER).code.length == 0) revert MintFailed();
+        _needGas(MINT_GAS);
+        (bool ok,) = address(MINTER).call{gas: MINT_GAS}(abi.encodeCall(INativeMinter.mintNativeCoin, (to, amount)));
+        if (!ok) revert MintFailed();
     }
 
     /// Refused past the bounds, or when the licensed delay would no longer be the shorter one (credit.md §6.7).

@@ -4,7 +4,8 @@
 // Stake token of the ed3k credit extension (extensions/credit.md §6.7).
 //
 // NOT AUDITED, NOT DEPLOYED. A plain ERC-20 with EIP-2612: no decay, no burn on transfer,
-// no owner. Only the ledger that created it mints, for credits burned there.
+// no owner. Only the ledger that created it mints, for credits burned there, and burns, from an
+// account that buys gas coin there (credit.md §6.9).
 pragma solidity ^0.8.24;
 
 contract StakeToken {
@@ -19,7 +20,7 @@ contract StakeToken {
     // secp256k1 order / 2; signatures with a higher s are refused
     uint256 private constant HALF_N = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5D576E7357A4501DDFE92F46681B20A0;
 
-    /// The ledger that created this token; the only account that mints.
+    /// The ledger that created this token; the only account that mints and burns.
     address public immutable minter;
 
     uint256 private immutable _chainId;
@@ -55,6 +56,18 @@ contract StakeToken {
             balanceOf[to] += value; // below totalSupply
         }
         emit Transfer(address(0), to, value);
+    }
+
+    /// Called by the ledger for a gas purchase (credit.md §6.9), which checks that `from` asked for it.
+    function burn(address from, uint256 value) external {
+        if (msg.sender != minter) revert NotMinter();
+        uint256 bal = balanceOf[from];
+        if (bal < value) revert InsufficientBalance();
+        unchecked {
+            balanceOf[from] = bal - value;
+            totalSupply -= value; // sum of balances is totalSupply
+        }
+        emit Transfer(from, address(0), value);
     }
 
     function transfer(address to, uint256 value) external returns (bool) {
