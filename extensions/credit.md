@@ -990,14 +990,16 @@ Gas *measured* 2026-11-30 on a local L1, minter included: `buyGas` 101,300, `buy
 
 | Parameter | Public network |
 |---|---|
-| Chain ID | *to be assigned at deployment* |
-| Ledger contract address | *to be assigned at deployment* |
+| Chain ID | 4662 |
+| Ledger contract address | `0x7dB47ff66ED4827F340C422dE2C13429DA50dB10` (from block 2) |
+| ED3K (§6.7) | `0xE511f5bA1371Fdac1F82AcaF8aC17dfA6E89704f` |
+| Operator contract | `0xD539A3478235475d69109f6bdac1bc0901F5b514` |
+| Avalanche blockchain ID | `2Z5DuiCiPPdcsJYcGs6LYYTbzr3zLbxkq2EqWikdviMUwmmzc6` |
 | RPC endpoints | a list in client configuration; none built into the protocol |
 
 A named network (`Protocol.md` §4.3) has its own ledger or none; a node of it MUST NOT use the
-public network's ledger. Until both parameters are assigned no receipt can be signed or verified
-on the public network. A client takes both from its network, has no default, sets `CREDIT` only
-when it has them. Test vectors use a test domain: chain ID 31337 and contract address
+public network's ledger. A client of the public network MAY have both as default, with its choice of RPC
+endpoints; it sets `CREDIT` only when it has them. Test vectors use a test domain: chain ID 31337 and contract address
 `0x5fbdb2315678afecb367f032d93f642f64180aa3`.
 
 ### 7.2 The chain
