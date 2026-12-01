@@ -315,7 +315,7 @@ record (`Protocol.md` §10.7). Lifetime 24 h *(initial)*, re-stored every 20 h *
 - ≤ 2 *(initial)* zones per name and publisher key.
 - A node hiding behind other nodes ([`hops.md`](hops.md)) publishes claims under its anonymous
   key only, so a claim does not tie its zone to its node. These arrive as stores with `signer`
-  (hops.md §4.3) and count no site, as for `ALIAS`.
+  (hops.md §4.2) and count no site, as for `ALIAS`.
 
 **Storing node.** As `ALIAS` ([`alias.md`](alias.md) §3), zone in place of root:
 

@@ -1,6 +1,6 @@
 # The credit ledger: why a chain, which one, and who runs a node
 
-**Status:** design note (2026-10-12). Informative. Nothing here is deployed or measured.
+**Status:** design note (2026-10-12). Informative. The chain is deployed ([`credit.md`](../extensions/credit.md) §7.1); nothing here is measured.
 **Relates to:** [`extensions/credit.md`](../extensions/credit.md). Section numbers (§) refer to this document unless a document is named.
 
 The credit extension keeps balances in a contract on an EVM chain that runs as an Avalanche L1

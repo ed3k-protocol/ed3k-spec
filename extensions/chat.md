@@ -1,6 +1,6 @@
 # Extension: chat (`chat`)
 
-**Status:** draft 0.1 (2026-10-11). Optional in wire version 1.
+**Status:** draft 0.2 (2026-10-11; 2026-12-01: edits and retractions, §2). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §13.1. § = that document.
 **Capability:** bit 4, `CHAT`. Message types 16 and 18. Offline delivery by [`mail.md`](mail.md) §3.1.
 
@@ -14,6 +14,8 @@ message Chat {
   string text = 1;            // at most 4,096 bytes in UTF-8
   fixed64 id = 2;             // random per message, the same again when it is repeated: a replay id, not a request id (§5.2)
   string subject = 3;         // optional, at most 64 B: thread the message belongs to, e.g. a market order id in lower-case hex (market.md §4.2)
+  fixed64 edits = 4;          // `id` of my earlier message to you this one changes; 0 = none
+  bool   retract = 5;         // with `edits`: that message is taken back
 }
 
 message ChatAck { }
@@ -40,6 +42,16 @@ message ChatAck { }
   per host address (IPv4 /32, IPv6 /64). Over the limit → `Error{BUSY}` with `retry_after` in
   seconds. Limit is local policy; 20 messages per minute is reasonable. A sender getting
   `BUSY` waits that long before sending again, with the same `id`.
+- **Edit and retract.** A `Chat` with `edits` is sent, checked, acknowledged and remembered as any. It counts
+  when receiver still holds the message `edits` names, from the same sender, with the same `subject` and no `edits`
+  itself, and took it at most 15 min (with `retract`: 1 h) *(initial)* before, by its own clock, live or by mail
+  alike; `MailHead.sent` ([`mail.md`](mail.md) §2) isn't used for that, it can be backdated. Else shown as any message: a text to be held is not hidden by a false
+  `edits`. Taken before its target: shown, then counts once target is taken. Of several, the last taken counts,
+  of those fetched by mail together the latest `MailHead.sent`; a retraction is final. `text` as in [`room.md`](room.md) §2.8: the
+  whole new text in one message, or a fixed line such as "Message deleted". Hides, doesn't erase.
+- Sender sends an edit only after target's `ChatAck`, or both by mail, and gives up resending an edit once it
+  made a newer one of the same target: else an older one could be the last taken.
+- `edits` = own `id`, and `retract` without `edits`, are ignored. Receiver MAY refuse edits by local policy: shows them as any message.
 - Check order: `UNSUPPORTED`, `MALFORMED` (size of `text`, `subject`), its policy (`DENIED` or silent
   `ChatAck`), a repeated (sender, `id`), then rate limit (`BUSY`).
 - Every `Error{BUSY}` here carries a `retry_after` of at least 1 s, whole seconds

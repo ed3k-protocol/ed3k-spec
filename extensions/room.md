@@ -1,6 +1,6 @@
 # Extension: rooms (`room`)
 
-**Status:** draft 0.3 (2026-11-18: media, other small files, owner-set history, §2.6, §4.6; 2026-11-29: listed and recommended rooms, §5.1, §5.2; private chat invites, §2.7). Optional in wire version 1.
+**Status:** draft 0.3 (2026-11-18: media, other small files, owner-set history, §2.6, §4.6; 2026-11-29: listed and recommended rooms, §5.1, §5.2; private chat invites, §2.7; 2026-12-01: edits and retractions, §2.8). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.3 and §13, [`chat.md`](chat.md), [`pubsub.md`](pubsub.md) §2 and §5, [`live.md`](live.md) §10. § = this document unless a document is named.
 **Capability:** bit 19, `ROOM`. Message types 42, 43, 66 and 67. `ed3k:room` links. Room list file format (§5.1).
 **Required of every `ROUTER`:** nothing. Rooms use record kind `SUB` of [`pubsub.md`](pubsub.md) §5, which every `ROUTER` already stores.
@@ -161,6 +161,8 @@ message RoomInfo {
   uint32 keep_posts = 11;     // posts members keep (§4.3); 0 = 1,000
   bool   files = 12;          // other small files besides media allowed (§2.6); off = media only
   uint64 listed = 13;         // public room: may be listed until then (§5.1), Unix time in seconds; 0 = not listed
+  optional uint32 edit_secs = 14;     // own posts may be edited this long (§2.8); absent = 900, 0 = not
+  optional uint32 retract_secs = 15;  // ... retracted this long (§2.8); absent = 3,600, 0 = not
 }
 ```
 
@@ -305,6 +307,8 @@ message RoomText {
   bytes  reply_to = 2;        // 16 B id of the post this one answers; absent = none
   RoomMedia media = 3;        // a file shown or offered with the post (§2.6); absent = none
   bytes  invite = 4;          // 384 B, an invite to a private chat for one member (§2.7); absent = none
+  bytes  edits = 5;           // 16 B id of the author's own post this one changes (§2.8); absent = none
+  bool   retract = 6;         // with `edits`: that post is taken back, not changed
 }
 ```
 
@@ -430,6 +434,32 @@ invite   = e(32) ‖ ChaCha20-Poly1305(kw, nonce = 12 zero bytes, plain)      RF
 - Inviting again (lost, not answered) names the same room. Inviter's client SHOULD send ≤ 1 invite per
   member and 10 min *(initial)*. Posts count in the author rate (§4.4).
 - Dropping `invites` ends new invites only; rooms made stay until left.
+
+### 2.8 Edit and retract
+
+An author MAY change the text of its own post, or take it back, with a further post naming it in `edits`
+(the **target**). Post in every other way: signed, sealed, kept, passed on, rated, counted as any.
+
+- **Counts** when reader holds the target, both have one author, neither carries an `invite` of 384 B, target
+  has no valid-length `edits` itself, and `sent` is 0 to `edit_secs` (with `retract`: `retract_secs`) after
+  the target's, by the room info held. No room info, or absent → 900 and 3,600, the suggested values. Owner
+  MAY set others; at 0 none counts.
+- **Checked when used, never as content**: any other length of `edits`, and `retract` without `edits`, is
+  ignored. **Target not held** (not arrived, or left history first): not shown, `media` neither fetched nor
+  served (§4.6); judged again once target arrives. Target held but it doesn't count: shown as any post.
+- One that counts isn't shown itself. Target shows `text` of the one with latest `sent` (equal: higher post
+  id), marked edited; its `sent`, place, `reply_to` and `media` stay. `reply_to` and `media` of an edit aren't used.
+- **A retraction that counts is final**: target shows as taken back, whatever edits come. Its `media` is
+  neither shown, fetched nor served (§4.6).
+- Client signs it with the target's member key, never another: that would link both. Key gone → no edit.
+- A moderator's client SHOULD show posts not shown by this section as a count per author, with invites (§2.7).
+- Once it counted, a reader MAY let it count for good: owner shortening a window needn't bring text back.
+- `text` stays required (§2.5), for clients predating this, which show a further post: an edit carries the
+  whole new text, ≤ 4,096 B, one post; a retraction a fixed line such as "Message deleted".
+- **Hides, doesn't erase.** Nodes keep and pass on both posts as they arrived, in a room with a secret also ones that can't
+  read them; a modified client shows the first text. Client tells its user so before the first retraction.
+- `sent` is the author's claim: an author writing it back changes a post as long as history takes it (§4.3).
+  Arrival can't decide: posts arrive late honestly (§4.4). Client MAY mark an edit that arrived long after its `sent`.
 
 ---
 
@@ -787,7 +817,7 @@ file stream of [`Protocol.md`](../Protocol.md) §12, on the connection of the ro
   that room with, on that exchange's connection. Never through Kad sources or a stranger: the
   author doesn't learn who reads, and room media stays inside room.
 - **Uploader serves** a `FileRequest` with `room` when: requester is its neighbour of that room on
-  this connection; it holds a post of that room whose `media` names `root`, valid by §2.6;
+  this connection; it holds a post of that room whose `media` names `root`, valid by §2.6, itself shown by §2.8;
   `size` ≤ the room's `media_max`; it holds the whole file **as media of that room** (fetched for a post of it, or
   posted there by its user), of exactly that `size`. Otherwise `Error{NOT_FOUND}`, also
   for a node in no such room: says nothing of other files. A shared file, or media of another room, isn't
@@ -957,6 +987,8 @@ Request and answer ([`Protocol.md`](../Protocol.md) §5.2) between friends ([`fr
 | **Flood the listing** with many rooms | Keys cost nothing: signatures don't stop it. Keyword limits per publisher key and site ([`Protocol.md`](../Protocol.md) §10.8); friends' recommendations (§5.2); filter lists on the publisher |
 | **Invite spam** (§2.7) | `invites` off by default; one open invite per author, 16 in all; mute; author rate; moderators ban. New member keys cost nothing: a flooded user turns `invites` off |
 | **Flood the history with hidden invite posts** | Moderators see a count per author (§2.7); author rate; moderators ban |
+| **Change an old post** by a back-dated edit (§2.8) | Ends with history; shown as edited; only the author's own posts; both posts held as signed |
+| **Change or take back another's post** | Same author required (§2.8) |
 | **Copy or replay an invite** | Author and room are in `kw`; post id known, `sent` ≤ 24 h, a declined room isn't asked about again |
 | **Invite to learn a node's address** | Accepting shows it, as any room does its neighbours; user is told; anonymous key for those who hide |
 | **Two moderators start a generation at once** | Every node takes the same one; if it wraps a key one of them banned, that one starts another (§3.2) |
@@ -1026,6 +1058,8 @@ Protocol doesn't limit room size, except admits of 1,024 keys in a closed room (
 | **A chat request naming the node** | chat as it is | ties member key to node for good; only while both are online |
 | **Invite naming its recipient** | others needn't try their key | room sees who talks to whom |
 | **A body of its own for invites** | no `text` line at old clients | a new `RoomBody` field is a content fault at older nodes: neighbour refused for 24 h |
+| **A body of its own for edits** | no further post at old clients | as for invites |
+| **Nodes dropping a retracted post** | frees history | a sealed retraction is unreadable to nodes lacking the key; post id forgotten → post comes back by a neighbour |
 | **Listing all rooms under one target** | a full list in one lookup | hot spot, flood target ([`live.md`](live.md) §11) |
 | **A Kad record per friend holding its rooms** | found while the friend is offline | record size; a store per friend and 4 h; the friend is reached for chat anyway |
 | **Rate limits by proof of work** on new member keys | flooding costs something | honest low-power members pay too; moderation cheaper |
@@ -1039,7 +1073,7 @@ Protocol doesn't limit room size, except admits of 1,024 keys in a closed room (
   ([`live.md`](live.md) §12).
 - **All listed rooms without a word**: index nodes ([`live.md`](live.md) §11 option 3).
 - **Paid rooms**, a fourth scope kind in [`subscription.md`](subscription.md) §2.
-- Editing or retracting one's own post; a moderator removing one post rather than an author.
+- A moderator removing one post rather than an author.
 - Closed room larger than 1,024 members.
 - A generation needs a moderator online (§3.2). Whether any member may start one when moderators
   are away long.

@@ -1,6 +1,6 @@
 # Extension: credits (`credit`)
 
-**Status:** draft 0.3 (2026-11-29). Implemented in part (packmule: receipts, bids, holds, relay, stake; 2026-11). Optional in wire version 1. **Ledger contract ([`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol)) compiles with solc 0.8.37 and passes unit, fuzz and invariant tests ([`tests/contracts`](../tests/contracts/README.md), 2026-10-18). Stake token of §6.7 ([`contracts/StakeToken.sol`](../contracts/StakeToken.sol)) and the ledger's burn pass their own unit, fuzz and invariant tests (2026-10-27). Neither audited; numbers not simulated against an attack model; no chain deployed. Licenses, conversion cap and gas grant (§6.6–§6.8) in the contract, unit- and fuzz-tested (`tests/contracts/test/License.t.sol`, 2026-11-29).**
+**Status:** draft 0.3 (2026-11-29; 2026-12-01: settle waits, §6.2). Implemented in part (packmule: receipts, bids, holds, relay, stake; 2026-11). Optional in wire version 1. **Ledger contract ([`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol)) compiles with solc 0.8.37 and passes unit, fuzz and invariant tests ([`tests/contracts`](../tests/contracts/README.md), 2026-10-18). Stake token of §6.7 ([`contracts/StakeToken.sol`](../contracts/StakeToken.sol)) and the ledger's burn pass their own unit, fuzz and invariant tests (2026-10-27). Neither audited; numbers not simulated against an attack model; chain of the public network deployed (§7.1). Licenses, conversion cap and gas grant (§6.6–§6.8) in the contract, unit- and fuzz-tested (`tests/contracts/test/License.t.sol`, 2026-11-29).**
 **Extends:** [`Protocol.md`](../Protocol.md) §2, §5.1, §12.1 and §12.5. § = this document unless a document is named.
 **Capability:** bit 16, `CREDIT`. Message types 35 to 37. One field in `FileRequest`, one in `FileStatus`.
 **Needs:** JSON-RPC access to a credit-ledger node (§7). The ledger is its own chain, outside ed3k.
@@ -643,7 +643,8 @@ Then, in order:
 - A holder MUST settle a receipt whose `spent` grew, and do so **before the `until` of the
   hold** it read for that turn (§5.2). After `until` the issuer can move the credits away.
 - A holder MUST settle its other receipts **at least every 48 h** while it has new ones, at a
-  random time, not right after a transfer (§9). The 7 days are what the contract takes.
+  random time, not right after a transfer (§9), drawn anew for each settlement, also after a restart. A holder
+  whose address the ledger doesn't know yet MAY draw its first from 1 to 3 h *(initial)* (gas grant, §6.6). The 7 days are what the contract takes.
 - A holder settling a payment late cannot brand the issuer `overdrawn` (§6.4) for a balance
   decayed since signing: step 1 flags only while the receipt is at most 1 day old.
 

@@ -2294,8 +2294,9 @@ uploader answers `Error{DENIED}`, closes the file stream. Queue entry kept 30 mi
   `DENIED`.
 - A block of a piece uploader doesn't hold isn't sent; it sends a `FileStatus` with its
   `have` at once, outside the 1 per 5 min limit (§12.5), and the range is no longer
-  outstanding. An uploader unable to read a block of a piece its `have` holds first clears that
-  piece from `have`, then does the same; an unchanged `have` would leave the range outstanding.
+  outstanding. An uploader unable to read a block of a piece its `have` holds, or not within 45 s *(initial)*
+  (hung disk), first clears that piece from `have`, then does the same; an unchanged `have` would leave the
+  range outstanding. Set again once readable.
 - **When a slot is taken away** (`FileStatus` with `rank` above 0), all outstanding ranges are
   void on both sides. That `FileStatus` MUST carry `recheck`. Uploader finishes at most the
   `Block` it is sending; frames don't interleave on an exchange (§5.1), so that `Block` arrives
@@ -2563,6 +2564,7 @@ kept 30 min *(initial)* for downloader to come back, then removed.
   exchange ending unanswered while such a stream is open is read so, not as a failed offer.
 - Uploader waits 30 s *(initial)* from the start of the dial; then the slot goes to the next
   downloader.
+- No `SlotOffer` SHOULD go to an entry whose file has no readable piece (§12.2) for now: next entry first.
 - An unreachable downloader keeps its position and is offered the next free slot. After a
   second failure it gets no further offers.
 - In both cases the entry stays until its normal end, 30 min after the come-back time it was told. An entry told to stay connected (`recheck` = 0) has no such time; it ends
@@ -2583,6 +2585,12 @@ kept 30 min *(initial)* for downloader to come back, then removed.
   waiting.
 - A slot with no outstanding range for 30 s *(initial)* is taken away. In a priority turn the 30 s don't run while
   uploader owes a `due` ([`extensions/credit.md`](extensions/credit.md) §5.2).
+- Ranges outstanding and no byte of a `Block` arriving for 60 s *(initial)*, time held back by downloader's own
+  limit not counted: downloader SHOULD close the stream and ask other sources for the ranges; a
+  living connection (§4.1), `FileStatus` or hashes are no progress. It MAY open a new stream within the hold
+  below; else entry kept 30 min, as after a lost connection. Same for short and media slots, w/o hold or entry. In a turn with a `price`
+  ([`extensions/credit.md`](extensions/credit.md) §5.2; legal payment waits add up to 10 min) or on a
+  hoster proxy stream 15 min *(initial)*; after 60 s downloader MAY ask the ranges elsewhere too, stream kept.
 - A slot outlives its stream only by a hold: when downloader closes or resets the stream
   holding its slot, or uploader answers the `FileRequest` on a `SlotOffer` exchange with
   `NOT_FOUND`, uploader holds the slot 30 s *(initial)* for a new file stream, then takes it
@@ -3009,6 +3017,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Slot: data per turn, shortest turn (whichever ends later), longest turn | 16 MiB, 1 min, 1 h |
 | Slot: rate aimed at per slot; time of one turn then | 9 KiB/s to 5 MiB/s; 1–30 min |
 | Slot: held without stream (old stream closed, or `NOT_FOUND`), taken away when no range is outstanding for | 30 s, 30 s |
+| Slot: stream closed by downloader when ranges are outstanding and nothing arrives for; in a priority turn | 60 s; 5 min |
 | Later `FileRequest` for sources answered max; sources per `FileStatus` max | 1 per 10 min; 50 |
 | New connections accepted per minute: per node ID, per host address | 10, 30 |
 | Open connections with peers at one host address / in one site, max | 64 / 256 |
@@ -3032,6 +3041,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Rooms: neighbours aimed at / kept, rooms per node, bad neighbour refused for, item awaiting its room info (time, items per room); member proof clock tolerance; `SUB` target of private room changes every, neighbour hours searched in first / last; first answers per node ID and room, per host address, in; `peers` per exchange | 3 / 2–4, 16, 24 h, 60 s, 64; 10 min; 1 h, 10 min / 10 min; 3, 64 MiB, 10 min; 32 |
 | Rooms, listed: `listed` ahead of `issued` max; entries, size of a room list max; `RoomListQuery` answered per peer, asked again by client | 30 days; 32, 256 KiB; 1 per 10 s, 5 min |
 | Rooms, invites: `sent` at most old when taken; open per author, in all; asked again for one member by an inviter after; declined rooms remembered | 24 h; 1, 16; 10 min; 256 |
+| Rooms and chat, edits: own post or message edited within, retracted within (room: suggested, owner's choice) | 15 min, 1 h |
 | Rooms, generations: started again after (with posts), post of older one dropped after, `KeyDrop`s held (per further 24 h of history window), wraps per `KeyDrop`; post awaiting its `KeyDrop` (time, posts per room); moderator starts new generation once current one has `KeyDrop`s, waits before a late wrap / over another's banned key, generations over banned keys per signer of the wraps; key forgotten after later generation (no post held / at latest) | 24 h, 2 min, 64 (+4), 1,032; 60 s, 64; 32, 0–30 s / 10–60 s, 1 per 10 min; 1 h / history window + 24 h |
 | HTTP sources: per `FileStatus`, per source record, per Kad answer; results until source is dropped; redirects followed; sealed source's `expires` ahead min | 8, 3, 16; 3; 3; 120 s |
 | HTTP sources: live sealed sources before no further chunk is published; failed or pending fetches per hour, per host / site / block, counted per file and, over all files, per namer of URL; over all files and namers together, per host; host is exempt over all files after verified block for | 2; 2 / 4 / 8; 8; 1 h |

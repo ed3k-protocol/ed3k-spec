@@ -357,6 +357,8 @@ message Chat {                // type 16
   string  text = 1;           // at most 4,096 bytes in UTF-8                  chat.md §1
   fixed64 id = 2;             // random per message, the same again when it is repeated: a replay id, not a request id
   string  subject = 3;        // optional, at most 64 B: thread, e.g. market order id in lower-case hex   chat.md §1
+  fixed64 edits = 4;          // `id` of my earlier message this one changes; 0 = none   chat.md §2
+  bool   retract = 5;         // with `edits`: that message is taken back
 }
 
 message ChatAck {             // type 18
@@ -834,6 +836,8 @@ message RoomInfo {
   uint32 keep_posts = 11;     // posts kept, read as 1,000 to 10,000; 0 = 1,000
   bool   files = 12;          // other small files allowed with media_max; off = media only   room.md §2.6
   uint64 listed = 13;         // public room: may be listed until then, read as at most issued + 30 days; 0 = not listed   room.md §5.1
+  optional uint32 edit_secs = 14;     // own posts edited within; absent = 900, 0 = not   room.md §2.8
+  optional uint32 retract_secs = 15;  // ... retracted within; absent = 3,600, 0 = not
 }
 
 message Admit {
@@ -870,6 +874,8 @@ message RoomText {
   bytes  reply_to = 2;        // 16 B post id; absent = none
   RoomMedia media = 3;        // a file: media or, with RoomInfo.files, another small file   room.md §2.6; absent = none
   bytes  invite = 4;          // 384 B: e(32) ‖ ChaCha20-Poly1305(kw, 0, len(2) ‖ RoomInvite ‖ zeros)   room.md §2.7; absent = none
+  bytes  edits = 5;           // 16 B id of the author's own post this one changes; checked when used   room.md §2.8; absent = none
+  bool   retract = 6;         // with `edits`: that post is taken back
 }
 message RoomInvite {          // sealed in RoomText.invite                     room.md §2.7
   bytes key = 1;              // 32 B room key of the private room
