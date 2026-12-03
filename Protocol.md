@@ -1043,6 +1043,12 @@ sites agreeing on one false port, and two suffice against 3 honest ones (true en
 the lead). An address has the lead by the same rule, counting reports
 naming it whatever their port.
 
+**Address moved.** When the 3 *(initial)* newest counted reports name one endpoint other than the one
+adopted last (also if none is adopted now), older reports naming other endpoints stop counting: the
+new endpoint has the lead at once. Tie at the third report: all reports of that time count as newest.
+A change from the endpoint adopted last to another, also through a time without one, is an observed
+endpoint change (below, §10.2).
+
 While no endpoint has the lead, a node adopts its own socket's address and port where no NAT can
 be in front: if address acceptable (§8.2 (7)) and operator declared node open in that family
 (below), or a private address in a named network (§6.3), where no report counts. Else a
@@ -1187,7 +1193,8 @@ says.
   once an index node offers one. A relay can't widen the idle timeout after the handshake (QUIC
   takes the smaller value of both sides), so there is no per-reservation interval.
 - Lost relay replaced at once; new list goes out with each record's next refresh. Only when a
-  published list has no working relay left does the leaf republish its `Peer` records at once.
+  published list has no working relay left does the leaf republish its `Peer` records at once
+  (§10.4 "Own address changed").
 
 **Capacity.** Leaf: reservations at ≥ 2 relays; relay: many leaves. A `ROUTER` MUST be able to
 serve at least 1 leaf and SHOULD be able to serve at least 8 *(initial)* at once, one reservation
@@ -1695,6 +1702,8 @@ Rules:
   names, hashes and addresses, never content, but its operator may still not want to, or may not
   be allowed to, index some of them. K = 10 nodes share a target, so a few declining nodes cost
   redundancy, not findability. Index node: §11.
+- **Restart.** A storing node SHOULD keep the records it holds over a restart, each until its own
+  end.
 - **The requester follows closer nodes.** Whenever an answer has contacts closer than the answerer,
   the requester MUST continue to them, whether or not it said `responsible`. Only the closest
   verified nodes hold the payload; a farther node's answer is a waypoint.
@@ -1843,11 +1852,15 @@ and §2.3. A lookup that can't reach R nodes within those limits ends with fewer
 
 - **Deadline.** Each target is stored again at most 4 h *(initial)* after its last successful
   store, so every record is renewed before its 5 h end. Store succeeded when 4 nodes answered
-  `STORED`, or the others `REJECTED` or `OLDER`, or its own lookup ended; a target held back
-  only by `BUSY` has not. Lookups spread evenly over the 4 h: no burst. Batching is an
+  `STORED`, or the others `REJECTED` or `OLDER`, or its own lookup ended with an answer; a target
+  held back only by `BUSY` has not, nor one no node answered (tried again after 10 min *(initial)*). Lookups spread evenly over the 4 h: no burst. Batching is an
   optimisation: a target a batch stored has been stored; no deadline is passed to wait for a
   batch.
 - A new file is stored at once, out of turn; its deadline runs from that store.
+- **Own address changed.** When the own `Peer` changes (an adopted endpoint, §9.2; a family's
+  published relays all gone, §9.4), a node MUST store all its source records again at once, not at
+  their deadlines, at most once per 10 min *(initial)*; batches as above, a target stored less than
+  2 h ago included.
 - Lookups per 4 h then bounded by network size, not file count. Estimate, IPFS comparison
   (method's origin):
   [`docs/ipfs-freenet-comparison.md`](docs/ipfs-freenet-comparison.md) §2.1.
@@ -2073,7 +2086,8 @@ nodes. Version 1 bounds that:
 - Store outcome judged over closest-set members (§10.4) that said `responsible`, ignoring those
   answering `BUSY` or `DECLINED`, and over further nodes of **Declined stores** (§10.4). Stored if
   one answered `STORED`, else refused. A node that declined is offered the record again at the
-  next refresh at the earliest.
+  next refresh at the earliest. No node answered: neither stored nor refused, offered again after
+  10 min *(initial)*.
 
 **Searcher**
 
@@ -2957,7 +2971,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Compression threshold | 64 B |
 | Maximum frame body **(wire)** | 1 MiB |
 | Padding of unsplit Initial, max **(wire)** | 19 B |
-| Address reports: needed for lead (of endpoint or address), counted for, lead over any other endpoint or address | 3, 60 min, 2 to 1 |
+| Address reports: needed for lead (of endpoint or address), counted for, lead over any other endpoint or address; newest that move the adopted endpoint | 3, 60 min, 2 to 1; 3 |
 | Unasked connections that show `open`: number, from hosts not sent to for, within | 2 from different sites, 60 min, 60 min |
 | Reach tests whose `PROBE`s show `open`: number, within | 2 asked of different sites, 60 min |
 | Reach tests: per asker address at A, per target address at B, further probers A tries; A's wait for each B, asker's wait for A; `PROBE` awaited after answer, without answer | 1 per minute, 2 per minute, 2; 3 s, 10 s; 5 s, 10 s |
@@ -2980,7 +2994,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Kad, own network down: offline after no connection or datagram for, with failed dials or requests to different sites at least; maintenance after offline, address change or sleep spread over; timer late by that shows sleep | 2 min, 4; 5 min; 2 min |
 | Kad: time for one node to answer, longest lookup | 5 s, 60 s |
 | Kad: records in one `Store` max; terms in `all`, `none` and `exts` of `Query` together max | 256; 64 |
-| Source records: targets in `also`, max per request and per batch; target stored less long ago rides along in no batch; longest time from last successful store to the next; `STORED` answers below which a target gets its own lookup | 256; 2 h; 4 h; 4 |
+| Source records: targets in `also`, max per request and per batch; target stored less long ago rides along in no batch; longest time from last successful store to the next; `STORED` answers below which a target gets its own lookup; store no node answered tried again after; all stored again after own `Peer` changed at most once per | 256; 2 h; 4 h; 4; 10 min; 10 min |
 | Declined stores: `STORED` answers below which further nodes are asked; further nodes max | 4; 4 |
 | Diversity, per host / site / block: bucket, answer | 1 / 2 / 4 |
 | Diversity, per host / site / block: lookup, counted over its closest set | 1 / 2 / half of R (2 for a search, 4 for a store) |
