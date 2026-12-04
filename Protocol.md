@@ -69,7 +69,7 @@ alternatives.
 | D6 | eD2K peers learn of ed3k support from a user hash derived from the node ID | §14.2 |
 | D7 | zstd decompression required; senders compress only when it helps, messages and file blocks alike | §5.3, §12.3 |
 | D8 | Files identified by BLAKE3 root; eD2K hash is an alias, droppable later | §7 |
-| D9 | Kad runs over QUIC in version 1; sessionless datagram binding reserved | §10.6 |
+| D9 | QUIC is the only transfer layer, Kad included; sessionless datagram binding discarded | §10.6 |
 | D10 | Relays forward rendezvous signalling only, never file data | §9.4 |
 | D11 | A server is an ordinary ed3k node with INDEX capability; no separate server message set | §11 |
 | D12 | Keyword and note records signed by publisher; source records not, proven by dialling | §10.3, §10.7 |
@@ -93,7 +93,7 @@ Every participant is a **node**, announcing what it does with capability bits in
 | 2 | `INDEX` | Index node ("server"): accepts and answers records for every target (§11) |
 | 3 | `BROWSE` | Ext.: answers `Browse` ([`extensions/browse.md`](extensions/browse.md)) |
 | 4 | `CHAT` | Ext.: accepts `Chat` ([`extensions/chat.md`](extensions/chat.md)) |
-| 5 | `KAD_DGRAM` | Reserved for sessionless Kad binding (§10.6). MUST be 0 in version 1 |
+| 5 | — | Free (was `KAD_DGRAM`, discarded, §10.6). Senders leave it 0; receivers ignore it |
 | 6 | `ED2K` | Also speaks eD2K (§14). Informational |
 | 7 | `PUZZLE` | Reserved for key puzzle (§6.3). MUST be 0 in version 1 |
 | 8 | `LEVELS` | Reserved for keyword levels and ranking on Kad (§10.8). MUST be 0 in version 1; levels at an index node need no bit (§11) |
@@ -152,7 +152,7 @@ Messages never refer to QUIC; they rely on a **transport contract** every bindin
 | T4 | **Exchanges.** Either side can open any number of independent, ordered, reliable, flow-controlled byte channels at negligible cost. An exchange has an initiator; each side can half-close it |
 | T5 | **Unlinkability to a protocol.** A passive observer not knowing the peer's node ID cannot classify traffic by fixed bytes, fixed sizes or a decryptable handshake. A binding whose transport lacks this MUST add obfuscation; one whose transport already hides itself MUST NOT add a second layer |
 
-Unreliable datagrams are not in the version 1 contract (see §10.6).
+Unreliable datagrams are not in the contract: QUIC is the only transfer layer (§10.6).
 
 **Why not gRPC or gRPC-Web over UDP.** Usual way to expose protobuf services, so considered.
 gRPC assumes HTTP: per call pseudo-headers, 5-byte message prefix, trailers block; over UDP it
@@ -395,8 +395,8 @@ Steps tried in order; a datagram failing one goes to the next. Each step unmasks
 3. Otherwise the datagram is not ed3k. Drop it, or hand it to another protocol sharing the socket
    (§14.1).
 
-A random datagram passes step 2 with probability 2⁻³² (2⁻³¹ with the Kad datagram binding,
-[`extensions/kad-datagram.md`](extensions/kad-datagram.md)).
+A random datagram passes step 2 with probability 2⁻³². Only `magic` version 1 exists; a datagram
+unmasking to another value is dropped (§10.6).
 
 A datagram from a connection's server arriving from an address unknown to the client matches no
 step and is dropped, as QUIC would (RFC 9000 §9): a connection's server side, also the NATed side
@@ -535,7 +535,7 @@ Types 1–63 keep the tag at one byte; 64 and up take two.
 | 45 | `NameAnswer` | answer | optional, §13.1 |
 | 46 | `Market` | request | optional, §13.1 |
 | 47 | `MarketAck` | answer | optional, §13.1 |
-| 48–63 | reserved | | §10.6 |
+| 48–63 | free (released, §10.6) | | |
 | 64 | `GwRequest` | thin client → gateway | optional, §13.1 |
 | 65 | `GwEvent` | gateway → thin client | optional, §13.1 |
 | 66 | `RoomListQuery` | request | optional, §13.1 |
@@ -678,7 +678,7 @@ message Hello {
   bytes  ep6 = 5;
   uint32 nat = 6;             // my class in the family of this connection: 0 unknown, 1 open, 2 cone, 3 symmetric (§9.2)
   string nick = 7;            // optional; at most 64 B
-  // 8 and 9 belong to extensions that are not part of version 1 (§10.6, §6.3); 11 is reserved (docs/transport-bindings.md)
+  // 8 is free (released, §10.6): receivers ignore it; 9 belongs to an extension not part of version 1 (§6.3); 11 is reserved (docs/transport-bindings.md)
   uint32 dict = 10;           // highest zstd dictionary ID held (§5.3); 0 or absent = none
 }
 ```
@@ -852,8 +852,8 @@ change).
 
 ### 6.4 The identity key in a key agreement
 
-Where a document uses a node's Ed25519 key for X25519 (finding a known node, anonymous paths, the
-datagram binding), the key is converted the standard way:
+Where a document uses a node's Ed25519 key for X25519 (finding a known node, anonymous paths), the
+key is converted the standard way:
 
 ```
 x_private = clamp( SHA-512(ed25519_seed)[0..32) )
@@ -1102,7 +1102,6 @@ message ReachTest {
   bytes  target_ep = 2;       // set when forwarded: endpoint to probe
   fixed64 nonce = 3;          // chosen by the asker; goes into the PROBE as 8 B, big-endian
   bool   ok = 4;              // answer: a prober was asked
-  uint32 tcp_port = 5;        // set by asker: TCP check of a service gate instead of a PROBE
 }
 ```
 
@@ -1138,10 +1137,6 @@ of a peer in another site. An `open` node stays so by §9.2.
 A limits these to 1 per asker address per minute *(initial)*; further → `Error{BUSY}` with
 `retry_after`. B limits to 2 per `target_ep` address per minute *(initial)*, whichever A asks:
 an asker's second test may reach the same B.
-
-**TCP check** (`tcp_port` set): B dials TCP to `target_ep`'s host at `tcp_port` and sends a preface
-instead of a `PROBE`; only between `SERVICE` nodes, evidence for an open service endpoint, never
-for `open` ([`extensions/service.md`](extensions/service.md) §5.5).
 
 B cannot check `target_ep` is the asker's; a false A can name any acceptable address. Accepted:
 a `PROBE` is small, never answered (§4.4), and the limit above bounds what one A causes.
@@ -1436,8 +1431,7 @@ Entry = one (node ID, endpoint) pair; a dual-stack node gives two entries at two
 family's buckets are by distance to the node's own routing ID of that family (§6.3); when that routing ID
 changes with an address change, the family's entries are re-bucketed under the new one. A node
 enters a family's table only if it set `ROUTER` and its `Hello` on a connection of that family
-says `nat = 1`. A contact learned otherwise, from a `KadAnswer` or a Kad datagram
-([`extensions/kad-datagram.md`](extensions/kad-datagram.md) §3.4), waits for such a `Hello`. A
+says `nat = 1`. A contact learned otherwise, from a `KadAnswer`, waits for such a `Hello`. A
 contact whose `Hello` on a later connection of that family no longer has `ROUTER` set and
 `nat = 1` is removed from that family's table.
 
@@ -1893,8 +1887,10 @@ and §2.3. A lookup that can't reach R nodes within those limits ends with fewer
   - `LIVE`, `SUB`, `FRIEND`, `PROXY`, `SVC`: as their extension says. `ANON`, `GATE`: not re-stored in
     this burst ([`extensions/hops.md`](extensions/hops.md) §4.3).
 - **Unreachable source.** A node holding no relay reservation (§9.4) whose every family is
-  proven closed stores no `SOURCE` record. Proven closed = not `open` and either `symmetric` (§9.2) or a
-  `ReachTest` there asked a prober and no `PROBE` came (§9.3). Its records would name only an
+  proven closed stores no `SOURCE` record, at an index node (§11) included, nor any other
+  record carrying its own `Peer`: `LIVE`, `SUB`, `FRIEND` records (not requests), `PROXY` and
+  `SVC` ads. Proven closed = not `open` and either `symmetric` (§9.2) or a `ReachTest` there
+  asked a prober and no `PROBE` came (§9.3). Its records would name only an
   endpoint no searcher can dial and no relay to punch through; each failed dial also counts
   against the address ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.5).
   - A family not proven closed (`unknown`, untested, test without prober) does not hold
@@ -1902,7 +1898,8 @@ and §2.3. A lookup that can't reach R nodes within those limits ends with fewer
     can pass.
   - Records already out are not withdrawn and not re-stored; they run out. Keyword records are
     stored as usual.
-  - Ends when a relay is held or a family is no longer proven closed: due targets go out at once.
+  - Ends when a relay is held or a family is no longer proven closed: due targets go out at once,
+    and so do the held records of the other kinds.
     A relay where there was none is also an own address change (above).
   - *(Informative)* eMule Kad does the same: a firewalled client with neither buddy, direct
     UDP callback nor IPv6 publishes no source.
@@ -1944,20 +1941,22 @@ mechanism instead of two, and of the verified addresses §6.3 needs. Minimum wal
 such a lookup has > M answers before the closest set completes. M costs a query only in a lookup
 that would otherwise end on its first R answers (its purpose) and on a network of few nodes.
 
-### 10.6 Reserved: sessionless Kad datagrams
+### 10.6 Discarded: sessionless Kad datagrams
 
-If live measurements show the cost above to be a problem, Kad requests can move to single
-sealed datagrams, as eMule Kad and Ethereum's discv5 do. Version 1 reserves:
+QUIC is the only transfer layer. Kad requests, reasks and every other message go over QUIC
+connections; no message travels in a sealed datagram outside one, as in eMule Kad or discv5. The
+cost of §10.5 is accepted. The draft [`extensions/kad-datagram.md`](extensions/kad-datagram.md)
+is discarded, and what was reserved for it is free for other use:
 
-- capability bit 5 (`KAD_DGRAM`)
+- capability bit 5 (was `KAD_DGRAM`)
 - message types 48–63
-- a second `magic` value for the datagram format of §4.3
-- field 8 of `Hello`
+- field 8 of `Hello` (was `dgram_cookie`)
+- `magic` values other than version 1 (§4.3)
 
-Such a binding must itself provide what QUIC provides here: proof of sender's key, proof of its
-address, replay safety. Carries the same `KadRequest` and `KadAnswer`, except a request with
-`store` isn't accepted by datagram and goes over QUIC. Specified as an extension in
-[`extensions/kad-datagram.md`](extensions/kad-datagram.md); not part of version 1.
+Lenient on the wire: a node built against the draft may still set bit 5 or send `Hello` field 8;
+receivers ignore both. A datagram unmasking to another `magic` is dropped like any stray one
+(§4.5). A future use of these numbers keeps that reading harmless: bit 5 and `Hello` field 8 are
+assigned last, and not as something a node set by mistake could trigger.
 
 ### 10.7 Signed records
 
@@ -2776,7 +2775,7 @@ separate program next to an ordinary node, no further role (§11).
 | Market | bit 21, `MARKET` | message types 46, 47; profile, listing and rating file formats; one `TopicType`; mail payload type | [`extensions/market.md`](extensions/market.md) |
 | Room gateway | bit 22, `GATEWAY` | message types 64, 65; field in `RoomItem`, `RoomJoin`, two in `RoomState` | [`extensions/gateway.md`](extensions/gateway.md) |
 | Hoster proxy | bit 23, `PROXY` | field in `FileRequest`, `FileStatus`, `Record`, `Store`, `KadAnswer`; record kind 17 | [`extensions/proxy.md`](extensions/proxy.md) |
-| Routed services | bit 24, `SERVICE` | message types 68, 69; field in `Record`, `Store`, `KadAnswer`; record kind 18; `ed3k:svc` links; `ReachTest.tcp_port` | [`extensions/service.md`](extensions/service.md) |
+| Routed services | bit 24, `SERVICE` | message types 68, 69; field in `Record`, `Store`, `KadAnswer`; record kind 18; `ed3k:svc` links | [`extensions/service.md`](extensions/service.md) |
 
 A node without the capability answers the message types with `Error{UNSUPPORTED}` (§5.2) and
 ignores the fields (§16); one exception (§10.3): a `ROUTER` stores, checks and returns records of
@@ -2995,9 +2994,9 @@ packets existing only as a second way to do the same thing.
 - [`proto/ed3k.proto`](proto/ed3k.proto) holds every message; an extension adds its fields and
   messages there, at the numbers its document names.
 
-Reserved for later: further signature algorithms and batch form (§10.7), key puzzle of §6.3, Kad
-datagram binding of §10.6, keyword levels and ranking (§10.8), data relay and symmetric-NAT probing
-(§9.4), dropping the eD2K alias (§7.4).
+Reserved for later: further signature algorithms and batch form (§10.7), key puzzle of §6.3,
+keyword levels and ranking (§10.8), data relay and symmetric-NAT probing (§9.4), dropping the eD2K
+alias (§7.4). Discarded: Kad datagram binding (§10.6).
 Hybrid post-quantum key exchange for the QUIC binding evaluated in
 [`docs/hybrid-key-exchange.md`](docs/hybrid-key-exchange.md); version 1 does not use it.
 
@@ -3141,11 +3140,12 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Market: profile / listing / rating file max, listings per order together, items per order, nodes per profile, sections per order / `FULFILL` of them, section max / `ORDER` max, `ORDER` time off the vendor's clock (online) / mail's `sent`, section time ahead, store unreachable before mail after, `Delivery.file` shared at most after `FULFILL` | 64 KiB / 256 KiB / 16 KiB, 512 KiB, 64, 8, 64 / 8, 56 KiB / 576 KiB, 1 h / 1 h, 1 h, 2 min, 9 days |
 | Links at hosters: per `FileStatus`, per source record, per Kad answer, per member of set; results until link is dropped; streams per hoster and account | 8, 3, 16, 4; 3; 1 |
 | Hoster proxy: share of `trafficMax` sold / reserve / day cap if unlimited, account read every, `PROXY` record lifetime, records per target (per host / site), Checks per buyer node ID / per `payer`, Check answered within, commits per `FileStatus`, pieces pinned for (`keep`), cache cap (LRU), free-disk floor, rootless single-proxy download max, samples per proxy, non-resumable file max (proxy's choice) / such turns at once / hold raised within or queued reserve lost / buyer takes less in that turn than, in, own Checks of mirrors apart ≤, `ALIAS` publisher sites for an independent root / mirror, tries per piece within, wait for a hoster stream, asked again after | 50 % / 0 / 40 GiB, 10 min, 24 h, 64 (4 / 8), 10 / 10 per h, 60 s, 64, 7 days, 50 GiB, 10 GiB, 4 GiB, 1 per 64 pieces (≥ 1), 4 GiB / 1 / 5 min / 4 MiB, 5 min, 24 h, 3, 3 in 2 min, 5 min, 10 min |
-| Routed services: `svc` length **(wire)**, shards per name **(wire)**, candidates sought, `SVC` record lifetime (`expires` max ahead), records per target (per host / site), backend health check every, wait for payment before `UNPAID` / in a row ending the session, calls granted max, consumer PING every, call deadline max, JSON-RPC batch entries max, settle at share of hold, `info` + `offer` / `pay_url` max, `Signed` ad max, gate idle close, TCP check connect+send / gate preface wait, open endpoint re-check every | 3–64 B, 8, 16, 5 h (6 h), 64 (4 / 8), 60 s, 30 s / 2, 32, 20 s, 10 min, 100, 75 %, 384 B / 256 B, 1 KiB, 60 s, 5 s / 2 s, 60 min |
+| Routed services: `svc` length **(wire)**, shards per name **(wire)**, candidates sought, `SVC` record lifetime (`expires` max ahead), records per target (per host / site), backend health check every, wait for payment before `UNPAID` / in a row ending the session, calls granted max, consumer PING every, call deadline max, JSON-RPC batch entries max, settle at share of hold, `info` + `offer` / `pay_url` max, `Signed` ad max | 3–64 B, 8, 16, 5 h (6 h), 64 (4 / 8), 60 s, 30 s / 2, 32, 20 s, 10 min, 100, 75 %, 384 B / 256 B, 1 KiB |
 | Credits: tranche, priority slots max, time for payment (from `FileStatus` with `price` or `due`), bid raise (a lower bid any time), ledger read valid for | 4 MiB, 2/3, 30 s, 1 per 10 min, 10 min |
 | Credits: void bids before priority is withheld (per node ID, per `payer`), counted for, withheld for | 2, 24 h, 24 h |
 | Credits: payments earning no reward sent: own ones for an uploader per, or from this part of its hold; for others per asker and day, in all; unsent for, turn ends | 1 h, half; 4, 32; 5 min |
 | Credits: bid ends turn that has more left than, rate measured over; uploader's share of payment (set by the operators) | 60 s, 10 s; 50 % |
+| Credits, settle w/o payment: pace normal / while own coin covers that many settlements / while that many credits pending; minimum receipt age; settle to spend: delay, at most | 24–48 h / 6–12 h (10) / 1–3 h (500); 30 min; 2–10 min, 1 per h |
 | Credits, ledger: grace (licensed), settled pair-day that counts as activity, decay, floor, burned on transfer, settle within (no payment / with payment) | 3 days (14 days), 64 MiB, 10 % per day, 10 credits, 10 %, 48 h / before the hold's `until` |
 | Credits: receipts / holds per `CreditRelay`, `floor` min, `tick`, gas reward (paid once per (issuer, holder, day) entry, to its first receipt that earns); holds ÷ 0.9 + uncovered payments of client max | 32 / 8, 2,000,000 µ per MiB (proxy turn 3,000,000), 10,000 µ per MiB, 150,000 wei (set by the operators); 80 % of the balance |
 | Credits, ledger: receipt age at settlement, hold for bid, `kib` per receipt, minted per issuer and 7 days, minted per issuer and holder and 7 days, maturity (age, contribution, issuers) | 7 days, 6 h, 50 GiB, 100 GiB, 10 GiB, 30 days / 1 GiB / 3 |
@@ -3160,9 +3160,8 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Paid subscriptions, seasons: chain steps per message max, chain `base` ahead of clock max, planned season's chain accepted before epoch before its `base` max; node whose key failed not used for | 2^20, 1 h (plus 1 epoch), 1 h; 24 h |
 | Paid subscriptions, purchase: poll `pass_url` every / for, renewal polled in last / every | 15 s / 30 min, 48 h / 6 h |
 | Flood protection: Retry token, return token valid for; per second: handshakes without token per host / site / block (Retry above), Retry packets per host (dropped above) | 10 s, 24 h; 4 / 16 / 64, 4 |
-| Flood protection: validated handshakes per minute per host / site / block while guarded; Kad datagrams per second: `CHALLENGE`s per host, key derivations per host / site / block | 30 / 120 / 480; 4, 8 / 32 / 128 |
+| Flood protection: validated handshakes per minute per host / site / block while guarded | 30 / 120 / 480 |
 | Keyword levels (reserved on Kad, version 1 at index node): records per entry, site count saturates at, candidate files per target, leaving entries per target | 3, 255, S/4, S/4 |
-| Kad datagrams (reserved): `INIT` min, cookie secret replaced every, request timer, `CHALLENGE`s per second per host, key derivations per second per host, `REQUEST`s per second per host / site / block (host, site and block of [`extensions/ip-diversity.md`](extensions/ip-diversity.md) §1; private address in named network exempt), exchanges outstanding (total / per responder), `INIT` fallback to QUIC after | 70 B, 1 h, 1 s, 4, 8, 16 / 64 / 256, 16 / 2, 300 ms |
 | Key puzzle (reserved): leading zero bits, memory, epoch, dialled-in contacts verified per host group (whatever the result), verification queue max; another `puzzle` value of one node ID, family and site rechecked max | 13, 64 MiB, 30 days, 1 per hour, 64; 1 per hour |
 
 

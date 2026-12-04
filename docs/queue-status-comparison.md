@@ -77,9 +77,8 @@ comes back early only when its address or relays change.
   eMule's rule of one requested file per uploader.
 - **Removing a downloader after one failed slot offer.** Hole punching fails often enough that
   firewalled downloaders would lose their place regularly.
-- **A reask over sessionless datagrams**, in the manner of the Kad datagram binding
-  ([`kad-datagram.md`](../extensions/kad-datagram.md)). It would bring a poll close to eMule's
-  100 B. Not in version 1; it could be added later as a further binding for this one exchange.
+- **A reask over sessionless datagrams**, as eMule's UDP reask. Would bring a poll close to
+  eMule's 100 B. Discarded: QUIC is the only transfer layer (`Protocol.md` §10.6).
 
 ## 5. Open points
 

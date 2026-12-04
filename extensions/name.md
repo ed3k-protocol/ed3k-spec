@@ -703,7 +703,7 @@ the user said yes.
 - **Fields.** Each field is a file of the part: a file field at `<field name>/<filename>` (field
   name empty: `<filename>`), a text field at `<field name>`, its value as UTF-8. Paths follow
   `file-set.md` §2.2, else 400. Field `_next` (not a file) = path on this set the answer sends the
-  browser to. Body larger than the author's limits (§3.5 step 4 there) or than 64 MiB → 413.
+  browser to. Body larger than the author's limits ([`multi-author-set.md`](multi-author-set.md) §3.5 step 4) or than 64 MiB → 413.
 - **New version.** Files posted are added to the author's part as held (its last version shown or
   published here), a posted path replacing the file there; `seq` + 1. Over the limits → 413. Files
   are removed in the client only.

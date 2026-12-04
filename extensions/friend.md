@@ -189,9 +189,8 @@ record and request share one wire length:
   request from record: request starts with an X25519 public value, record with random bytes. Returns a target's records without saying who stored them.
 - `FRIEND` search returns the target's records in `friends`, at most 32 *(initial)*, in source
   paging order ([`Protocol.md`](../Protocol.md) §10.3, **Paging**): by
-  `H("ed3k v1 page", secret ‖ node ID)` of the publisher. Of a `Query` only `offset` read. Over
-  QUIC the 32 always fit, `more` not set; a binding that cuts the answer
-  ([`kad-datagram.md`](kad-datagram.md) §4.1) sets `more`, `offset` pages on.
+  `H("ed3k v1 page", secret ‖ node ID)` of the publisher. Of a `Query` only `offset` read. The 32
+  always fit a QUIC answer, `more` not set.
 
 **Node wanting to be found**
 

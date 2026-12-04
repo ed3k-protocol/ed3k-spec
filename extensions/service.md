@@ -1,7 +1,7 @@
 # Extension: routed services (`service`)
 
-**Status:** draft 0.3 (2026-12-04). Registered in `Protocol.md`; not implemented. Optional in wire version 1.
-**Extends:** [`Protocol.md`](../Protocol.md) §4.1, §5.1, §5.2, §9.3, §10.1, §10.3, §10.7, §11, §13.1, §13.2; [`credit.md`](credit.md) §3.1, §3.2, §4.1, §5.1, §5.2. § = this document unless a document is named.
+**Status:** draft 0.4 (2026-12-04). Registered in `Protocol.md`; not implemented. Optional in wire version 1.
+**Extends:** [`Protocol.md`](../Protocol.md) §4.1, §5.1, §5.2, §10.1, §10.3, §10.7, §11, §13.1, §13.2; [`credit.md`](credit.md) §3.1, §3.2, §4.1, §5.1, §5.2. § = this document unless a document is named.
 **Uses:** [`proxy.md`](proxy.md) §9 (record rules), [`gateway.md`](gateway.md) §1.1 (puzzle), [`subscription.md`](subscription.md) §3, §9 (sale URL, voucher), [`hops.md`](hops.md) §3, §4.3, [`friend.md`](friend.md), [`ip-diversity.md`](ip-diversity.md) §1, §2.4.
 **Capability:** bit 24, `SERVICE`. Message types 68 `SvcRequest`, 69 `SvcEvent` (two-byte tags). Record kind 18 `SVC`; one field each in `Record`, `Store`, `KadAnswer`; `ed3k:svc` links.
 **Needs:** nothing for free services and prepaid balances; `CREDIT` on both sides for payment in credits.
@@ -12,15 +12,14 @@ A node on a home computer offers an **API of a local process** to others: a chai
 JSON-RPC, a captcha solver, a language model, anything reachable on the provider's machine over
 HTTP or TCP. ed3k gives a home machine what it lacks: reachability (hole punching,
 [`Protocol.md`](../Protocol.md) §9), discovery (Kad), payment (credits) and an authenticated,
-encrypted transport (QUIC). The consumer's node exposes the remote API on loopback, so the
-consuming app needs no change.
+encrypted transport (QUIC).
 
-- **Two ways in**, provider picks per service:
-  - **Tunnel** (§3): calls over the nodes' QUIC connection; no port opened, NAT punched.
-  - **Open endpoint** (§3.4): operator forwards a TCP port to the node's **gate**; the node
-    confirms it from outside, as an eD2K firewall check, before publishing it (§5.5). Any client
-    of the API's own protocol then calls it directly, ed3k or not.
-- **The backend is never exposed.** Both ways end in the provider's node, which forwards only
+- **One way in: QUIC.** Calls travel over the nodes' QUIC connection (§3); no port opened, NAT
+  punched. No remote TCP port: discarded (§3.4).
+- **TCP compatibility on the consumer's own node:** optionally (up to the implementer) a
+  localhost API server (§6) speaks the API's own protocol, so the consuming app needs no change,
+  just a local URL or `host:port`.
+- **The backend is never exposed.** Calls end in the provider's node, which forwards only
   configured services and allow-listed calls to a configured local endpoint (§7).
 - **Discovery by service name** in Kad, ads bound to the publisher's address like `PROXY` (§5).
 - **Prepaid only** (§4.2): in **credits** through the receipts of [`credit.md`](credit.md)
@@ -31,10 +30,9 @@ consuming app needs no change.
   history and may ask two (§8).
 
 Terms: **provider** = node offering a service; **consumer** = node using it; **backend** = the
-local process behind the provider; **bridge** = consumer's loopback listener (§6); **gate** =
-provider node's TCP listener for an open endpoint (§3.4); **svc** = service
-name (§1); **unit** = what a service charges for (§4.1); **call** = one request/answer to the
-backend; **paid stream** = a priority file turn ([`credit.md`](credit.md) §5) or a paid session
+local process behind the provider; **bridge** = consumer node's optional localhost API server
+(§6); **svc** = service name (§1); **unit** = what a service charges for (§4.1); **call** = one
+request/answer to the backend; **paid stream** = a priority file turn ([`credit.md`](credit.md) §5) or a paid session
 (§4.3) of one payer at one provider.
 
 ---
@@ -65,7 +63,7 @@ kept in a catalogue the client ships (open list, §11):
 ## 2. Overview
 
 ```
- App ──HTTP──▶ Bridge (consumer node C)               Provider node P              Backend
+ App ──HTTP──▶ Bridge §6 (consumer node C)            Provider node P              Backend
               ──────────────────────                 ───────────────              ───────
               Kad lookup SVC, target(svc, shard) ──▶ (ad + address, §5)
               dial P (direct or punched, Protocol.md §9.5)
@@ -80,9 +78,6 @@ kept in a catalogue the client ships (open list, §11):
                                                                         ◀── answer
                    ◀── SvcEvent{result: status, body, units}
  App ◀──HTTP── answer
-
-Open endpoint (§3.4), port checked by ReachTest{tcp_port} (§5.5):
- Any app ──HTTPS, Bearer open key──▶ host:open4 = router forward ─▶ gate of P ─▶ guard ─▶ Backend
 ```
 
 ---
@@ -165,7 +160,6 @@ message SvcState {            // first one of a session complete; later ones: ab
   optional uint32 paused = 7; // seconds until the service takes calls again; 0 = running
   optional uint64 balance = 8;    // pay = BALANCE: units left, after the calls in flight (§4.4)
   optional uint32 puzzle_bits = 9;  // free use: puzzle asked (§4.5); 0 = none
-  bytes  open_key = 10;       // pay = BALANCE, ad with an open endpoint: 16 B key of this balance (§3.4); empty = none
 }
 
 message SvcResult {
@@ -187,36 +181,18 @@ unreachable, §5.3), `QUOTA` (free units or daily budget spent). A session refus
 `Error{NOT_FOUND}` (no such `svc` here), `Error{DENIED}` or `Error{BUSY}` (with `retry_after`)
 and the exchange closes. `Error{UNSUPPORTED}` keeps its meaning: no `SERVICE` here.
 
-### 3.4 Open endpoint
+### 3.4 Remote TCP port: discarded
 
-A service MAY also be served on a TCP port of the provider's public address, for apps that speak
-the API's protocol but no ed3k (a captcha client with an API key, a wallet with an RPC URL).
-
-- **Gate, never backend.** The port is forwarded (operator, or the node by PCP / NAT-PMP / UPnP
-  IGD; IPv6: firewall pinhole, [`Protocol.md`](../Protocol.md) §9.1) to the node's gate, never to
-  the backend: only so the check of §5.5 ties the port to the node and the guard (§7) holds. A
-  backend port forwarded by the operator is not this extension's and is never published.
-- **Address.** Host = the provider's observed address in that family ([`Protocol.md`](../Protocol.md)
-  §9.2), the one its ad's `source` carries (§5.1); port = `open4` / `open6` of the ad. No other host.
-- **Protocol:** the family's own (§1) over TCP, with TLS per `tls` of the ad:
-
-  | `tls` | Client checks | For |
-  |---|---|---|
-  | `NONE` (0) | nothing | free services of public data only; client sends no key |
-  | `PINNED` (1) | SHA-256 of the certificate's SubjectPublicKeyInfo = `tls_pin` | ed3k clients, apps that pin |
-  | `WEBPKI` (2) | certificate valid for `tls_host`, a DNS name the operator owns, resolving to the host | any app |
-
-  The TLS key is a key of the gate, never the node key. The ad signs pin and name (§5.1).
-- **Payment:** free (§4.5) or `BALANCE` (§4.4); never `CREDIT`, whose receipts need a node (a
-  provider that can forward a TCP port can forward its ed3k UDP port too, and be reached by
-  tunnel). Prepaid as §4.2: the gate takes `max_units` off the balance before forwarding.
-- **Open key** = 16 random bytes the provider issues per balance, from its sale page or in
-  `SvcState.open_key` to a `BALANCE` session (§4.4); sent as `Authorization: Bearer <base32>`
-  (`http`, `jsonrpc`); revocable. `pipe` over an open endpoint: free only.
-- **Refusals** in the family's terms: HTTP 401 (key), 402 (balance), 403 (`DENIED`), 413, 429
-  (`BUSY`, `QUOTA`, with `Retry-After`), 503 (`DOWN`); `jsonrpc` as JSON-RPC errors in a 200.
-- **Free limits** per source address and site ([`ip-diversity.md`](ip-diversity.md) §1), no
-  puzzle; limits of §7 per source address. Gate closes connections idle 60 s *(initial)*.
+Draft 0.3 had a second way in: an **open endpoint**, a TCP port the operator forwards, checked
+from outside as an eD2K firewall check (a dial-back preface) before the ad named it, for apps
+without ed3k. Discarded in 0.4: the check can only bind the port to the node if it ends in the
+provider's node (a gate in front of the guard, §7), never the backend; so a call over it takes the
+same extra local hop as a tunnel call, and saves only the consumer's node. That node's optional
+localhost API server (§6) gives every app the same plain TCP API, without what the port cost: a
+manual forward, a second reach check on `ReachTest`, TLS keys and certificates (or plain text), a
+public home endpoint anyone can hammer, a bearer key per balance, no `CREDIT` (receipts need a
+node), and a CGNAT neighbour's port passing for the provider's. An operator who can forward a TCP port
+can forward the ed3k UDP port, and is then reached by tunnel without punching.
 
 ---
 
@@ -250,7 +226,7 @@ The ad names one `unit` per service:
 
 A call whose units aren't known in advance (`SECOND`, `WORK`, `KIB` of the answer) is capped by
 `SvcCall.max_units` and the ad's `max_units`; the backend call is cut off at the cap. For `KIB`
-the bridge counts bytes itself and doesn't pay above its count; `SECOND` and `WORK` it can't
+the consumer counts bytes itself and doesn't pay above its count; `SECOND` and `WORK` it can't
 check (§10).
 
 ### 4.2 Prepaid only
@@ -294,7 +270,7 @@ consumer:  bound = spent before its first open paid stream there
 - `max_units` of a call ≤ the ad's `ahead`; calls in flight × their `max_units` ≤ `ahead`.
 - **Session fields of `CreditOffer`:** `floor` = `clearing` = `price` = the ad's `price`, fixed
   for the session; `used`/`slots` = calls in use / `calls_max`; information only (no ranking by
-  bid in 0.2, §4.6). `challenge` new per session, in its first `SvcState`. The `proof` receipt of
+  bid yet, §4.6). `challenge` new per session, in its first `SvcState`. The `proof` receipt of
   [`credit.md`](credit.md) §3.1 goes on the session exchange; a new session needs a new one.
   `max_price` below `price` = no paid use.
 - **Eligible** as [`credit.md`](credit.md) §5.2, where a node ID's queue entries and sessions at
@@ -350,7 +326,6 @@ offer's `price` in [`subscription.md`](subscription.md) §3.
   consumer SHOULD buy by voucher: nothing then ties the purchase to the session.
 - **Charging:** at call start `max_units` come off the balance; unused ones return at call end.
   Balance below that → `UNPAID`.
-- **Open endpoint:** the balance is also spent by its open key (§3.4), same books.
 - **Risk:** consumer trusts the provider for the whole balance; buy small. Expiry, refunds of an
   unused balance: provider's terms, outside ed3k.
 
@@ -377,7 +352,7 @@ see who signs ([`credit.md`](credit.md) §3.1).
 ### 4.6 Slots and queue
 
 Provider has `calls_max` parallel backend calls over all sessions (ad). Sessions beyond it wait
-with `rank` ≥ 1, FIFO in 0.2; paid before free. Priority by bid (highest `max_price` first,
+with `rank` ≥ 1, FIFO for now; paid before free. Priority by bid (highest `max_price` first,
 paying the next bid) is open (§11). Service traffic shares the upload limit with files; the lane
 rule of §4.3 bounds the paid part.
 
@@ -412,15 +387,8 @@ message ServiceAd {
   string offer = 12;          // BALANCE: UTF-8, display only (§4.4)
   string pay_url = 13;        // BALANCE: https URL (§4.4)
   uint32 hold_units = 14;     // CREDIT: hold asked per session, in units (§4.3)
-  uint32 open4 = 15;          // open endpoint: TCP port on the source's IPv4 host; 0 = none (§3.4)
-  uint32 open6 = 16;          // same, IPv6 host
-  Tls    tls = 17;            // open endpoint only
-  bytes  tls_pin = 18;        // PINNED: 32 B, SHA-256 of the gate certificate's SPKI
-  string tls_host = 19;       // WEBPKI: DNS name
-  bool   no_tunnel = 20;      // open endpoint only: no calls over QUIC
 
   enum Unit { UNIT_NONE = 0; CALL = 1; KIB = 2; SECOND = 3; WORK = 4; }
-  enum Tls  { TLS_NONE = 0; PINNED = 1; WEBPKI = 2; }
 }
 ```
 
@@ -438,9 +406,6 @@ without observed address (a hiding node publishes no ad, §5.4). `results` has o
 - `unit` 1 to 4; bit 0 of `pay` only with `price`, bit 1 only with `pay_url`; `pay_url` ≤ 256 B
   and as [`subscription.md`](subscription.md) §3 (https, a host, no user info); `info` and `offer`
   ≤ 384 B together;
-- `open4`/`open6` ≤ 65,535 and only for a family `source` has; with neither, `tls`, `tls_pin`,
-  `tls_host`, `no_tunnel` unset. `tls_pin` 32 B only with `PINNED`; `tls_host` ≤ 253 B, a DNS
-  name, only with `WEBPKI`. bit 0 of `pay` not with `no_tunnel`;
 - signature valid under the connection's key; `expires` later than now and ≤ 5 h + 1 h
   *(initial)* ahead; `Signed` ≤ 1 KiB ([`Protocol.md`](../Protocol.md) §10.7).
 
@@ -464,7 +429,7 @@ full-target rule.
 ### 5.3 Publishing
 
 - Per service switched on, one ad, `expires` ≤ 5 h *(initial)*; republished before `expires`, on
-  a change of `price`, limits, `pay` or open endpoint (§5.5), and on own `Peer` change as `SOURCE`, with the same wait
+  a change of `price`, limits or `pay`, and on own `Peer` change as `SOURCE`, with the same wait
   ([`Protocol.md`](../Protocol.md) §10.4 **Own address changed**). An index node keeps it no
   longer than its lifetime ([`Protocol.md`](../Protocol.md) §11).
 - **Health first.** Provider checks the backend (configured health call, else a TCP connect)
@@ -473,8 +438,7 @@ full-target rule.
 - **Reach.** A home node behind NAT is reached by hole punching via the relays of its `Peer`
   ([`Protocol.md`](../Protocol.md) §9.4, §9.5); relays forward signalling only, never calls. A
   pair that can't be punched (symmetric on both sides) gets no session, unless the consumer
-  reaches the provider through a path ([`hops.md`](hops.md) §3), or the provider has an open
-  endpoint (§3.4).
+  reaches the provider through a path ([`hops.md`](hops.md) §3); data relay is open (§11).
 
 ### 5.4 Private services and links
 
@@ -487,60 +451,33 @@ ed3k:svc?n=<svc>&id=<node ID, 32 hex>[&ep=<ip:port or [ip6]:port>][&ep=<endpoint
 ```
 
 - `n` and `id` required, once each; `n` meets §1. `t` (grant) and `v` (voucher, §4.4) at most
-  once each, 16 B decoded. `ep` as in `ed3k:node`, at most one per family. `o` at most one per
-  `ep` family, 1–65,535; `p` (32 B decoded) or `h` (as `tls_host`), at most one, only with `o`.
-  Otherwise invalid,
+  once each, 16 B decoded. `ep` as in `ed3k:node`, at most one per family. Otherwise invalid,
   with the general rules of [`Protocol.md`](../Protocol.md) §13.2.
 - A link with `t` or `v` is a credential: no logs; a name record refuses it
   ([`name.md`](name.md)).
-- **Open endpoint** of a private service: as §3.4, without ad; link adds
-  `&o=<port>[&o=<port of the other family>]` (host = `ep`'s, `ep` required) and `&p=<tls_pin, base32>`
-  or `&h=<tls_host>`; a token `t` is then also the open key.
 - **Reaching the provider:** at `ep`; else, when the two are friends, via the provider's `FRIEND`
   record ([`friend.md`](friend.md) §4); else via an `SVC` ad for `n` from node `id`.
 - **Hidden provider:** under its anonymous key a node offers private services only: `id` = its
   anonymous node ID, no `ep`, reached through its `GATE` record ([`hops.md`](hops.md) §3.1,
   §4.3).
 
-### 5.5 Open endpoint check
-
-Before an ad names `open4`/`open6`, the provider proves the port reaches its gate from outside, as
-an eD2K client has its TCP port checked: a `ReachTest` ([`Protocol.md`](../Protocol.md) §9.3) with
-`tcp_port` set, in that family.
-
-```
-preface = "ED3KSVC1"(8) ‖ nonce(8, big-endian)        B → gate, first 16 bytes of a new TCP connection
-```
-
-- **A** forwards only to a B it has a connection with whose `Hello` announced `SERVICE`; none →
-  `ok = false`. `target_ep` as there: the asker's observed endpoint, its port replaced by `tcp_port`.
-- **B** opens TCP to it, sends the preface, closes; connect and send within 5 s *(initial)*. B
-  answers `ok = true` once it tried, whatever the outcome: it reports no port state (no scanner).
-  The per-`target_ep`-address limit of §9.3 counts these with `PROBE`s.
-- **Gate** reads up to 16 B or 2 s *(initial)* before forwarding client bytes; a matching
-  preface with an asked nonce, in the window of §9.3 step 5, is evidence; the gate closes it. Any
-  other bytes go to the backend as read. Backend bytes are forwarded at once (server-first
-  protocols aren't held). With TLS the preface comes before the TLS handshake.
-- **Passed** = evidence from two tests asked of peers in different sites
-  ([`ip-diversity.md`](ip-diversity.md) §1) within 60 min *(initial)*. The 60-min host rule of §9.3
-  step 5 doesn't apply: no NAT passes an unasked TCP connection to a port without a forward.
-- **Again** every 60 min *(initial)* and at once on own address change; failed twice in a row →
-  republish without that port (§5.3). Storing nodes can't check this; the host binding (§3.4) and
-  `tls` limit what a false claim does (§10).
-
 ---
 
-## 6. The consumer's bridge *(informative)*
+## 6. The consumer's localhost API server *(informative)*
 
-- Per used `svc` a loopback listener speaking the family's own protocol: HTTP for `http` and
-  `jsonrpc`, TCP for `pipe`. App is pointed at it (RPC URL, solver API base, model API base).
-  Loopback only, random local bearer token in the URL or a header, so other local users can't
-  spend the node's credits; the bridge strips it before forwarding.
+Optional, up to the implementer; the wire (§3) is what a consumer must speak. A client MAY serve
+the services it uses to local apps, so apps that speak only the API's own TCP protocol need no
+change (the role the discarded remote TCP port of §3.4 had):
+
+- Per used `svc` a listener on loopback speaking the family's own protocol: HTTP for `http` and
+  `jsonrpc`, raw TCP for `pipe`. App is pointed at it (RPC URL, solver API base, model API base,
+  `127.0.0.1:port`). A random local bearer token in the URL or a header, so other local users
+  can't spend the node's credits or balance; the bridge strips it before forwarding. A `pipe`
+  listener can't check a token: off until the user switches it on.
+- **Other machines** (a phone, a LAN box without a node): a LAN address only by user setting, with
+  the token required; a node on that machine (e.g. a private service link, §5.4) is the better way.
 - **Provider choice:** lowest `price`, then own history (§8), `load`, round-trip time; keeps 2
   sessions warm for a busy `svc`.
-- **Open endpoint:** the bridge MAY call it over TCP instead of the tunnel (`no_tunnel`, or no
-  punch), checking `tls` as §3.4; `NONE` only for free calls. Plain apps can be given the
-  endpoint and open key directly.
 - **Failover:** a call that failed before an answer started, or whose session ended, goes to the
   next provider if idempotent: `GET`/`HEAD`, JSON-RPC methods the catalogue marks read-only.
   Others fail to the app.
@@ -552,7 +489,6 @@ preface = "ED3KSVC1"(8) ‖ nonce(8, big-endian)        B → gate, first 16 byt
 ## 7. The provider's guard
 
 The backend sits on the provider's home machine and LAN: the guard is the core of this extension.
-It applies to tunnel calls and to the gate (§3.4) alike.
 
 - **Fixed backend.** Endpoint from local config only; host loopback by default, a LAN host only
   when the user names it. Never taken from a call. No redirects followed. `Host` rewritten.
@@ -583,12 +519,11 @@ A provider can answer anything; the consumer paid for the call. Per family:
 - **Chains:** verify what can be verified (headers by a light client, `eth_getProof` against a
   verified state root, tx hash = hash of the signed tx sent). Reads that can't: ask 2 providers
   of different sites, compare (bridge setting).
-  Open endpoint with `tls` = `NONE`: anyone on the path can change answers. Never send a secret; signed transactions only.
 - **Captcha:** the target site judges the token; the bridge records failures it is told of (app
   hook, or the API family's report call).
 - **Compute:** not verifiable; `info` claims the model. History only.
 - **History:** per (provider node ID, `svc`): success, failures, refusals, latency, units vs.
-  expectation. Below threshold → not chosen for 24 h. Local, not published in 0.2 (§11).
+  expectation. Below threshold → not chosen for 24 h. Local, not published yet (§11).
 
 ---
 
@@ -597,9 +532,6 @@ A provider can answer anything; the consumer paid for the call. Per family:
 - Provider learns the consumer's calls, address (unless via a path), and credit address
   (`CREDIT`) or balance key (`BALANCE`); its sale page learns what it asked at payment.
 - Storing nodes learn which node offers which `svc` from which address (it's an ad).
-- An open endpoint learns callers' addresses and, unlike the tunnel, serves anyone who has the ad
-  or link: the home address is public, as the ad's `source` already is. `WEBPKI` names tie the
-  service to a domain and its owner.
 - Ledger sees payments per (payer, payee, day) as for any receipt ([`credit.md`](credit.md) §9);
   `spent` without matching `kib` hints at service or proxy use. `BALANCE` use leaves no trace on
   the ledger; the purchase leaves one wherever it was paid.
@@ -618,9 +550,6 @@ A provider can answer anything; the consumer paid for the call. Per family:
 | Consumer floods free services | provider's free budget | per node ID and site, puzzle (§4.5) |
 | Sybil providers fill a target | others' ads displaced | site-fair full-target rule (§5.2) |
 | Consumer probes the provider's LAN | none | no endpoint from the call (§7) |
-| Provider claims an open port it doesn't serve | consumer's connect fails | own host only (§3.4); history |
-| Another host's service behind the same address (CGNAT) | consumer reaches a stranger | check needs the gate's preface (§5.5); `PINNED`/`WEBPKI` |
-| False A or B in the check | wrong evidence, or a TCP connect to an address | two sites; limits of [`Protocol.md`](../Protocol.md) §9.3; B reports no outcome |
 
 ---
 
@@ -638,4 +567,3 @@ A provider can answer anything; the consumer paid for the call. Per family:
    services need it more than files.
 7. Activity for service-only providers ([`credit.md`](credit.md) §6.2 step 3) without opening a
    minting path for made-up traffic.
-8. `CREDIT` on an open endpoint (receipt per key, signed by a consumer node).

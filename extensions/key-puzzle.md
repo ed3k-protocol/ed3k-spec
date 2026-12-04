@@ -69,12 +69,6 @@ routers must solve at once.
   (site of its adopted endpoint, `Protocol.md` §9.2; none adopted: of its best-known address).
 - 12 bytes. Compact contacts in `KadAnswer` carry none: a contact is verified by connecting to
   it (`Protocol.md` §6.3), and that connection's `Hello` brings it.
-- Datagram binding ([`kad-datagram.md`](kad-datagram.md)) has no `Hello`: solution follows
-  responder's public key in `CHALLENGE`, 12 bytes more; an `INIT` is ≥ 70 bytes so it fits
-  ([`kad-datagram.md`](kad-datagram.md) §2.1). It is the one for the datagram's family (as
-  `Hello` for its connection's), sent only while node is `ROUTER` and has a valid one.
-- `REQUEST` carries none, so a node is never puzzle-verified by an exchange where it is
-  requester; only as responder, or by a `Hello`.
 
 ## 4. Verification
 
@@ -105,8 +99,6 @@ Verification = one Argon2id run, so rules keep cost under verifier's control:
   checked twice. Another `puzzle` value for that node ID, family and site re-checked at most
   once per hour *(initial)*: a moved router shows its old solution once before learning its new
   address.
-- **Datagram binding.** Node that only sent `REQUEST`s showed no solution (§3); puzzle-verified
-  only by an exchange as responder, or by a `Hello`.
 - **One value per connection.** Connection carries its `Hello` value for its whole life. Contact
   whose value leaves the accepted epochs while connection stays open is not puzzle-verified
   until next connection; requests still served.

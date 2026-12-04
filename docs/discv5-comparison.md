@@ -1,7 +1,7 @@
 # discv5 compared with ed3k
 
 **Status:** design note (2026-10-11). Informative.
-**Relates to:** [`Protocol.md`](../Protocol.md) §9.2, §10.2, §10.3 and §10.4, and the extensions [`ip-diversity`](../extensions/ip-diversity.md), [`flood-protection`](../extensions/flood-protection.md) and [`kad-datagram`](../extensions/kad-datagram.md). Section numbers (§) refer to `Protocol.md`.
+**Relates to:** [`Protocol.md`](../Protocol.md) §9.2, §10.2, §10.3 and §10.4, and the extensions [`ip-diversity`](../extensions/ip-diversity.md), [`flood-protection`](../extensions/flood-protection.md) and the discarded [`kad-datagram`](../extensions/kad-datagram.md). Section numbers (§) refer to `Protocol.md`.
 
 discv5 is the node discovery protocol of Ethereum: a Kademlia table over sealed UDP datagrams
 that finds nodes and stores nothing. This note compares its Rust implementation
@@ -95,7 +95,7 @@ Kad timers. §10.4 now gives a node 5 s, which has to cover a QUIC handshake, an
 | Signed node records | About ten times the size of a contact. ed3k proves key and address by connecting (§6.3) |
 | Requests by distance instead of by target | Hides the target from nodes on the way, but an operation cannot ride in the request (§10.5) |
 | A generic request for other protocols | ed3k has typed messages and extensions (§16) |
-| Ephemeral session keys for Kad datagrams | Needs state per requester; the trade is recorded in `kad-datagram` §3.5 |
+| Kad over sessionless datagrams | Discarded: QUIC is the only transfer layer (§10.6) |
 
 ## 4. Open points
 

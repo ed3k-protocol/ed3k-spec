@@ -1,8 +1,8 @@
 # Extension: sessionless Kad datagrams (`kad-dgram`)
 
-**Status:** draft 0.1 (2026-10-10). Not implemented. Not part of wire version 1.
+**Status:** discarded (2026-12-04). QUIC is the only transfer layer (`Protocol.md` §10.6). Kept as a record of the design; implement nothing here.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.6. § = that document; "§n here" = this document.
-**Capability:** bit 5, `KAD_DGRAM`. Message types 48 to 51 (of the reserved 48–63), a second `magic`, field 8 of `Hello`.
+**Capability:** none. Bit 5, message types 48–63, field 8 of `Hello` and a second `magic` were reserved for it and are released; a receiver ignores bit 5 and field 8.
 
 v1 Kad exchange = a QUIC connection per node: ~2.5 KB, two round trips, for a 20-byte request
 and an answer of a few hundred. Here the same `KadRequest`/`KadAnswer` go in one UDP datagram

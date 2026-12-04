@@ -26,7 +26,7 @@
 //  37 CreditRelayAnswer 38 BadBlock      39 HopOk          40 KeyRequest
 //  41 KeyAnswer      42 RoomJoin        43 RoomState       44 NameQuery
 //  45 NameAnswer      46 Market          47 MarketAck
-//  48–63 reserved (Protocol.md §10.6)
+//  48–63 free (released, Protocol.md §10.6)
 //  64 GwRequest       65 GwEvent         (two-byte tags from 64 on)
 //  66 RoomListQuery   67 RoomList        68 SvcRequest      69 SvcEvent
 //
@@ -81,7 +81,7 @@ message Hello {               // type 1
   bytes  ep6 = 5;
   uint32 nat = 6;             // my class in the family of this connection: 0 unknown, 1 open, 2 cone, 3 symmetric   Protocol.md §9.2
   string nick = 7;            // optional; at most 64 B
-  bytes  dgram_cookie = 8;    // 8 B; sent by a ROUTER node with KAD_DGRAM: the cookie it accepts from your endpoint; not part of version 1   kad-datagram.md §6, Protocol.md §10.6
+  // 8 free (was dgram_cookie of the discarded kad-datagram draft); receivers ignore it   Protocol.md §10.6
   bytes  puzzle = 9;          // epoch(4, big-endian) ‖ nonce(8); not part of version 1   key-puzzle.md §3, Protocol.md §6.3
   uint32 dict = 10;           // highest zstd dictionary ID held; 0 or absent = holds no dictionary   Protocol.md §5.3
   reserved 11;                // `bindings` of docs/transport-bindings.md; not part of version 1
@@ -110,7 +110,6 @@ message ReachTest {           // type 13
   bytes   target_ep = 2;      // set when forwarded: endpoint to probe
   fixed64 nonce = 3;          // random; goes into the PROBE as 8 B, big-endian
   bool    ok = 4;             // answer: a prober was asked
-  uint32  tcp_port = 5;       // TCP check of a service gate, service.md §5.5
 }
 
 message Relay {               // type 12
@@ -1681,7 +1680,6 @@ message SvcState {            // first one of a session complete; later ones: ab
   optional uint32 paused = 7; // seconds until calls are taken again; 0 = running
   optional uint64 balance = 8;    // pay = BALANCE: units left
   optional uint32 puzzle_bits = 9;  // free use: puzzle asked; 0 = none   service.md §4.5
-  bytes   open_key = 10;      // BALANCE + open endpoint: 16 B key   service.md §3.4
 }
 
 message SvcResult {
@@ -1709,13 +1707,6 @@ message ServiceAd {           // Record.service, kind SVC                      s
   string  offer = 12;         // BALANCE: UTF-8, display only
   string  pay_url = 13;       // BALANCE: https URL, at most 256 B; info + offer at most 384 B together
   uint32  hold_units = 14;    // CREDIT: hold asked per session, in units   service.md §4.3
-  uint32  open4 = 15;         // open endpoint TCP port, source's IPv4 host; 0 = none   service.md §3.4
-  uint32  open6 = 16;         // same, IPv6 host
-  Tls     tls = 17;
-  bytes   tls_pin = 18;       // PINNED: 32 B SHA-256 of the gate certificate's SPKI
-  string  tls_host = 19;      // WEBPKI: DNS name
-  bool    no_tunnel = 20;     // open endpoint only
 
   enum Unit { UNIT_NONE = 0; CALL = 1; KIB = 2; SECOND = 3; WORK = 4; }
-  enum Tls  { TLS_NONE = 0; PINNED = 1; WEBPKI = 2; }
 }

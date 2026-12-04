@@ -93,8 +93,8 @@ variant is 55% larger keyed by index and 84% larger keyed by name.
 ### 2.3 Where it matters
 
 - **Kad.** Requests are about 20 B and answers a few hundred, sent in large numbers. In the
-  datagram binding ([`kad-dgram`](../extensions/kad-datagram.md)) an answer has to fit one
-  datagram, so per-field overhead decides how many contacts or records it carries.
+  discarded datagram binding ([`kad-dgram`](../extensions/kad-datagram.md)) an answer had to fit
+  one datagram; over QUIC (the only transfer layer) per-field overhead only costs bytes.
 - **Source exchange and search results.** Many small repeated records; the per-entry key cost of
   the variant repeats with every record.
 - **Not for bulk data.** Hash sets and `Block` payloads (§12.3) are opaque bytes in both formats.

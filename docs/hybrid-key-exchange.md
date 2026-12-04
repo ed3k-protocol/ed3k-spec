@@ -63,7 +63,7 @@ the node identity (§6.2), not of the key exchange.
 | | Rule | Cost | Weakness |
 |---|---|---|---|
 | **A. By purpose** | Every node accepts both groups. Connections for a peer session (file, chat, browse) use the hybrid group; a connection opened only for a Kad walk may use X25519 | About 2.3 KB once per peer session; Kad unchanged | The accepting node has to refuse a file, chat or browse exchange on a classical connection, or the rule is optional in practice |
-| B. Always | Every connection uses the hybrid group | Kad lookups double | The datagram binding, the way to lower Kad cost, is not post-quantum either |
+| B. Always | Every connection uses the hybrid group | Kad lookups double | Kad cost can't be lowered elsewhere: the datagram binding is discarded, QUIC is the only transfer layer |
 | C. Never | Stay with X25519 | none | Recorded traffic stays exposed |
 
 Option A is the one to take if the upgrade is made: the traffic worth protecting is on
@@ -85,5 +85,5 @@ Step 1 alone already protects every connection between two upgraded nodes.
 ## 6. Open points
 
 - Handshake sizes are to be measured with the chosen QUIC stack.
-- Whether the sessionless Kad binding ([`kad-datagram.md`](../extensions/kad-datagram.md)), which
-  uses static X25519, needs a post-quantum form at all, given how little Kad traffic is secret.
+- ~~Post-quantum form for the sessionless Kad binding~~: binding discarded, Kad runs over QUIC
+  only (`Protocol.md` §10.6).

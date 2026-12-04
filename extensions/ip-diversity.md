@@ -283,7 +283,8 @@ and IPv6 needs own tiers.
   slots while it answers, so loose first-minute limits become permanent.
 - **Disjoint lookup paths** (S/Kademlia). Complements these limits: d independent paths survive
   if fewer than d are captured. At about 2.5 KB per queried node over QUIC (`Protocol.md` §10.5) it
-  multiplies every lookup's cost by d. Left for the datagram binding.
+  multiplies every lookup's cost by d. Not taken; the datagram binding that would have made it
+  cheap is discarded (`Protocol.md` §10.6).
 
 ## 6. Small networks
 

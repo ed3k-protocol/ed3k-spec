@@ -124,8 +124,8 @@ Sybil floods.
 
 Already discussed in [`extensions/ip-diversity.md`](../extensions/ip-diversity.md) §5 (disjoint
 paths, S/Kademlia): each extra path multiplies lookup cost by about 2.5 KB per queried node over
-QUIC (§10.5). Left for the datagram binding
-([`extensions/kad-datagram.md`](../extensions/kad-datagram.md)). Tixati's change confirms the
+QUIC (§10.5). Not taken: the datagram binding that would have made it cheap is discarded
+(§10.6). Tixati's change confirms the
 threat is real on Mainline DHT, where IDs are free; ed3k's IP-bound routing ID, diversity limits
 and minimum walk M cover much of what multi-path buys there.
 

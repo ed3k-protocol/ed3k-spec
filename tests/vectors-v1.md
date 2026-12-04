@@ -814,7 +814,7 @@ signature   = 7061b642997bc4e26f71b1b4af9f3c06d0012b3da81134ee5f7c8cf6c001344e
 net_tag("ed3k test") = H("ed3k v1 nodes net", net_id)[0..16) = 81f17b149485f8a972430b537f981072
 ```
 
-## Kad datagrams (kad-datagram.md §2 and §3)
+## Kad datagrams (kad-datagram.md §2 and §3; discarded, reference only)
 
 The responder has the sample key. The requester has the second key and sends from
 `21.75.31.124`, port 4672. `txid` is `0a0b0c0d`. All four datagrams are masked with the

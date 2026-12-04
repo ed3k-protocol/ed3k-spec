@@ -650,13 +650,14 @@ Then, in order:
 - A holder MUST settle its other receipts **at least every 48 h** while it has new ones, at a
   random time, not right after a transfer (§9), drawn anew for each settlement, also after a restart. A holder
   whose address the ledger doesn't know yet MAY draw its first from 1 to 3 h *(initial)* (gas grant, §6.6). The 7 days are what the contract takes.
-- **Faster paces** a holder MAY use for receipts w/o payment instead of 24 to 48 h, random too, drawn
+- **Faster paces** a holder MAY use for receipts w/o payment instead of the normal 24 to 48 h *(initial)*, random too, drawn
   anew for each settlement: **6 to 12 h** while its own coin covers 10 *(initial)* such settlements;
   **1 to 3 h** while its receipts waiting would bring ≥ 500 credits *(initial)*. With either, a
   receipt w/o payment dated today waits for the day's end, 24 h at most: a second `settle` of a pair
-  and day earns no reward (§6.6). They hide less (§9).
-- **Minimum age.** A receipt w/o payment is settled ≥ 1 h *(initial)* after the first receipt of its
-  pair and day, by any pace and when the user asks to settle what is pending (to spend it).
+  and day earns no reward (§6.6). They hide less (§9). Not for receipts sent to a relay (§4.3).
+- **Minimum age.** A receipt w/o payment is settled only once it is ≥ 30 min *(initial)* old (since
+  it was received), by any pace and when the user asks to settle what is pending (to spend it). Such a settle to
+  spend goes out after a random 2 to 10 min *(initial)*, at most once per hour *(initial)*.
 - A holder settling a payment late cannot brand the issuer `overdrawn` (§6.4) for a balance
   decayed since signing: step 1 flags only while the receipt is at most 1 day old.
 
@@ -1167,7 +1168,7 @@ addresses, exposing each node's whole trade history on the ledger. The price of 
   session as on any connection.
 - A new credit address breaks the link to the past, starts immature.
 - Random settle time within 48 h hides single transfers from block order; only for receipts
-  without a payment. The faster paces of §6.2 and a settle the user asks for hide less; the 1 h
+  without a payment. The faster paces of §6.2 and a settle the user asks for hide less; the 30 min
   minimum age and today's receipts waiting for the day's end keep a `settle` from following a
   transfer at once.
 - **A hold is public at once**: who bids at whom, how much, when, before a byte moves; and a

@@ -59,7 +59,7 @@ Optional features on top of the core, each announced by a capability bit or carr
 | [`ip-diversity`](./extensions/ip-diversity.md) | Limits nodes per IP range in routing tables and records (required). |
 | [`flood-protection`](./extensions/flood-protection.md) | Local policy against packet floods. |
 | [`keyword-load`](./extensions/keyword-load.md) | Spreads popular keywords over several levels and ranks results. |
-| [`kad-datagram`](./extensions/kad-datagram.md) | Draft: sessionless Kad over plain datagrams instead of QUIC. |
+| [`kad-datagram`](./extensions/kad-datagram.md) | Discarded: sessionless Kad over plain datagrams. QUIC is the only transfer layer. |
 | [`key-puzzle`](./extensions/key-puzzle.md) | Draft: proof-of-work on node keys against Sybil attacks. |
 
 ## License

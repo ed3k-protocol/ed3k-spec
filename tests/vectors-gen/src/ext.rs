@@ -62,7 +62,7 @@ fn kad(pk1: &[u8], seed1: &[u8], pk2: &[u8], seed2: &[u8], node_id: &[u8], sampl
     let ct_a = seal(k_ans, &cat(&[&salt_a, &txid]), &cat(&[&[51u8], &txid, &req_hash]), &plain_a);
     let ans = dg(1, &salt_a, &[], 51, &ct_a);
     if let Some(d) = std::env::args().nth(2) { std::fs::write(format!("{d}/kadreq.bin"), &req_body).unwrap(); std::fs::write(format!("{d}/kadans.bin"), &ans_body).unwrap(); }
-    println!("\n## Kad datagrams (kad-datagram.md §2 and §3)\n
+    println!("\n## Kad datagrams (kad-datagram.md §2 and §3; discarded, reference only)\n
 The responder has the sample key. The requester has the second key and sends from
 `21.75.31.124`, port 4672. `txid` is `0a0b0c0d`. All four datagrams are masked with the
 responder's `obf_id`, in the public network.

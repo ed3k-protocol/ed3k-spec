@@ -1,7 +1,7 @@
 # Extension: packet flood protection (`flood-protection`)
 
 **Status:** draft 0.1 (2026-10-11). Not implemented. Optional; not part of what a version 1 node must do.
-**Extends:** [`Protocol.md`](../Protocol.md) §4.1, §4.4 and §4.6, and [`kad-datagram.md`](kad-datagram.md) §5. § = `Protocol.md` unless a document is named.
+**Extends:** [`Protocol.md`](../Protocol.md) §4.1, §4.4 and §4.6. § = `Protocol.md` unless a document is named.
 **Capability:** none. Local policy, using only what version 1 already requires.
 
 §4.6 connection budget counts completed handshakes, not packets that never get that far:
@@ -101,27 +101,10 @@ groups of [`ip-diversity.md`](ip-diversity.md) §1.
   handshake escapes §4.6. Above them handshake is refused, not banned: a site or block holds many
   unrelated users.
 
-## 4. Kad datagrams
+## 4. Kad datagrams (discarded)
 
-Sessionless Kad binding ([`kad-datagram.md`](kad-datagram.md)) already has a Retry equivalent:
-`INIT` answered statelessly with a `CHALLENGE` carrying a cookie; `REQUEST` processed only with
-a valid cookie. This extension adds group budgets:
-
-| Per second *(initial)* | host | site | block |
-|---|---|---|---|
-| `CHALLENGE`s sent | 4 (as in `kad-datagram.md` §5) | — | — |
-| New key derivations for `REQUEST`s | 8 (as there) | 32 | 128 |
-
-Valid-cookie `REQUEST` = validated address, proven key. Not counted by §4.6 connection budget
-(would need per-requester state the responder doesn't keep,
-[`kad-datagram.md`](kad-datagram.md) §1); the `REQUEST` rate of
-[`kad-datagram.md`](kad-datagram.md) §5 bounds it: 16 / 64 / 256 `REQUEST`s per second per
-host / site / block *(initial)*, dropped above. Table bounds only what precedes a validated
-`REQUEST`: `CHALLENGE`s and key derivations. No site/block budget for `CHALLENGE`s: `INIT` can
-carry a forged source; such a budget would let forged addresses keep a whole network from
-getting a cookie (as §3 of this document says of Retry). `CHALLENGE` never longer than its
-`INIT` → per-host budget suffices. Key derivations follow a valid cookie, which a forged source
-can't have.
+Section kept for numbering. The sessionless Kad binding is discarded (`Protocol.md` §10.6): Kad
+goes over QUIC, so §1 to §3 cover it. No datagram budgets.
 
 ## 5. What it does not do
 
@@ -134,7 +117,7 @@ can't have.
 ## 6. Alternatives considered
 
 - **Hash puzzle on first packet**, difficulty raised by load: real addresses pay per
-  connection, for QUIC and Kad datagrams alike. Not taken: needs a new datagram kind; honest
+  connection. Not taken: needs a new datagram kind; honest
   low-power nodes pay too during an attack. Next step if floods from real addresses become a
   problem.
 - **Puzzle only.** Does by computation what Retry does for free against forged addresses.
