@@ -1,6 +1,6 @@
 # Extension: HTTP sources (`http-source`)
 
-**Status:** draft 0.1 (2026-10-11). Not implemented. Optional in wire version 1.
+**Status:** draft 0.1 (2026-10-11; 2026-12-04: sealed hoster links up to 4 GiB, `expires` 0, copies share a key, §1, §5). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.3, §12.1, §12.5 and §13.2. § = this document unless a document is named.
 **Capability:** bit 9, `HTTP`. No message types; fields in existing messages.
 **Required of every `ROUTER`:** keeping and returning `Store.http` (§2), whether or not it sets the bit. The rest is optional.
@@ -44,14 +44,17 @@ message SealedChunk {         // not `Sealed`, the record of hidden-set.md
 | Whole file | `offset` = 0, `length` = 0 | not used; chunk is a range |
 | Body length | `length` | `(length / 16 + 1) × 16`; not sent, reader derives it |
 | Readable by | anyone with the URL | anyone with URL and key |
-| `expires` | usually 0 | MUST be set |
+| `expires` | usually 0 | MUST be set; hoster link: may be 0 ([`hoster.md`](hoster.md) §1) |
 
 - `url`, `hashes`: each ≤ 1,024 bytes; ≤ 256 bytes in a Kad record.
 - `alg` 1 = HTTP Cache scheme; others reserved. Unknown `alg` → reader doesn't fetch, reports
   `BAD_SOURCE` (§5).
-- Sealed chunk: fresh random key and IV; a key never serves two chunks.
+- Sealed chunk: fresh random key and IV; a key never serves two chunks (two ranges, two
+  encryptions). Copies of one chunk (same ciphertext on several servers or hosters) carry the
+  same key, IV, digest.
 - Sealed chunk covers ≤ 16 MiB (16,777,216 bytes) of the file, i.e. 4 pieces, ciphertext 16,777,232
-  bytes. A reader MUST refuse a sealed chunk with larger `length`.
+  bytes. A reader MUST refuse a sealed chunk with larger `length`. Exception: sealed hoster
+  link ([`hoster.md`](hoster.md) §1), ≤ 4 GiB, usually one whole volume.
 - A sealed chunk SHOULD start on a piece boundary and cover whole pieces (`Protocol.md` §7.2),
   or end with the file. Default 4 pieces; fewer when the server accepts less (§4).
 - A chunk made for eD2K covers one eD2K part of 9,728,000 bytes, equally valid here; edges not
@@ -316,7 +319,7 @@ A source is a URL someone else chose. Fetch only when all hold:
 | Scheme | `http` or `https`, with host; no user name or password in the URL |
 | Target address | global unicast, for first URL and every redirect (below) |
 | Range | `offset` and `length` inside the file, covering bytes still wanted. `offset` is below file size, so a size-0 file's source never passes |
-| Sealed | `length` 1 to 16 MiB; `alg` known; key 32 B, IV 16 B, digest 32 B; `expires` set, ≥ 120 s *(initial)* ahead |
+| Sealed | `length` 1 to 16 MiB (hoster link: to 4 GiB); `alg` known; key 32 B, IV 16 B, digest 32 B; `expires` set, ≥ 120 s *(initial)* ahead (hoster link: also 0) |
 | Origin | from a peer: peer is a source of that file on an open or recent file stream. From Kad or link: node itself chose the file |
 | Load | below node's concurrent-fetch limit; no other fetch running for the same range |
 
@@ -411,7 +414,7 @@ what the publisher stored.
 | | HTTP Cache (eD2K) | This extension | BitTorrent web seeds |
 |---|---|---|---|
 | Sources | sealed chunks only | sealed chunks and plain URLs | plain URLs |
-| Unit | one part of 9,728,000 bytes | sealed: range ≤ 16 MiB, 4 pieces by default; plain: any range or whole file | whole torrent |
+| Unit | one part of 9,728,000 bytes | sealed: range ≤ 16 MiB, 4 pieces by default (hoster link: ≤ 4 GiB); plain: any range or whole file | whole torrent |
 | Verified by | MD4 part hash, later | BLAKE3 per 256 KiB block | piece hashes |
 | Announced | opcode with tags; tags on Kad source record | fields in file stream, Kad source record, links | in metadata file |
 | Result report | to offering peer | same | none |

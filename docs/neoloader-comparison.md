@@ -160,7 +160,7 @@ NeoLoader downloads from file hosters next to its peers. Read on 2026-10-12 at c
 |---|---|---|
 | What turns a link into bytes | scripts, named in the protocol's own tree | a resolver outside the protocol; never code from a peer |
 | A link to the file's own bytes | range link, verified under the master hash | the same: an `HttpSource` in a field of its own, every block under the root |
-| A range at a hoster, encrypted | key in the link | a sealed chunk, with a digest of the ciphertext |
+| A range at a hoster, encrypted | key in the link, ranges up to 100 MB | a sealed chunk up to 4 GiB (usually a whole archive volume), with a digest of the ciphertext; copies at several hosters share key and digest |
 | A volume of an archive | a part of an archive set, named by file name, unverified | an ordinary file with a root; a manifest lists the volumes |
 | From the archive to the file | by hashing what comes out | a signed `PACKED` record, checked by unpacking |
 | From a link to the file | not possible; links hang under a hash | an `ALIAS` record under a hash of the link |

@@ -476,7 +476,7 @@ One proxy, one file, budget for part of it:
   carries as in [`credit.md`](credit.md) §3.2: same day only.
 - **Proxy keeps** fetched pieces and their commitments under (link id, size) in its cache
   (§10.1), **pinned** against eviction for `keep` days after the last paid piece (initial 7,
-  local); after that until evicted. Store survives restarts.
+  local; MAY go sooner, §10.1); after that until evicted. Store survives restarts.
 - **Buyer keeps** its pieces, commitments, link and the proxy's node ID; comes back at or after
   `resume_at` with a new queue entry: `FileRequest` with same `proxy.link`, its `have` bitmap
   (pieces from this proxy only, §7). Hold and bid anew: a hold lasts 6 h
@@ -528,7 +528,7 @@ target = H("ed3k v1 proxy", canonical host)[0..16)        canonical host: steps 
 message ProxyAd {
   string host = 1;            // canonical host, as hashed
   uint64 floor = 2;           // µ per MiB, lowest bid taken (credit.md §4.1)
-  uint64 max_size = 3;        // bytes; 0 = no limit
+  uint64 max_size = 3;        // bytes; 0 = no limit; ≤ cache cap (§10.1)
   uint64 quota = 4;           // §3, hint
   bool   resumable = 5;       // hoster resumes, as the proxy's resolver knows it
 }
@@ -595,11 +595,14 @@ download or shared folders:
 
 - Size cap, user setting (initial 50 GiB); 0 = no cache: a blob is deleted once no download
   pins it. Whatever the cap: free disk below a floor (local, initial 10 GiB) → new links
-  `REFUSED{BUSY}`, so pinned blobs can't fill the disk.
+  `REFUSED{BUSY}`, so pinned blobs can't fill the disk. A file above the cap never fits:
+  `REFUSED{TOO_LARGE}`, nothing evicted for it; cap in `ProxyAd.max_size` (§9).
 - **Eviction least recently used**, whole blobs: last use = fetched from the hoster, served to a
   buyer, or served to an ed3k downloader (below). Evicted at the cap, never a **pinned** blob:
-  one with pieces within `keep` of a buyer's last paid piece (§8). Pinned blobs alone at the cap
-  → new links refused (`REFUSED{BUSY}`) until one unpins.
+  one with pieces within `keep` of a buyer's last paid piece (§8). A proxy MAY drop pinned blobs
+  sooner to make room for a new request: after unpinned ones, never one being fetched or served;
+  a returning buyer's `have` then gets fewer pieces, the §6.2 counter stays. Blobs it keeps alone at
+  the cap → new links refused (`REFUSED{BUSY}`) until one goes.
 - **Cache hit**: a link whose blob is whole and has a root → after Check (§2, §4) `READY`, served
   with no hoster traffic, not counted in `sold` (§3). Partial blob → its pieces in `have` (§5); only missing
   ones fetched.

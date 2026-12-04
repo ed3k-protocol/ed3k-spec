@@ -1,6 +1,6 @@
 # Extension: links at file hosters (`hoster`)
 
-**Status:** draft 0.1 (2026-10-12). Not implemented. Optional in wire version 1.
+**Status:** draft 0.2 (2026-12-04: sealed links up to one 4 GiB volume, §1; uploading is local policy, §1; packer publishes `PACKED` and contents, §6, §6.1; 0.1 2026-10-12). Implemented in part (packmule: links in file stream and Kad, sealed links, `PACKED`). Optional in wire version 1.
 **Extends:** [`http-source.md`](http-source.md) §1, §2 and §5, [`alias.md`](alias.md) §2 and §4, [`file-set.md`](file-set.md) §1, [`Protocol.md`](../Protocol.md) §12.1 and §13.2. § = this document unless a document is named.
 **Capability:** bit 17, `LINKS`. No message types; fields in existing messages, one manifest field, one `ed3k:file` link parameter, two `ALIAS` record schemes.
 **Required of every `ROUTER`:** keeping and returning `Store.links` (§2), whether or not it sets the bit. The rest is optional.
@@ -30,14 +30,28 @@ fields keep their meaning:
 |---|---|
 | `url` | the link as a user would paste it. ≤ 1,024 bytes; ≤ 256 bytes in a Kad record |
 | `offset`, `length` | file range the hoster's file holds. 0 and 0: whole file (usual) |
-| `expires` | when the link may be gone; 0 = unknown |
-| `sealed` | set when the hoster's file is a sealed chunk ([`http-source.md`](http-source.md) §1); sealed-chunk rules apply, size limit included |
+| `expires` | when the link may be gone; 0 = unknown. Hosters set no fixed expiry: usually 0, also for a sealed link; liveness by Check (§3) and fetch results |
+| `sealed` | set when the hoster's file is a sealed chunk ([`http-source.md`](http-source.md) §1); sealed-chunk rules apply, except size and expiry below |
 | `hashes` | plain URL of the file's hash body ([`http-source.md`](http-source.md) §3.1), not a link |
 
 - **Bytes the hoster delivers are the bytes of the file,** range or sealed chunk. A link to
   anything else (e.g. an archive containing the file) is a source of the archive (§6), not of
   the file.
 - A link never goes in an `http` field, a URL of bytes never in a `links` field.
+- **Sealed link: one whole volume or file.** Covers ≤ 4 GiB (4,294,967,296 bytes) of the file,
+  usually all of it: `offset` 0, `length` = file size (never 0, as for any sealed chunk);
+  ciphertext ≤ 4,294,967,312 bytes. 16 MiB limit of [`http-source.md`](http-source.md) §1 is
+  for cache servers. `expires` 0 allowed. Reader decrypts as a stream, verifies blocks under
+  the root as they come, ciphertext against `digest` at the end ([`http-source.md`](http-source.md)
+  §3); blame as there (§6 of it).
+- **Copies.** One volume sealed once, uploaded to several hosters: one chunk, several copies.
+  Every copy's link carries the same `key`, `iv`, `digest`. "A key never serves two chunks"
+  ([`http-source.md`](http-source.md) §1) = never two ranges or two encryptions under one key.
+- A sealed link delivers ciphertext, not the file: no `url` `ALIAS` of it (§4), never in a
+  manifest (§5; a string can't carry the key). Travels in `links` fields only (§2).
+- **Uploading.** When a node uploads a file or volume to a hoster, to which, how many copies:
+  local policy. The copies rule of [`http-source.md`](http-source.md) §4 is for cache servers.
+  Uploader vouches for its own links (§2) and publishes their `SAME` (§4), sealed ones excepted.
 
 ---
 
@@ -272,9 +286,15 @@ Nothing in the manifest marks it as an archive.
 Target computed from the output file's root, so a source search for a file can find archives
 holding it.
 
-**Publisher.** Publishes only when it unpacked the archive itself, holds every volume (or held
-them: deleted after unpacking, [`alias.md`](alias.md) §3 "Deleted file"), and the output file
-has the root in `id`.
+**Publisher.** Publishes only when either holds:
+
+- **Unpacker:** unpacked the archive itself, holds every volume (or held them: deleted after
+  unpacking, [`alias.md`](alias.md) §3 "Deleted file"), and the output file has the root in `id`.
+- **Packer:** packed the archive itself from the whole file with root `id`, holds that file, and
+  shares the volumes' manifest. Need not hold the volumes: the manifest's links (§5), or the
+  volumes' own sources (sealed links, §1), serve them.
+
+Either way it vouches for the archive: §7 blames it alike.
 
 **Searcher**
 
@@ -338,9 +358,9 @@ No contents manifest, no record, for an archive with a path breaking
 [`file-set.md`](file-set.md) §2.1 or §2.2, or an entry it could not read. A member's path is its
 `entry` in a `PACKED` record. An entry that is an archive itself gets its own record, by its root.
 
-**Publisher.** Read every entry of the archive itself, from volumes each verified under its root.
-Shares the contents manifest, renews the record while it does; need not hold the volumes or the
-entries.
+**Publisher.** Read every entry of the archive itself, from volumes each verified under its root,
+or wrote every entry itself as the archive's packer (§6). Shares the contents manifest, renews
+the record while it does; need not hold the volumes or the entries.
 
 **Searcher**
 
@@ -419,9 +439,6 @@ entries.
 
 ## 11. Open points
 
-- **Uploading to hosters** as a cache, as sealed chunks go to cache servers
-  ([`http-source.md`](http-source.md) §4). A sealed chunk at a hoster can be described (§1);
-  when and where a node uploads: unspecified.
 - **Same file under several links.** A per-hoster link-pattern table would let clients agree on one form;
   cost: an aging registry.
 - **Block hashes for a link w/o ed3k source.** A `hashes` URL is one way; nobody named to host
