@@ -2952,7 +2952,11 @@ LowID source: hash known, address not; the hint then says the file is worth look
   false likewise and counts against no peer (§12.3).
 - A file's sources from both networks feed one download. Availability kept internally as byte
   ranges; eD2K part bitmaps and ed3k piece bitmaps are both projections of it.
-- A peer reachable over both protocols SHOULD be used over ed3k only.
+- A peer reachable over both protocols MUST be used over ed3k only, for every file: while an ed3k
+  connection to it is up, or it holds a queue place or slot there, a client opens no eD2K
+  connection to it, closes an open one, and refuses its eD2K upload requests for files it shares
+  on ed3k. eD2K stays the fallback of §14.2 only while ed3k does not answer or lacks the file.
+  The peer is matched by its derived user hash (§14.2) against the node ID.
 
 ---
 
