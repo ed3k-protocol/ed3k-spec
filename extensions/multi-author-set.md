@@ -1,6 +1,6 @@
 # Extension: sets with several authors (`multi-author`)
 
-**Status:** draft 0.2 (2026-12-04: author's own store, posting key, websites, §3.3–§3.5; 0.1 2026-10-12). Implemented (packmule: every form; eMuleQt: grants, mounts, rules, certificates, parts). Optional in wire version 1.
+**Status:** draft 0.2 (2026-12-04: author's own store, posting key, websites, §3.3–§3.5; 0.1 2026-10-12). Implemented (packmule: every form; eMuleQt: grants, mounts, rules, certificates, parts, website parts and posts). Optional in wire version 1.
 **Extends:** [`file-set.md`](file-set.md) §1, §2.4, §2.5 and §5, and [`Protocol.md`](../Protocol.md) §10.1, §10.3 and §10.7. § = this document unless a document is named.
 **Capability:** none of its own; a node using it sets `SETS`. Record kind 9. Two fields in `Record`, three in a manifest file, one in `FileSet`, one in `Member`.
 **Required of every `ROUTER`:** the checks of a joint head (§1.3) and storing and returning record kind `PART` (§3.4). The rest is optional.

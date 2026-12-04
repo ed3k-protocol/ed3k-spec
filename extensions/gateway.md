@@ -1,6 +1,6 @@
 # Extension: room gateway (`gateway`)
 
-**Status:** draft 0.2 (2026-11-26, from proposal 0.2 of 2026-11-20). Implemented (packmule). Optional in wire version 1.
+**Status:** draft 0.3 (2026-12-04: `GwHold.admit`, §3.1; 0.2 of 2026-11-26, from proposal 0.2 of 2026-11-20). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`room.md`](room.md) §2, §2.4, §4.1, §4.2, §4.5; [`Protocol.md`](../Protocol.md) §2, §5.1. § = this document unless a document is named.
 **Capability:** bit 22, `GATEWAY`. Message types 64 `GwRequest`, 65 `GwEvent` (first two-byte tags). Fields in `RoomItem`, `RoomJoin`, `RoomState`.
 **Test vectors:** [`tests/vectors-v1.md`](../tests/vectors-v1.md), *Room gateway*.
@@ -77,7 +77,7 @@ message GwHold {              // also renews: a hold of a held room replaces del
   GwDelegation delegation = 4;
   string nick = 5;            // at most 64 B, for delegated presence
   uint64 since = 6;           // phone's last post time of this room; history after it follows
-  // 7: admit
+  RoomItem admit = 7;         // closed or `moderated` room: member's admit (room.md §2.2), if it has one   §3.1
   bool   invites = 8;         // `invites` of the delegated presence (room.md §2.7)
 }
 
@@ -136,7 +136,10 @@ message GwDelegation {
 
 Signature valid under `member`; `not_after` in the future and ≤ `issued` + 7 d; `issued` not more
 than 1 h ahead (clock tolerance, room.md §2); `room` = this room; member not banned (room.md §2.3),
-and in a closed or `moderated` room admitted. A node holds the delegation of latest `issued` per
+and in a closed or `moderated` room admitted. A gateway new to such a room holds no admits yet:
+phone passes the member's admit in `GwHold.admit`, checked as a room item (room.md §2); an
+`admit` whose body is no `Admit` of `delegation.member` = `MALFORMED`. Without it, and without
+room info held, gateway checks bans only and leaves the rest to its neighbours. A node holds the delegation of latest `issued` per
 member key: phone moving to another gateway voids the old one by renewing at the new one.
 A ban of the member ends every delegation of it. Phone renews at every connect.
 

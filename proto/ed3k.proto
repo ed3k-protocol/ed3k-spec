@@ -1548,7 +1548,7 @@ message GwHold {              // also renews: a hold of a held room replaces del
   GwDelegation delegation = 4;
   string nick = 5;            // at most 64 B, for delegated presence
   uint64 since = 6;           // client's last post time of this room; history after it follows
-  // 7: admit
+  RoomItem admit = 7;         // closed or `moderated` room: the member's admit (room.md §2.2), if it has one
   bool   invites = 8;         // of the delegated presence                     room.md §2.7
 }
 
