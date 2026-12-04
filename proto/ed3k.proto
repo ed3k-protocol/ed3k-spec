@@ -28,7 +28,7 @@
 //  45 NameAnswer      46 Market          47 MarketAck
 //  48–63 reserved (Protocol.md §10.6)
 //  64 GwRequest       65 GwEvent         (two-byte tags from 64 on)
-//  66 RoomListQuery   67 RoomList
+//  66 RoomListQuery   67 RoomList        68 SvcRequest      69 SvcEvent
 //
 // Messages without a type are file formats or sub-messages carried inside another message.
 
@@ -110,6 +110,7 @@ message ReachTest {           // type 13
   bytes   target_ep = 2;      // set when forwarded: endpoint to probe
   fixed64 nonce = 3;          // random; goes into the PROBE as 8 B, big-endian
   bool    ok = 4;             // answer: a prober was asked
+  uint32  tcp_port = 5;       // TCP check of a service gate, service.md §5.5
 }
 
 message Relay {               // type 12
@@ -150,6 +151,7 @@ enum Kind {
   CLAIM = 15;                 // name.md §4.2
   MAIL = 16;                  // mail.md §4
   PROXY = 17;                 // proxy.md §9
+  SVC = 18;                   // service.md §5
 }
 
 message KadRequest {          // type 3
@@ -193,6 +195,7 @@ message Store {
   repeated string file_names = 14;  // SOURCE: name the publisher gives the file, for `target` then each target of `also`; each at most 255 B   Protocol.md §10.3
   repeated bytes mail = 15;   // MAIL: each exactly 1,024 B; any other length: REJECTED   mail.md §4
   Signed   proxy = 16;        // PROXY: the signed ad, with `source` giving its address; checked under the connection's key   proxy.md §9
+  Signed   service = 17;      // SVC: the signed ad, with `source` giving its address; checked under the connection's key   service.md §5.1
 }
 
 message Note {
@@ -228,6 +231,7 @@ message KadAnswer {           // type 4
   repeated bytes  mail = 24;  // answer to a search of kind MAIL; arrival order   mail.md §4
   fixed64 mail_epoch = 25;    // MAIL search: random, fixed while this node holds the target; 0 = none held
   repeated Signed proxies = 26;   // PROXY search: one ad per entry of `sources`, in order   proxy.md §9
+  repeated Signed services = 27;  // SVC search: one ad per entry of `sources`, in order   service.md §5.1
 }
 
 enum StoreResult {
@@ -259,6 +263,7 @@ message Record {
   Name     name = 12;         // NAME                                          name.md §3.2
   Claim    claim = 13;        // CLAIM                                         name.md §4.2
   ProxyAd  proxy = 14;        // PROXY                                         proxy.md §9
+  ServiceAd service = 15;     // SVC                                           service.md §5.1
 }
 
 message Signature {
@@ -1045,7 +1050,7 @@ message CreditOffer {
   bytes  challenge = 9;       // 16 B, random, new per queue entry
 }
 
-message Receipt {             // type 35, downloader → uploader, on the file stream
+message Receipt {             // type 35, payer → payee, on the file stream or a service session exchange (service.md §4.3)
   uint32 day = 1;             // credit.md §4.2
   uint64 kib = 2;
   uint64 spent = 3;
@@ -1621,4 +1626,96 @@ message ProxyAd {             // Record.proxy, kind PROXY                      p
   uint64 max_size = 3;        // bytes; 0 = no limit
   uint64 quota = 4;           // hint
   bool   resumable = 5;       // hoster resumes, as the proxy's resolver knows it
+}
+
+// ---------------------------------------------------------------------------
+// Routed services (service.md)
+// ---------------------------------------------------------------------------
+
+message SvcRequest {          // type 68, consumer → provider; exactly one of 2–5 set; `more` only with 4 or 5   service.md §3.2
+  SvcOpen   open = 2;         // first frame of a session exchange
+  CreditBid credit = 3;       // later frames of a session exchange: bid change (credit.md §4.1)
+  SvcCall   call = 4;         // first frame of a call exchange
+  bytes     data = 5;         // call body continuation, or pipe bytes; at most 1 MiB
+  bool      more = 6;         // further `data` frames follow
+}
+
+message SvcOpen {
+  string    svc = 1;          // family/name[@variant], 3 to 64 B   service.md §1
+  bytes     token = 2;        // 16 B access grant (service.md §5.4); empty = none
+  CreditBid credit = 3;       // pay = CREDIT; max_price in µ per unit
+  uint32    calls = 4;        // parallel calls wanted
+  uint32    pay = 5;          // 0 free, 1 CREDIT, 2 BALANCE   service.md §4
+  bytes     puzzle = 6;       // epoch(4) ‖ nonce(8), big-endian   service.md §4.5
+  bytes     account = 7;      // pay = BALANCE: 32 B balance key   service.md §4.4
+  bytes     account_sig = 8;  // 64 B, Ed25519 by `account` over "ed3k v1 svc account" ‖ provider node ID ‖ consumer node ID ‖ day(4)
+  bytes     voucher = 9;      // 16 B voucher to add to the balance; empty = none
+}
+
+message SvcCall {
+  fixed64 session = 1;        // from SvcState
+  uint32  deadline_ms = 2;    // at most the provider's limit (10 min initial)
+  string  method = 3;         // http
+  string  path = 4;           // http: below the service root, starts with "/"
+  repeated SvcHeader headers = 5;  // forwarded only if allow-listed   service.md §7
+  bytes   body = 6;           // start of the body, at most 1 MiB in this frame
+  uint32  max_units = 7;      // consumer's cap for this call; 0 = the ad's max_units
+}
+
+message SvcHeader { string name = 1; string value = 2; }
+
+message SvcEvent {            // type 69, provider → consumer; exactly one of 2–4 set; `more` only with 3 or 4   service.md §3.2
+  SvcState  state = 2;        // session exchange
+  SvcResult result = 3;       // first answer frame of a call exchange
+  bytes     data = 4;         // result body continuation, or pipe bytes
+  bool      more = 5;
+}
+
+message SvcState {            // first one of a session complete; later ones: absent = unchanged
+  fixed64 session = 1;        // random, once per session
+  optional uint32 rank = 2;   // 0 = served; ≥ 1 = queue position
+  optional uint32 calls = 3;  // parallel calls granted, at most 32 (initial)
+  optional uint64 max_body = 4;   // bytes per call, each way
+  CreditOffer credit = 5;     // pay = CREDIT, as service.md §4.3 reads it
+  optional uint64 free_left = 6;  // free units left today
+  optional uint32 paused = 7; // seconds until calls are taken again; 0 = running
+  optional uint64 balance = 8;    // pay = BALANCE: units left
+  optional uint32 puzzle_bits = 9;  // free use: puzzle asked; 0 = none   service.md §4.5
+  bytes   open_key = 10;      // BALANCE + open endpoint: 16 B key   service.md §3.4
+}
+
+message SvcResult {
+  uint32  status = 1;         // http / jsonrpc: HTTP status; pipe: 0 = open
+  repeated SvcHeader headers = 2;
+  bytes   body = 3;
+  uint32  units = 4;          // charged for this call; final in the last frame
+  Refusal error = 5;          // backend not called; NONE = called
+
+  enum Refusal { NONE = 0; DENIED = 1; TOO_LARGE = 2; UNPAID = 3; BUSY = 4; DOWN = 5; QUOTA = 6; }
+}
+
+message ServiceAd {           // Record.service, kind SVC                      service.md §5.1
+  string  svc = 1;            // as hashed, without shard
+  Unit    unit = 2;
+  optional uint64 price = 3;  // CREDIT: µ per unit; absent = no credit payment
+  uint32  ahead = 4;          // units paid ahead at most
+  uint32  max_units = 5;      // per call
+  uint32  calls_max = 6;      // parallel backend calls
+  uint64  free_units = 7;     // per consumer and day, free services
+  uint64  max_body = 8;       // bytes per call each way
+  uint32  load = 9;           // 0..100, hint
+  string  info = 10;          // display only
+  uint32  pay = 11;           // bit 0 CREDIT, bit 1 BALANCE; 0 = free
+  string  offer = 12;         // BALANCE: UTF-8, display only
+  string  pay_url = 13;       // BALANCE: https URL, at most 256 B; info + offer at most 384 B together
+  uint32  hold_units = 14;    // CREDIT: hold asked per session, in units   service.md §4.3
+  uint32  open4 = 15;         // open endpoint TCP port, source's IPv4 host; 0 = none   service.md §3.4
+  uint32  open6 = 16;         // same, IPv6 host
+  Tls     tls = 17;
+  bytes   tls_pin = 18;       // PINNED: 32 B SHA-256 of the gate certificate's SPKI
+  string  tls_host = 19;      // WEBPKI: DNS name
+  bool    no_tunnel = 20;     // open endpoint only
+
+  enum Unit { UNIT_NONE = 0; CALL = 1; KIB = 2; SECOND = 3; WORK = 4; }
+  enum Tls  { TLS_NONE = 0; PINNED = 1; WEBPKI = 2; }
 }

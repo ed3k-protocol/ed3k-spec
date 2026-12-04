@@ -196,7 +196,9 @@ record and request share one wire length:
 **Node wanting to be found**
 
 - stores one record per friend and per open link under the current day's target: at start, on
-  accepting a friend or making a link, on address or relay change, and every 4 h *(initial)*;
+  accepting a friend or making a link, on own `Peer` change as `SOURCE` records do, with the
+  same wait (§10.4 **Own address changed**; a single lost relay is none), and every 4 h
+  *(initial)*;
 - names in `peer` what a source record would hold: its endpoints, or relays when a leaf (§9.4).
 
 **Node that looks**

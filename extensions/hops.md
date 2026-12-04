@@ -635,7 +635,7 @@ message HopLookupAnswer {     // type 31
   own address families; the owner's `want` doesn't steer the walk. It asks no index node. It
   answers when the lookup ends (`Protocol.md` §10.4), at the latest 60 s *(initial)* after the
   `HopLookup`, with what it has, possibly no answers. Never `Error{NOT_FOUND}` for a lookup that
-  found nothing.
+  found nothing. For a store, empty `answers` = no node answered (`Protocol.md` §10.4, §10.8).
 - `answers` holds one `KadAnswer` per closest-set member that said `responsible`, closest first:
   the page the request's `offset` asks for. Owner asks for further pages by resending the request
   with the next `offset`; each node pages in its own order (`Protocol.md` §10.3). Answers are left
@@ -755,6 +755,11 @@ A `GATE` search returns the target's one record in `gate`. An `ANON` search is a
   gate: `gates` is never empty. While gateless it stores no `ANON` record either; stored ones run
   out.
 - Owner re-stores its `GATE` record after 45 min *(initial)*, and at once when a gate was lost.
+  A `ROUTER` that is its own gate (§2.6) counts a move of its adopted endpoint (`Protocol.md`
+  §9.2) as a lost gate, re-stored after a random 0–10 min *(initial)*, not at once.
+- `ANON` and `GATE` are not in the re-store burst of `Protocol.md` §10.4 **Own address
+  changed**: they carry no endpoint of the node, and a burst timed with its `SOURCE` one would
+  link anonymous key and node key.
 - The batch of `Protocol.md` §10.4 doesn't carry `ANON` records: each is signed for its target. A
   node with very many files pays one lookup per file (§8).
 

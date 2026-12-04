@@ -124,11 +124,13 @@ A downloader with `CREDIT` signs for an uploader that named a `payee` (§4.1):
   downloader holds the key of `payer` (§5.2),
 - after every verified **tranche**,
 - at turn end (`Protocol.md` §12.5), for the rest, and
-- at its own midnight, if holding a slot there: a **closing receipt** for the old day with all
+- at its own midnight, if holding a slot or a paid service session there
+  ([`service.md`](service.md) §4.3): a **closing receipt** for the old day with all
   verified so far, then a new-day receipt with `kib` = 0 and `spent` = 0. Later verification
   counts under the new day.
 
-Sent on the file stream as message type 35 (§4.2). Signing costs nothing.
+Sent on the file stream as message type 35 (§4.2), or on the session exchange of a paid service
+([`service.md`](service.md) §4.3). Signing costs nothing.
 
 An uploader MAY rank a non-signing downloader lower in its queue; local policy, like credits of
 `Protocol.md` §12.1. It MUST still serve nodes without `CREDIT`.
@@ -389,7 +391,8 @@ An uploader with a `floor` gives some upload slots to bidders.
 
 - **At most two thirds** of its slots, rounded down; 1 if it has 2. At least one slot always
   serves the normal queue. An uploader SHOULD NOT exceed this. Hoster proxy turns
-  ([`proxy.md`](proxy.md) §2) run inside this lane.
+  ([`proxy.md`](proxy.md) §2) run inside this lane; paid service traffic
+  ([`service.md`](service.md) §4.3) counts in it by bandwidth.
 - A priority slot no bid asks for serves the normal queue; a later bid can end that turn (§5.3).
 - A priority slot is a **turn** like any other (`Protocol.md` §12.5), except its minimum time
   does not apply: 16 MiB or 1 h. The hold of §5.2 covers it with the tranche paid ahead
@@ -413,10 +416,12 @@ at least `floor` and whose payer is **eligible**:
   be replayed, so otherwise anybody could bid under another node's address. A receipt without
   valid `proof` counts for its `kib` and `spent` but makes no entry eligible,
 - no other queue entry still queued or served sent a valid `proof` for this `payer` before: one
-  node per credit address (§2),
+  node per credit address (§2). A node ID's queue entries and paid service sessions at this
+  uploader count as one entry here ([`service.md`](service.md) §4.3),
 - `holdOf(payer, payee)` (§6.5) returns `amount` with `amount` − **unsettled** ≥ 20 × `max_price` µ
   (a whole 16 MiB turn at the bid plus the tranche paid ahead, §3.2). Unsettled = growth of `spent` in this payer's receipts, all days and turns,
-  not settled as of that read: so one hold doesn't back two turns. And an `until` at least 2 h *(initial)* ahead: a turn, the read's age, and time to settle
+  not settled as of that read: so one hold doesn't back two turns. With paid service sessions of
+  the payer open too, the hold covers the sum ([`service.md`](service.md) §4.3). And an `until` at least 2 h *(initial)* ahead: a turn, the read's age, and time to settle
   after the turn,
 - account not `overdrawn` (§6.4),
 - both read via the RPC of §7 no more than 10 min *(initial)* ago.
@@ -645,6 +650,13 @@ Then, in order:
 - A holder MUST settle its other receipts **at least every 48 h** while it has new ones, at a
   random time, not right after a transfer (§9), drawn anew for each settlement, also after a restart. A holder
   whose address the ledger doesn't know yet MAY draw its first from 1 to 3 h *(initial)* (gas grant, §6.6). The 7 days are what the contract takes.
+- **Faster paces** a holder MAY use for receipts w/o payment instead of 24 to 48 h, random too, drawn
+  anew for each settlement: **6 to 12 h** while its own coin covers 10 *(initial)* such settlements;
+  **1 to 3 h** while its receipts waiting would bring ≥ 500 credits *(initial)*. With either, a
+  receipt w/o payment dated today waits for the day's end, 24 h at most: a second `settle` of a pair
+  and day earns no reward (§6.6). They hide less (§9).
+- **Minimum age.** A receipt w/o payment is settled ≥ 1 h *(initial)* after the first receipt of its
+  pair and day, by any pace and when the user asks to settle what is pending (to spend it).
 - A holder settling a payment late cannot brand the issuer `overdrawn` (§6.4) for a balance
   decayed since signing: step 1 flags only while the receipt is at most 1 day old.
 
@@ -1119,6 +1131,7 @@ no root is mature by that rule; the call does not fail, `settle` goes on.
 | Mature user signs large receipts for friends | the same | 10 GiB per friend and week |
 | Group of mature keys makes new keys mature | more minting keys, each up to the weekly limit | 30 days and 1 GiB of the group's limits per key; **not bounded in number** (§13) |
 | Uploader overcharges to earn its share | downloader pays up to its maximum | never above `max_price`; gain = the share (half) of the difference |
+| Service provider inflates metered units, or takes a call's payment and never runs it ([`service.md`](service.md) §10) | consumer pays for nothing | `max_units` of the calls in flight; gain = the share of it |
 | Bidder's turn ended by a higher bid | loses what it paid ahead, if no other turn that day | one tranche |
 | Farming credits to sell them | credits get a price (§10) | decay, 10 % on transfer, the limits |
 | Node bids under another's `payer` | none | not eligible w/o a `proof` by that key over its own queue entry's `challenge` (§5.2); a replayed receipt makes nothing eligible; so it can't cause void bids of that `payer` |
@@ -1140,7 +1153,8 @@ no root is mature by that rule; the call does not fail, `settle` goes on.
 ## 9. What others learn
 
 **The ledger is public and stays so.** Per pair of credit addresses: how much one downloaded from
-the other, on which day, what was paid. No file, no host address, no node ID.
+the other, on which day, what was paid (for files, hoster fetches and service calls,
+[`service.md`](service.md) §9). No file, no host address, no node ID.
 
 **A credit address is not secret from peers**: a node tells it to every peer with `CREDIT` opening a file
 stream to it. Whoever does that with many nodes maps node IDs and host addresses to credit
@@ -1153,7 +1167,9 @@ addresses, exposing each node's whole trade history on the ledger. The price of 
   session as on any connection.
 - A new credit address breaks the link to the past, starts immature.
 - Random settle time within 48 h hides single transfers from block order; only for receipts
-  without a payment.
+  without a payment. The faster paces of §6.2 and a settle the user asks for hide less; the 1 h
+  minimum age and today's receipts waiting for the day's end keep a `settle` from following a
+  transfer at once.
 - **A hold is public at once**: who bids at whom, how much, when, before a byte moves; and a
   receipt with a payment is settled within hours (§6.2).
 - A remote RPC node learns more than the ledger shows (§7.3).
@@ -1235,6 +1251,7 @@ credits off under its anonymous key.
 | Receipt on the wire | about 80 bytes per 4 MiB, 0.002 % |
 | Signing, verifying | one secp256k1 operation per tranche and side |
 | RPC reads of an uploader | two calls per bidder per 10 min |
+| RPC reads of a node's own account | `balanceOf`, `accountOf`, coin, `settled()` of own payments not seen settled (≤ 32): per 10 min; per 1 min *(initial)* at most while the user looks at the balance |
 | Transactions of an uploader | one `settle` per 48 h with that period's receipts; one more for receipts with a payment, before their hold runs out; a `holdFor` per signed hold it relays |
 | Transactions of a bidder | one `hold` per uploader bid at, every 3 h while bidding; none if its holds are relayed |
 | Ledger state | one entry per settled (issuer, holder, day), one per (issuer, week) and one per (issuer, holder, week) that minted, one per (payer, payee) that placed a hold and one per (payer, payee) that used `holdFor`, kept for good; one per burn until claimed; one per license `serial` activated and one grant counter per issuer that caused a grant, kept for good |

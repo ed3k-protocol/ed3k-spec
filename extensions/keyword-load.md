@@ -121,8 +121,11 @@ outranking.
 Publisher remembers one level L per (file, keyword), starting at 0. Outcome of a store at one
 level is taken over storing nodes that answered `responsible`, ignoring `BUSY`, `REJECTED` and `DECLINED`:
 
-- **placed:** at least half answered `STORED` or `OLDER` (both = node holds the file)
-- **full:** otherwise
+- **placed:** at least half, and at least one, answered `STORED` or `OLDER` (both = node holds
+  the file)
+- **full:** otherwise, if any answer counted
+- **neither:** none counted (no node answered, or only those ignored above): L unchanged, stored
+  again after 10 min *(initial)* (§10.8 **Publisher**)
 
 A refresh:
 

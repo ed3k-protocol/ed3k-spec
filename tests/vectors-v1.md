@@ -97,6 +97,8 @@ The sample file's root is `453b9482e0d4f14e084be18f10b4b16b0f61bfa2ffae0f6e48fc4
 | `GATE` | `H("ed3k v1 gate", NodeID)` | `65c28351371c965dc864a4e0f14ef72d` |
 | `SUB` | `H("ed3k v1 topic", 01 ‖ key ‖ id)` (type 1) | `f48c084b69dab97e1a4beaa74d48bb1f` |
 | `ALIAS` | `H("ed3k v1 alias", 04 ‖ "ed2k" ‖ alias id)` | `9f8d46b06d714c56e4648bf6aa932c32` |
+| `PROXY` | `H("ed3k v1 proxy", "example.com")` | `5237c9f9b9485e7fe17dbc339f4841fe` |
+| `SVC` | `H("ed3k v1 service", "jsonrpc/eth@1" ‖ 07)` (shard of the sample node ID) | `cc298f6b2818804d98128a444f76785c` |
 | `HIDDEN` base | `H("ed3k v1 hidden head", key)` | `08299d3a4b291d676e0ecd0d39db534a` |
 | `HIDDEN` | `H("ed3k v1 hidden head target", base ‖ period)` | `3566278da07fab366afdbc5f4d76265c` |
 
@@ -1791,3 +1793,52 @@ takes a two-byte tag (Protocol.md §5.1):
 ```
 frame        = 8001100801120c09a91900000000000010b305
 ```
+## Routed services (service.md §1, §4.4, §4.5, §5.1)
+
+The provider is the node of the sample key, node ID `cf617f4479e97358c9d31741900a90ae`; the consumer, and its balance key,
+is the second key, node ID `017da93e9fc9e3079a462d8b461dfc9b`. The reuse of the second key as balance key is for the vectors
+only. Sample time as in *Room gateway*, day 20739, epoch 691.
+
+**Targets** (§1). `svc` = `"jsonrpc/eth@1"`, shard = provider node ID[0] mod 8 = 7:
+
+```
+target, shard 7  = H("ed3k v1 service", svc ‖ 07)[0..16) = cc298f6b2818804d98128a444f76785c
+target, shard 0  = H("ed3k v1 service", svc ‖ 00)[0..16) = b2dc533af1e7002f5e9cb96b499c82e4
+```
+
+**Ad** (§5.1). `Record { expires = time + 5 h, service = ServiceAd { svc, unit = CALL, price = 2,000,
+ahead = 8, max_units = 1, calls_max = 8, pay = 1 (CREDIT), hold_units = 160 } }`, kind 18, signed by
+the provider under the shard-7 target:
+
+```
+Record       = 08d0f5b6d6067a1f0a0d6a736f6e7270632f6574684031100118d00f200828013008580170a001
+               (39 bytes)
+signed       = "ed3k v1 record" ‖ 12 ‖ target ‖ Record      (70 bytes)
+signature    = 4facede946684786a80d13e6bdc39ffc0403bc543248d1560ce1060db14feb1d
+               06887c40b6c34dcfcf21697d1b336c702bb8e90daa83347d1bb278691266fb0f
+Signed       = 0a2708d0f5b6d6067a1f0a0d6a736f6e7270632f6574684031100118d00f200828013008580170a0011a44080112404f
+               acede946684786a80d13e6bdc39ffc0403bc543248d1560ce1060db14feb1d06887c40b6c34dcfcf21697d1b336c702b
+               b8e90daa83347d1bb278691266fb0f
+               (111 bytes)
+```
+
+**Balance key proof** (§4.4), by the balance key:
+
+```
+signed       = "ed3k v1 svc account" ‖ provider node ID ‖ consumer node ID ‖ 00005103      (55 bytes)
+account_sig  = 983c7fa4f75808e6ec2ec85186db71bd9dcc00741d199cebce7f61b4b294c001
+               290e524cdd254f5ef742a2d873f7c9f52080842889be0b0562cea4d33e595004
+```
+
+**Free-use puzzle** (§4.5), at 8 bits:
+
+```
+password = consumer node key ‖ provider node ID ‖ 000002b3 ‖ nonce      (60 bytes)
+salt     = "ed3k v1 svc puzzle", t = 1, m = 65536 KiB, p = 1, 32 bytes out, Argon2id version 0x13
+
+nonce 0000000000000000: out = 404cb71f62ba4bb254399e2c244c7080cdcf5d9556f45fd257629572ef2ddc85      1 zero bits, not valid
+nonce 0000000000000003: out = 007c43f1f01aaad7e8a9bc395e163ed607da99898a59956a7592bb29d6efe440      9 zero bits, valid
+```
+
+The second nonce is the lowest one, counted from 1, that gives 8 zero bits; nonce 0 means none
+and is never valid.

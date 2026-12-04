@@ -110,7 +110,8 @@ message HttpResult {
 ### 2.2 In Kad
 
 - A node publishing itself as file source (`Protocol.md` §10.3) MAY attach up to 3 HTTP sources
-  to that `Store`; they live and expire with its source record.
+  to that `Store`; they live and expire with its source record. Every re-store carries them
+  again, out-of-turn ones (`Protocol.md` §10.4 **Own address changed**) included.
 - Only ones it vouches for: own published sealed chunks, or plain sources it verified ≥ 1 block
   from.
 - Storing node returns them in `KadAnswer.http` with their source record, when that is in the

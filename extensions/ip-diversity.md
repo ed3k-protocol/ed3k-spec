@@ -119,6 +119,7 @@ Storing nodes limit publishers per target, refining the per-source-address reque
 | `NOTE` records per file target (`Protocol.md` §10.8) | 4 | 8 | — |
 | `KEYWORD` and `NOTE`: publishers counted per entry | 1 | 1 | — |
 | `FRIEND` records per target ([`friend.md`](friend.md) §4) | 8 | 16 | — |
+| `PROXY` and `SVC` records per target ([`proxy.md`](proxy.md) §9, [`service.md`](service.md) §5.1) | 4 | 8 | — |
 | `MAIL` records per target ([`mail.md`](mail.md) §4) | 256 | 512 | — |
 | `MAIL` records held, over all targets ([`mail.md`](mail.md) §4) | 4,096 | 16,384 | — |
 | `MEMBER` sets per file ([`file-set.md`](file-set.md) §6) | — | 16 | — |
@@ -157,7 +158,8 @@ Storing nodes limit publishers per target, refining the per-source-address reque
   ([`file-set.md`](file-set.md) §6); an `ALIAS` target at most 2 roots of one publisher key
   ([`alias.md`](alias.md) §3); a `CLAIM` target at most 2 zones of one publisher key
   ([`name.md`](name.md) §4.2); a `PART` target one record per author key
-  ([`multi-author-set.md`](multi-author-set.md) §3.4).
+  ([`multi-author-set.md`](multi-author-set.md) §3.4); a `PROXY` or `SVC` target one record per
+  publisher ([`proxy.md`](proxy.md) §9, [`service.md`](service.md) §5.1).
 - `KEYWORD` and `NOTE`: beyond the per-key, host and site limits of `Protocol.md` §10.8, records
   are accepted within the general flood limits; when an entry's publishers are counted
   (popularity, ranking, rating average), one site counts once. A network publishing many entries

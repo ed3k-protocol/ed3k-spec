@@ -1,6 +1,6 @@
 # Extension: readable names (`name`)
 
-**Status:** draft 0.2 (2026-10-27, after that day's audit). Not implemented. Optional in wire version 1.
+**Status:** draft 0.3 (2026-12-04: visitor parts, posting, hidden and paid sets as websites, §6.5–§6.7; 0.2 2026-10-27, after that day's audit). Implemented in part (packmule + eMuleQt: names, local server). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §2, §5.1, §10.1, §10.3, §10.7 and §13.2, and [`file-set.md`](file-set.md) §5. § = this document unless a document is named.
 **Capability:** bit 20, `NAMES`: answers `NameQuery` (§4.3). Message types 44 and 45; record kinds 14 `NAME`, 15 `CLAIM`; two fields in `Record`, one in `Store`, one in `KadAnswer`; a name list file format; `ed3k:name` links; a DNS record and a web-server file.
 **Required of every `ROUTER`:** storing and returning the record kinds `NAME` and `CLAIM` (§3.2, §4.2). The rest is optional.
@@ -21,8 +21,8 @@ triangle). ed3k gives up a different side per form, and says in each place which
 | **Petname** | `Mum`, `my band` | yes | no: only the user has it | user | 4.1 |
 
 A name leads to an **ed3k link**: a changing `ed3k:set` (website, §6), `ed3k:friend`,
-`ed3k:room`, `ed3k:live` channel, `ed3k:file`, `ed3k:node`. It never leads to a secret: a link with `s`,
-an `ed3k:pass` with `k` and an `ed3k:cache` link are refused wherever a name record or domain
+`ed3k:room`, `ed3k:live` channel, `ed3k:file`, `ed3k:node`, `ed3k:svc`. It never leads to a secret: a link with `s`,
+an `ed3k:pass` with `k`, an `ed3k:svc` with `t` or `v` and an `ed3k:cache` link are refused wherever a name record or domain
 carries one.
 
 A website is a changing set ([`file-set.md`](file-set.md) §5): signed file list under a key, head
@@ -471,7 +471,7 @@ alice._ed3k.example.com.  3600 IN TXT "v=ed3k1 ed3k:friend?key=hvabpq7iioevvevxb
 - `<local>`: 1 to 63 bytes of `a`–`z`, `0`–`9`, `-`, `_`. Not `_` alone, which is the domain
   itself in `ed3k.json` (§5.2).
 - Link: one naming a key or node ID: `ed3k:name` with `key`, `ed3k:set`, `ed3k:friend`,
-  `ed3k:room`, `ed3k:live`, `ed3k:node`, or an `ed3k:file`. `ed3k:name` without `key`, or a link
+  `ed3k:room`, `ed3k:live`, `ed3k:node`, `ed3k:svc` (without `t` and `v`), or an `ed3k:file`. `ed3k:name` without `key`, or a link
   carrying a secret, is ignored: a domain does not point at another name it cannot vouch for, and
   DNS is public. `r` of an `ed3k:friend` link is not refused: publishing it lets any reader send
   friend requests ([`friend.md`](friend.md)), which is what a public handle is for.
@@ -579,7 +579,8 @@ there.
   (`127.x.y.z`) where the system routes them (Linux, Windows). Elsewhere each set gets its own
   port, and client tells the user sites then share cookies: browsers keep cookies per host, not
   port.
-- **Only GET and HEAD**, else 405. Check order: `Host` (421), method (405), `Sec-Fetch-*` (403).
+- **Only GET and HEAD**, else 405; one exception, `POST` of a visitor part (§6.6). Check order:
+  `Host` (421), method (405), `Sec-Fetch-*` (403).
   `Host` not served by the client on that port → 421, so a web page making a browser resolve its
   own name to loopback (DNS rebinding) reaches nothing. Port serves websites only: none of the
   client's own interface is reachable on it; no answer carries a CORS header.
@@ -645,6 +646,100 @@ Client's part: bytes and headers above.
 - A request taking a short slot isn't an early return or switch of `Protocol.md` §12.5: not
   counted in its 30 min budget; the downloader's queue entry, if any, keeps its file and position.
 
+### 6.5 Visitor parts on a website
+
+A website whose manifest has `open` ([`multi-author-set.md`](multi-author-set.md) §3) shows the
+parts of its visitors: comments, posts, uploads.
+
+- **Paths.** `<Open.dir>/<node ID of the author, 32 hex digits, lower case>/<path in the part>` =
+  that file of the author's part as shown (`multi-author-set.md` §3.5: rules checked, newest
+  version that passed). Same §6.3 rules for paths, `index.html`, 404.
+- **Listing.** `GET <Open.dir>/parts.json` (no owner member can sit there, §3.1 there; an author
+  directory is 32 hex digits) =
+
+  ```json
+  {"checked": 1796342400,
+   "parts": [{"author": "<32 hex>", "key": "<author key, base32>", "name": "<certified name or empty>",
+              "issuer": "<Issuer.name or empty>", "seq": 3, "created": 1796340000,
+              "files": [{"path": "post.md", "size": 812, "type": "text/markdown"}]}]}
+  ```
+
+  `checked` = Unix time the client last ended a `PART` search of the set (0: never); `created` =
+  the part manifest's `FileSet.created` (author's claim, 0: none); `type` by the §6.3 table.
+  Parts in the order of `author`. Authors marked by a followed filter list
+  ([`filter-list.md`](filter-list.md)), or hidden by the user, are left out, also from the paths
+  above (404).
+- **Headers.** Every answer below `<Open.dir>/` (listing included) carries the §6.3 headers, with
+  this CSP instead:
+
+  ```
+  sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'
+  ```
+
+  `sandbox` without `allow-same-origin`/`allow-scripts`: a part's document opened on its own, or
+  in a frame, gets an opaque origin, runs no script, reads no cookie or storage of the site,
+  submits no form. A visitor's HTML or SVG never runs as the site. The site's own pages read part
+  files same-origin (`fetch`, `<img>`, `<video>`) as data.
+- **Owner's care** *(informative)*: a page that puts part text into its own document as HTML runs
+  it as the site; render as text, or into a sandboxed frame.
+- **Fetching.** Exception to `multi-author-set.md` §3.5 "MUST NOT download unless the user chose":
+  for a set the user opened as a website, part manifests are fetched with the head check, and a
+  part file the site's own pages request (§6.2 `same-origin`) is fetched like a member (§6.3) when
+  ≤ 1 MiB *(initial)*. A larger file → 403 until the user chose to download that part, author or
+  file (§3.5 there). User MAY turn visitor content off per site: then the listing is empty and
+  every path below `<Open.dir>/` 404.
+- **Fresh parts.** While the site is open (a request for it in the last 10 min), client runs the
+  `PART` searches of §3.4 there at most every 10 min *(initial)*, else with the head check.
+
+### 6.6 Posting from a page
+
+A visitor adds to the site by writing its own part. A page cannot sign; the client does, after
+the user said yes.
+
+- **Request.** `POST <Open.dir>/` of a set with `open`, `Content-Type: multipart/form-data`. Check
+  order: `Host` (421); `Sec-Fetch-Site: same-origin` only, else 403 (a part's sandboxed document
+  is not same-origin), before the path so a foreign page learns nothing of the site; then `POST`
+  to any other path, or to a set without `open` (405); body (400/413).
+- **Fields.** Each field is a file of the part: a file field at `<field name>/<filename>` (field
+  name empty: `<filename>`), a text field at `<field name>`, its value as UTF-8. Paths follow
+  `file-set.md` §2.2, else 400. Field `_next` (not a file) = path on this set the answer sends the
+  browser to. Body larger than the author's limits (§3.5 step 4 there) or than 64 MiB → 413.
+- **New version.** Files posted are added to the author's part as held (its last version shown or
+  published here), a posted path replacing the file there; `seq` + 1. Over the limits → 413. Files
+  are removed in the client only.
+- **Answer.** At once, before the user decides: `303` to `_next` if given, else `202` with no body.
+  Then the client shows the set (name, as §7), the files with sizes, and the author key and
+  certificate it would use; on yes it shares the files, signs and publishes the part (§3.3, §3.4
+  there). The new version is in `parts.json` from then on. One post waiting per set; another →
+  429.
+- **Author key.** One key per set by default, made at the first post and kept (the node key would
+  tie posts to the node); user MAY choose one key for several sets. A set with issuers needs a key
+  with a certificate of one of them: client asks for one (§3.2 there: from outside ed3k) and
+  refuses the post without it.
+- Client re-stores the record of a part authored here as `multi-author-set.md` §3.4 says.
+
+### 6.7 Hidden and paid sets as websites
+
+- **Hidden set** ([`hidden-set.md`](hidden-set.md)). Served at
+
+  ```
+  http://<o>.localhost:<port>/        o = base32(H("ed3k v1 hidden site", k))        52 chars
+  ```
+
+  `k` from the link's secret (§2 there): an origin in history or a log reveals neither key nor
+  secret, and nobody without the link can name it. Client answers `<o>` only for a hidden set it
+  holds the link of, else 421. One label: own browser site, so §6.2 `same-site` never applies.
+  Sealed members (§4.2 there) are verified under their root, then unsealed with `k_data`; only
+  plain bytes are sent, ranges from the counter of the cipher. A readable name (§3) never names
+  a hidden set.
+- **Paid set** ([`subscription.md`](subscription.md) §8). Origin as an open set's (§6.2), or the
+  hidden one above for a paid hidden set. A member sealed with an epoch key the client holds
+  (§4, §5 there) is unsealed as above. Without that key → `402` with top-level member `402.html`
+  if the set has one open (unsealed) member of that name, else a plain 402; the client MAY offer
+  to buy (§9 there) only on user action, never because a page asked.
+- Parts (`open`) of a hidden set: not defined (`multi-author-set.md` §7); client ignores `open`
+  there.
+
 ---
 
 ## 7. What it shows
@@ -689,6 +784,13 @@ A name in a zone is as public as a set's `id`. Zones with names only some can fi
 - **Abuse the local server.** A web page cannot read it (no CORS, `Host` check), nor make it
   resolve names or fetch sets (`Sec-Fetch-*`); an ed3k site cannot read another (one origin per
   set) or reach the client's interface (§6.2).
+- **Post as the reader.** A page of the site may `POST` a part (§6.6) with any content; nothing is
+  signed before the user saw the files and said yes. Another site, a web page or a part's own
+  document cannot post (`same-origin` only; a part's document is sandboxed).
+- **Run code as the site from a part.** Part files are served sandboxed (§6.5); only an owner page
+  that inserts part text as HTML lets it run.
+- **Fill a site with junk parts**: as `multi-author-set.md` §4; on a website only files ≤ 1 MiB
+  are fetched without the user (§6.5), the reader's filter lists and per-site switch apply.
 - **Learn who reads a site**, as its author: a script navigating to the web, or WebRTC in a
   browser without `webrtc 'block'`, reveals the reader's address (§6.3). Turning scripts off for
   the site closes both.
@@ -733,6 +835,7 @@ A name in a zone is as public as a set's `id`. Zones with names only some can fi
 - Delegations for keys of sets, live channels, rooms (bits of `Delegation.scope`), closing the
   successor-key open point there ([`file-set.md`](file-set.md) §10).
 - Lost or taken root key: successor statement signed in advance, kept offline.
-- Hidden and paid sets as websites: their origin, how the local server gets keys.
+- was: Hidden and paid sets as websites: their origin, how the local server gets keys (§6.7).
+- Parts of a hidden set as a website (`multi-author-set.md` §7).
 - Whether `NameQuery` should also carry names under a key, for a friend's petnames of zones.
 - All numbers are first values.

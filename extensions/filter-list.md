@@ -122,9 +122,11 @@ enum Verdict {
   not hidden or refused, unless the user decided it. A client does not decide between them.
 - **A list judges what is published, not who connects.** A client MUST NOT refuse a connection,
   Kad request or upload because of a list. A list holds no addresses.
-- **A storing node does not filter.** A node MUST NOT apply a list to records it stores or
-  returns for others ([`Protocol.md`](../Protocol.md) §10.3). The searching node filters, for its
-  own user; else a list many nodes follow would decide what the whole network can find.
+- **A storing node does not filter.** A node MUST NOT apply a followed list to records it
+  stores or returns for others. The searching node filters, for its own user; else a list many
+  nodes follow would decide what the whole network can find. An operator refusing entries of
+  its own choosing declines them ([`Protocol.md`](../Protocol.md) §10.3 **Declining**): a local
+  policy, not a list followed.
 
 ---
 

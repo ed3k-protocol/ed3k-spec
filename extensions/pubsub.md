@@ -267,7 +267,9 @@ Subscriber publishes a `SUB` (7) record under target `topic`.
 
 - Same as a source record but for lifetime: sent in `Store.source`, bound to the connection, unsigned,
   returned in `KadAnswer.sources` ([`Protocol.md`](../Protocol.md) §10.3).
-- **Lifetime 60 min** *(initial)*; re-stored every 30 min while subscribed.
+- **Lifetime 60 min** *(initial)*; re-stored every 30 min while subscribed. Own `Peer` changed
+  → re-stored out of turn as `SOURCE` records, with the same wait between re-stores
+  ([`Protocol.md`](../Protocol.md) §10.4 **Own address changed**); every 30 min from there.
 - Per-target limits as `SOURCE`: ≤ 8 *(initial)* per host, 32 per site
   ([`ip-diversity.md`](ip-diversity.md) §2.4), ≤ 10,000 *(initial)* records per target; a further
   node's record → `FULL`, a held one renewed ([`Protocol.md`](../Protocol.md)

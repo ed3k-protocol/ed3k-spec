@@ -101,7 +101,8 @@ target = H("ed3k v1 alias", len(scheme) as 1 byte ‖ scheme ‖ id)[0..16)
   unpacking, repair files) keeps the condition above while the name still delivers the bytes: the
   name's own network asked ≥ once per 7 *(initial)* days
   (`url`: resolver checks the link, [`hoster.md`](hoster.md) §3; `nzb-file`: sampled articles
-  still on a news server). Check finds them gone → records end; check can't tell → kept.
+  still on a news server). Check finds them gone → records end (not stored again; held ones run
+  out); check can't tell → kept.
   Deleted by the user → end at once. It MAY end them earlier by age (365 *(initial)* days from
   deletion, local setting). No `SOURCE` for it: the root may have no ed3k source, the
   name's network delivers it and the root verifies those bytes.

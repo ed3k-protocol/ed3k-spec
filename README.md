@@ -49,6 +49,8 @@ Optional features on top of the core, each announced by a capability bit or carr
 | [`friend`](./extensions/friend.md) | Finds a known node again by its key after its address changed. |
 | [`mail`](./extensions/mail.md) | Offline messages: sealed records in Kad, shared by many recipients for privacy. |
 | [`market`](./extensions/market.md) | Peer-to-peer stores, orders and ratings after OpenBazaar; payment stays on chain. |
+| [`proxy`](./extensions/proxy.md) | Fetches file hoster links for others with a premium account, paid in credits. |
+| [`service`](./extensions/service.md) | Routes calls to APIs of local processes (chain nodes, solvers, models) for others, free or prepaid. |
 | [`gateway`](./extensions/gateway.md) | Room gateway: a public node keeps room membership for a sleeping phone; keys stay on the phone. |
 | [`browse`](./extensions/browse.md) | Browses the shared files of a peer. |
 | [`hops`](./extensions/hops.md) | Anonymous paths over several hops to hide who downloads or shares. |

@@ -491,7 +491,9 @@ sealed `ORDER`.
 - A node MUST NOT move money on a section alone: it checks the chain.
 - Credits ([`credit.md`](credit.md)) are no price unit for goods: a transfer burns 10 %, an
   idle holder's balance decays, and their value comes only through the stake token they burn
-  for (credit.md §6.7). ed3k keeps payment outside.
+  for (credit.md §6.7). ed3k keeps payment outside. Credits buy capacity a node delivers over
+  the wire: upload slots, hoster fetches ([`proxy.md`](proxy.md)), service calls
+  ([`service.md`](service.md)).
 
 ## 6. Ratings
 

@@ -28,6 +28,7 @@ mod room;
 mod mail;
 mod market;
 mod gateway;
+mod service;
 
 fn hx(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
 fn unhex(s: &str) -> Vec<u8> { (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect() }
@@ -277,4 +278,5 @@ fn main() {
     mail::run(&pk1, &seed1, &pk2, &seed2);
     market::run(&pk1, &seed1, &pk2, &seed2);
     gateway::run(&pk1, &seed1, &pk2, &seed2);
+    service::run(&pk1, &seed1, &pk2, &seed2);
 }

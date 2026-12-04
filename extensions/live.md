@@ -333,6 +333,9 @@ Node in a stream, broadcaster included, publishes a record of kind `LIVE` (6) un
   not signed, returned in `KadAnswer.sources` ([`Protocol.md`](../Protocol.md) §10.3).
 - **Lifetime 10 min** *(initial)*; stored again every 5 min while in the stream. Leaving node
   lets it run out.
+- Own `Peer` changed ([`Protocol.md`](../Protocol.md) §10.4 **Own address changed**) → stored
+  again at once, then every 5 min from there; that section's wait does not apply. A store no node
+  answered waits for the next 5-min round, not 10 min: the lifetime is only 10 min.
 - Per-target limits as for `SOURCE` records: at most 8 *(initial)* per host and 32 per site
   ([`ip-diversity.md`](ip-diversity.md) §2.4), at most 10,000 *(initial)* records under one
   target; a further node's record is `FULL`, a held one renewed

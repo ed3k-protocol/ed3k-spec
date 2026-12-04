@@ -855,8 +855,8 @@ Member publishes a `SUB` record ([`pubsub.md`](pubsub.md) §5) under the room's 
 `room` for public, `target` of the current hour for private or closed (§1.2).
 
 - It is the record of [`pubsub.md`](pubsub.md) §5 in every way: source record bound to the
-  connection, unsigned, lifetime 60 min *(initial)*, re-stored every 30 min while in room,
-  with that section's per-target limits.
+  connection, unsigned, lifetime 60 min *(initial)*, re-stored every 30 min while in room
+  and out of turn on own `Peer` change, with that section's per-target limits.
 - **A private or closed room stores under target of the hour.** Member stores under the new
   target at once when the hour changes. In an hour's first 10 min *(initial)* a member finding
   nobody also looks under the previous hour's target, in the last 10 min under the next hour's,

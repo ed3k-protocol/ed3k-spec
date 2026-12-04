@@ -1,6 +1,6 @@
 # Extension: sets with several authors (`multi-author`)
 
-**Status:** draft 0.1 (2026-10-12). Not implemented. Optional in wire version 1.
+**Status:** draft 0.2 (2026-12-04: author's own store, posting key, websites, §3.3–§3.5; 0.1 2026-10-12). Implemented (packmule: every form; eMuleQt: grants, mounts, rules, certificates, parts). Optional in wire version 1.
 **Extends:** [`file-set.md`](file-set.md) §1, §2.4, §2.5 and §5, and [`Protocol.md`](../Protocol.md) §10.1, §10.3 and §10.7. § = this document unless a document is named.
 **Capability:** none of its own; a node using it sets `SETS`. Record kind 9. Two fields in `Record`, three in a manifest file, one in `FileSet`, one in `Member`.
 **Required of every `ROUTER`:** the checks of a joint head (§1.3) and storing and returning record kind `PART` (§3.4). The rest is optional.
@@ -66,6 +66,11 @@ refused, head `REJECTED`.
 - A grant has no end date; the owner ends it with a higher-`number` grant.
 - **The owner stays above the group:** may replace the grant any time, with any keys.
   `required` guards against one bad co-owner, not the owner.
+- **`seq` of co-owners.** Co-owners don't see each other's latest head before publishing.
+  *(local)* Each uses `seq` = max(own last `seq` + 1, Unix time in seconds), so the latest
+  publish wins by time. Two in the same second tie on `seq`; §1.3 order (lower `root`) decides,
+  and the other's change waits for its next version. With `required` > 1 the cosigners agree on
+  one `seq` outside ed3k.
 
 ### 1.2 The manifest
 
@@ -266,6 +271,9 @@ Cert cert = 6;                // for display only; the certificate that counts i
 - `SetFile.cert` MAY carry the author's certificate so a client with only the manifest can show
   the certified name. Not checked against set rules; never a reason to accept or refuse a part: the certificate that counts is the one in the `PART` record (§3.4, §3.5).
 - A part holds files only: no inner sets, mounts, rules or grant.
+- **Author key.** A part is signed by the key it is shown under. An author SHOULD use a key made
+  for posting, one per set unless the user chooses otherwise: the node key ties every part to
+  the node. A key for a set with issuers is the one its certificate names.
 - Readers show its files under `<dir>/<node ID of the author, 32 hex digits, lower case (Protocol.md §6.1)>/`.
   A client MAY show the certified name next to it.
 
@@ -312,6 +320,8 @@ Answer holds at most 16 *(initial)* records, in the node's own order by
 - **Without an issuer, anyone can store**, bounded by per-address flood limits, per-host and
   per-site limits, per-target count, reader's checks.
 - Reader searches one target per rule issuer, or an open set's one target.
+- Author signs its record with `expires` ≤ 7 days ahead and SHOULD sign and store it again once
+  per 24 h *(initial)* while online, as a head ([`file-set.md`](file-set.md) §5.2).
 - A follower holding a part SHOULD re-store its record when its own search stops returning it;
   author need not be online.
 
@@ -333,6 +343,7 @@ A failing part is not shown; an older version that passed is kept.
 
 - **Listing is automatic, downloading is not.** A client MAY fetch part manifests to show them;
   it MUST NOT download a part's files unless the user chose so for this set, author, or file.
+  One exception: small files a website's own pages ask for ([`name.md`](name.md) §6.5).
 - Client reads ≤ 1,024 *(initial)* parts per set; pages a part target until no node sets `more`
   or it holds that many.
 - Followers stop re-storing a part no longer shown. As everywhere, a client doesn't delete its
@@ -390,7 +401,7 @@ certificate ties key to name wherever shown.
 ## 7. Open points
 
 - Push: new part reaches followers at next check; a parts topic needs the exchange named in
-  section 6.
+  section 6. A website open in the browser checks every 10 min ([`name.md`](name.md) §6.5).
 - More than 1,024 parts per target.
 - Hidden sets ([`hidden-set.md`](hidden-set.md)) with co-owners, mounts or parts: not defined.
 - Whether an issuer should be able to revoke a certificate before it expires.

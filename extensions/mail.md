@@ -222,6 +222,8 @@ Every `ROUTER` stores, checks and returns `MAIL` (`Protocol.md` §10.3). Unsigne
   `mail_epoch`.
 - **Order:** records in order of arrival at this node. `mail_epoch` new (random, ≠ 0) whenever
   the node starts holding a target with no records, so a reader sees when an order was lost.
+  Records kept over a restart (`Protocol.md` §10.3 **Restart**) keep their order and `mail_epoch`;
+  order not kept → new `mail_epoch`.
 - **Search:** of a `Query` only `offset` read. Answer: up to 256 *(initial)* records from
   `offset` on in arrival order, `more` when further ones remain; `mail_epoch` always set.
   Deviates from the paging order of `Protocol.md` §10.3, as this document may.
@@ -246,9 +248,10 @@ timing and the storing connection (§7 here).
    **Declined stores**; outcome per record over those answers. Spill per record (§1 here). A record no node took because of host or site limits (`REJECTED`, §4
    here) is never stored again from the same address: sender tells the user it failed, or
    stores it from another address it has. A record judged not stored without `FULL` (every node `BUSY`,
-   or none answered) is stored again after 10 min *(initial)*, at most 3 times, then waits for step 2:
-   deviates from "not earlier than next refresh" (`Protocol.md` §10.8 **Publisher**); nodes that
-   answered `DECLINED` are not asked in these retries.
+   or none answered) is stored again after 10 min *(initial)*, at most 3 times, then waits for step 2.
+   None answered: as `Protocol.md` §10.8 **Publisher**. Every node `BUSY`: deviates from "not
+   earlier than next refresh" there; the 3-try cap is this document's. Nodes that answered
+   `DECLINED` are not asked in these retries.
 2. Re-stores the *same* records under the *same* target every 12 h *(initial)*, each in its own
    `Store` at a random time, so nodes newly responsible get them, until acked (§3.2 here) or 8
    days after the first store. Never reseals: a reseal is a new record the recipient would open

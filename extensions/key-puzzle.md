@@ -66,7 +66,7 @@ routers must solve at once.
 ```
 
 - Node setting `ROUTER` and `PUZZLE` sends the solution for the site it believes the peer sees
-  (public address known from earlier `observed` reports).
+  (site of its adopted endpoint, `Protocol.md` §9.2; none adopted: of its best-known address).
 - 12 bytes. Compact contacts in `KadAnswer` carry none: a contact is verified by connecting to
   it (`Protocol.md` §6.3), and that connection's `Hello` brings it.
 - Datagram binding ([`kad-datagram.md`](kad-datagram.md)) has no `Hello`: solution follows

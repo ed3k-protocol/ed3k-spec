@@ -544,7 +544,7 @@ hiding node can't proxy). `proxy` is signed under the connection's key; `Store.s
 **Storing node checks**, any failure → `REJECTED`:
 
 - `source` and `proxy` both present; `proxy.body` parses as a `Record` with `proxy` set and no
-  other of fields 2–13; `host` 1 to 253 bytes;
+  other `Record` field from 2 on; `host` 1 to 253 bytes;
 - `H("ed3k v1 proxy", host)[0..16)` = request's target;
 - signature valid under the connection's key; `expires` later than now and ≤ 24 h + 1 h
   *(initial)* ahead; `Signed` ≤ 1 KiB ([`Protocol.md`](../Protocol.md) §10.7).
@@ -565,9 +565,10 @@ answer. Searcher checks `sources` as for `SOURCE`, drops an ad whose signature f
 key (`KadAnswer.keys` by `Signed.key`, [`Protocol.md`](../Protocol.md) §10.7), whose `host` doesn't hash to the target, or whose signer's node ID isn't its source's.
 
 - Proxy publishes per hoster switched on, one ad per host name its resolver accepts for that
-  hoster (each its own target); `expires` ≤ 24 h *(initial)*. Republishes after each budget
-  day starts and when its address changes; drops it (lets it expire) when the hoster is
-  switched off or the budget is spent.
+  hoster (each its own target); `expires` ≤ 24 h *(initial)*. Republishes before `expires`
+  (a budget day may be longer), after each budget day starts, and on own `Peer` change as
+  `SOURCE` records do, with the same wait ([`Protocol.md`](../Protocol.md) §10.4 **Own address
+  changed**); drops it (lets it expire) when the hoster is switched off or the budget is spent.
 - Buyer looks up the link's host, ranks by `floor`, `quota`, `resumable`, own history. No
   asking of connected peers: premium per host is told only by the ad. Record values are claims; the `FileStatus` counts. Ads of
   many node IDs may be one operator: §7 cross-check picks proxies of different sites.

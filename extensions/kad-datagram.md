@@ -248,7 +248,8 @@ No fragmentation. Sealed `ANSWER` leaves ~1150 bytes for the body, `REQUEST` ~11
   dropped only from the end of that order; next request's `offset` counts carried ones. `http`,
   `links` only for carried sources, dropped before any record; requester can't see that, gets
   them over QUIC or from the source ([`http-source.md`](http-source.md) §2.1,
-  [`hoster.md`](hoster.md) §2). Records left out → set `more`. `sites`: one entry per carried
+  [`hoster.md`](hoster.md) §2). `proxies` and `services` go with their source: carried or dropped
+  together ([`proxy.md`](proxy.md) §9, [`service.md`](service.md) §5.1). Records left out → set `more`. `sites`: one entry per carried
   record; `keys`: every key a carried record references. zstd before measuring.
 - On `more`: ask again with `Query.offset`, or open QUIC for the rest.
 - `more` with no record → contacts left no room: ask again with `want = 0` (no contacts). Still
@@ -318,7 +319,7 @@ still costs a QUIC connection (§10.5).
 Remaining gap to eMule Kad: requester's 32-byte key, 16-byte tags; they buy authenticated node IDs.
 
 `KadAnswer` has no `observed` endpoint; an all-datagram Kad node still learns its own address
-from relay and peer sessions (§9.2).
+from relay and peer sessions (§9.2). A datagram never counts as an address report there.
 
 ---
 
