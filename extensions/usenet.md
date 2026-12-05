@@ -338,5 +338,5 @@ Client finding it starts as §4.1 (BLAKE3 judges). Other programs ignore unknown
 - Test vectors (file id, post id, article list, canonical manifest) of a two-file post, one name
   not UTF-8, in [`tests/vectors-v1.md`](../tests/vectors-v1.md).
 - Are differing part sizes within one file common enough to need more than "ask and correct"?
-- Posting to Usenet from ed3k not specified.
+- Posting to Usenet from ed3k: [`usenet-post.md`](usenet-post.md).
 - All numbers are first values.

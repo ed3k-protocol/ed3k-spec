@@ -2766,6 +2766,7 @@ separate program next to an ordinary node, no further role (§11).
 | Other names of a file | none | record kind 13; field in `Record`, `Store`, `KadAnswer` | [`extensions/alias.md`](extensions/alias.md) |
 | Torrents as file sets | none (`SETS`) | two schemes of `ALIAS`; field in manifest; `bt` in `ed3k:file` links | [`extensions/torrent.md`](extensions/torrent.md) |
 | Usenet posts as file sets | none (`SETS`) | two schemes of `ALIAS`; field in manifest; article list file format | [`extensions/usenet.md`](extensions/usenet.md) |
+| Posting to Usenet (on hold, do not implement) | none (`SETS`) | field in manifest; two fields in `Alias`; message IDs derived from a root | [`extensions/usenet-post.md`](extensions/usenet-post.md) |
 | Videos named on a chain | none (`SETS`) | field in manifest; `b3`, `sz`, `ipfs` in `ed3k:set` links, `ipfs` in `ed3k:file` links; set layout an IPFS gateway or web server can serve as is; `ed3k:set`, `ed3k:file` links for attachments of other entries; contracts on own chain, via RPC | [`extensions/chaintube.md`](extensions/chaintube.md) |
 | Shared filter lists | none | list file format | [`extensions/filter-list.md`](extensions/filter-list.md) |
 | First contact | none | node list file format (fetched and shipped); `ed3k:nodes` links | [`extensions/bootstrap.md`](extensions/bootstrap.md) |
@@ -3134,6 +3135,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Other names: records per root and scheme per publisher; roots per target (per key / per site / in all); records kept per root; records per answer; roots tried per name; `entry`, `password` max; site count saturates at | 4; 2 / 8 / 64; 3; 16; 3; 255 B, 128 B; 255 |
 | Torrents: `info_size` max, sets tried per torrent | 32 MiB, 3 |
 | Usenet: article list max, sets tried per NZB, `nzb-file` records per post, `nzb-file` lookups per NZB | 32 MiB, 3, 256, 256 |
+| Usenet posting: part size, line length, connections, head tries, `posted` per manifest, check after posting / other servers, sample per server, check every, `checked` ignored after, repost wait, daily budget, repair files | 786,432 B, 128, 60, 4, 64, 10 min / 2 h, 64, 7 days, 30 days, 0–72 h, 10 GiB, 5 % |
 | Videos on chain: files per upload set, subtitles, picture and playlist max, link max, blocks per log read, gateways per video | 64, 1 MiB, 512 B, 2,048, 3 |
 | Videos on chain, shown max: title, tag, tags, comment; avatar picture max | 256 B, 64 B, 16, 8,192 B; 1 MiB |
 | Videos on chain, attachments: `media` value max, files per set, gateways per file; fetched unasked: manifest max, picture max, pictures per entry; picture refused above (side, pixels) | 512 B, 64, 3; 64 KiB, 1 MiB, 4; 16,384 px, 64 million |

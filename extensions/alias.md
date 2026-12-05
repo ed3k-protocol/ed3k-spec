@@ -40,6 +40,7 @@ message Alias {
   uint64 set_size = 8;
   string entry = 9;           // PACKED: path of the file inside the archive, "/" between components; absent = the only file
   string password = 10;       // PACKED, and SET of `b3`: password of the archive, if it has one
+  // fields 11, 12 belong to the optional Usenet posting extension (usenet-post.md §6.1)
 
   enum Relation {
     SAME = 0;                 // the bytes that `id` names are the file `root`

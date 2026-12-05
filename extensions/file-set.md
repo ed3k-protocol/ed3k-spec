@@ -51,6 +51,7 @@ message FileSet {
   // field 11 belongs to the optional extension for videos named on a chain (chaintube.md §2.3)
   // fields 12 to 14 belong to the optional paid subscription extension (subscription.md §8)
   repeated string exts = 15;  // optional: file name extensions the author suggests followers download (§5.3)
+  // field 16 belongs to the optional Usenet posting extension (usenet-post.md §3.1)
 }
 
 message Member {

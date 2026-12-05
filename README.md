@@ -31,6 +31,7 @@ Optional features on top of the core, each announced by a capability bit or carr
 |---|---|
 | [`torrent`](./extensions/torrent.md) | Maps BitTorrent torrents to file sets, so torrent peers and ed3k peers serve the same file. |
 | [`usenet`](./extensions/usenet.md) | Maps Usenet posts (NZB) to file sets, so articles from news servers fill the same download. |
+| [`usenet-post`](./extensions/usenet-post.md) | Posts shared files to Usenet, so they stay reachable while no ed3k node holding them is online. **On hold: do not implement.** |
 | [`hoster`](./extensions/hoster.md) | Publishes links at file hosters as sources of a file. |
 | [`http-source`](./extensions/http-source.md) | Adds plain HTTP(S) URLs as download sources. |
 | [`alias`](./extensions/alias.md) | Links other names of a file (eD2K, BitTorrent, Usenet, …) to its BLAKE3 root in Kad. |
