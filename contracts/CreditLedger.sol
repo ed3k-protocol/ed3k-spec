@@ -3,9 +3,11 @@
 //
 // Ledger of the ed3k credit extension (extensions/credit.md §6).
 //
-// NOT AUDITED, NOT DEPLOYED. Compiled with solc 0.8.37 and unit-, fuzz- and invariant-tested
-// with Foundry on 2026-10-18 (tests/contracts). The contract is immutable
-// and has no owner: a fault cannot be fixed after deployment. It needs an external audit first.
+// NOT AUDITED. DEPLOYED 2026-11-30 on the public network (credit.md §7.1): chain ID 4662, block 2,
+// address 0x7dB47ff66ED4827F340C422dE2C13429DA50dB10; its ED3K at 0xE511f5bA1371Fdac1F82AcaF8aC17dfA6E89704f.
+// Compiled with solc 0.8.37 and unit-, fuzz- and invariant-tested with Foundry on 2026-10-18
+// (tests/contracts). The contract is immutable and has no owner: a fault cannot be fixed after
+// deployment, only by a new ledger. No external audit yet.
 // The numbers marked (initial) were not simulated.
 // Licenses, conversion cap and gas grant (credit.md §6.6–§6.8) added 2026-11-28, activity per pair and
 // day, grant on a mint only and licensed age from activation 2026-11-29, all tested the same way;

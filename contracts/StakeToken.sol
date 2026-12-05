@@ -3,7 +3,8 @@
 //
 // Stake token of the ed3k credit extension (extensions/credit.md §6.7).
 //
-// NOT AUDITED, NOT DEPLOYED. A plain ERC-20 with EIP-2612: no decay, no burn on transfer,
+// NOT AUDITED. DEPLOYED 2026-11-30 by the ledger (credit.md §7.1): chain ID 4662,
+// address 0xE511f5bA1371Fdac1F82AcaF8aC17dfA6E89704f. A plain ERC-20 with EIP-2612: no decay, no burn on transfer,
 // no owner. Only the ledger that created it mints, for credits burned there, and burns, from an
 // account that buys gas coin there (credit.md §6.9).
 pragma solidity ^0.8.24;
