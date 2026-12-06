@@ -42,7 +42,7 @@ request/answer to the backend; **paid stream** = a priority file turn ([`credit.
 ```
 svc    = family "/" name [ "@" variant ]       each part 1 or more of a–z 0–9 . -; svc 3 to 64 B   (wire)
 target = H("ed3k v1 service", svc ‖ shard(1))[0..16)
-shard  = publisher's node ID[0] mod 8                                                         (wire)
+shard  = publisher's node ID[0] mod 8, first byte (not the r of Protocol.md §6.3)             (wire)
 ```
 
 Storing node and searcher both check the grammar; a name failing it is no name (§5.1).

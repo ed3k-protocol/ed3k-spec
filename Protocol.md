@@ -43,7 +43,8 @@ read as in RFC 2119.
   non-`optional` field that is absent reads as its default (0, empty), as in proto3, and MUST
   NOT be given a meaning differing from its default's.
 - **Canonical serialisation.** Where a document requires it: fields in ascending field number,
-  each once, repeated fields in order, every varint shortest, default-valued fields left out, no
+  each once, repeated fields in order, every varint shortest, default-valued fields left out
+  except a present `optional` field (written even at its default: `epoch = 0` stays), no
   unknown fields. Elsewhere not canonical; a reader MUST accept any valid encoding.
 - A fixed-layout `bytes` field of a length the layout does not allow makes its message malformed
   (`Error{MALFORMED}`; `REJECTED` for a record), unless its document names another outcome. A
@@ -173,6 +174,11 @@ close it: [`docs/transport-bindings.md`](docs/transport-bindings.md).
 ### 4.1 QUIC profile
 
 - QUIC version 1 (RFC 9000/9001/9002) with TLS 1.3. ALPN `ed3k/1`. No SNI.
+- **Key exchange X25519 only.** Initiator offers group X25519 alone, with its key share;
+  responder selects it. §4.4's sizes assume this one-datagram ClientHello. *(Informative:)*
+  OpenSSL ≥ 3.5 offers X25519MLKEM768 with a key share by default, making the ClientHello two
+  Initials: set the groups (`SSL_CTX_set1_groups_list(ctx, "X25519")`). A hybrid group is a
+  later upgrade ([`docs/hybrid-key-exchange.md`](docs/hybrid-key-exchange.md)).
 - **Host ALPNs.** A node MAY also accept connections under other ALPNs on its port, for its own
   program's use (e.g. a client reaching its user's own node). Such a connection uses this binding
   (§4.1 to §4.5: datagrams keyed by the acceptor's `obf_id`, raw keys, `NO_KEY`, `WRONG_PEER`) but
@@ -573,8 +579,9 @@ Profile:
 - magicless zstd frames, no content checksum, no content size field
 - window size at most 1 MiB
 - no dictionary (no `Dictionary_ID` in the frame header; a receiver also reads an ID of 0 so, and a
-  sender never writes one), or dictionary `ed3k-v1`, dictionary ID 1, shipped with this spec
-  (`dict/ed3k-v1.dict`, trained on a corpus of real messages before the format is frozen)
+  sender never writes one), or dictionary `ed3k-v1`, dictionary ID 1, **shipped later** with a
+  revision of this spec (`dict/ed3k-v1.dict`, trained on a corpus of real messages; not
+  published yet, Appendix B). Until then every node announces `dict = 0`
 - each body compressed on its own; no context carried between messages
 - a receiver MUST stop and answer `Error{MALFORMED}` when output exceeds 1 MiB (an initiator
   reading an answer resets the exchange instead, §5.2)
@@ -590,8 +597,8 @@ frame w/o dictionary is always accepted. A sender learns what the peer holds fro
 `Hello.dict` (§5.5):
 
 - A node announcing `dict = n` MUST hold every dictionary from 1 to n. A node SHOULD hold
-  dictionary 1 as soon as published; `dict` absent or 0 says it holds none, expected of an
-  incomplete implementation only.
+  dictionary 1 as soon as published; `dict` absent or 0 says it holds none, expected, once
+  dictionary 1 is published, of an incomplete implementation only.
 - A sender MUST NOT use a dictionary with an ID above the peer's `dict`. Until the peer's `Hello`
   arrived it sends w/o dictionary or uncompressed.
 - A receiver answers a frame needing a dictionary it lacks with `Error{UNSUPPORTED}`.
@@ -888,6 +895,12 @@ of a file can be verified against the root w/o the rest.
 - **Block:** 256 KiB (2⁸ chunks). Unit of verification and of hash exchange.
 - **Piece:** 4 MiB (16 blocks). Unit of availability bitmaps.
 
+*(Informative:)* this needs BLAKE3 internals beyond the plain hasher: the chaining value of a
+non-root chunk with its global chunk counter, and of a parent node with and without the ROOT
+flag. The Rust crate exposes them (`hazmat`); the C library (`blake3.h`, 1.8.x) does not, so a C
+or C++ implementation writes the compression function, flags and counter handling itself
+(~150 lines) and keeps the library for plain hashing. Vectors: §12.4 tree and proofs.
+
 A downloader fetches block chaining values with `HashRequest` (§12.4), verifies them against the
 root, then each received block on its own. A corrupt block is detected after 256 KiB, its sender
 known exactly. Hash data is 32 bytes per block, 0.012 % of the file. A file of at
@@ -1074,7 +1087,10 @@ node then `open` there without evidence, asks no `ReachTest` there, sets `ROUTER
 adopting needs reports from 3 sites. After the first `Hello` of a `ROUTER` the node dialled in that
 family, it takes the routing ID of the `observed` endpoint in it, if acceptable, and looks up
 that ID and the two IDs differing from it in the first and in the second bit; these lead to
-further sites. Done once per family.
+further sites. Done once per family. Until an endpoint is adopted in the family, that routing ID
+also orders the family's table (§10.2); it is not the node's own (not responsible, §10.3).
+Adopting re-buckets the table under the adopted one; losing the adopted endpoint keeps the
+table ordered by the last one. Before either, the node ID orders it.
 
 **Unasked connections.** A connection completing from a host the node sent nothing to in the last
 60 min *(initial)* cannot have passed a NAT or stateful firewall. Two such from different sites within
@@ -1350,7 +1366,7 @@ Comparison: [`docs/nat-traversal-comparison.md`](docs/nat-traversal-comparison.m
 | `SOURCE`, `NOTE`, `MEMBER` | `root[0..16)` |
 | `HEAD` | `H("ed3k v1 set head", key ‖ id)[0..16)`; author's key, set's `id` ([`extensions/file-set.md`](extensions/file-set.md) §5.1) |
 | `LIVE` | `H("ed3k v1 live", key ‖ id)[0..16)`; channel's key and `id` ([`extensions/live.md`](extensions/live.md) §1.1). Private channel: target changes hourly (§10.4 there) |
-| `HIDDEN` | `H("ed3k v1 hidden head target", base ‖ period(8))[0..16)`; value from set's key and day number ([`extensions/hidden-set.md`](extensions/hidden-set.md) §2) |
+| `HIDDEN` | `H("ed3k v1 hidden head target", base(16) ‖ period(8))[0..16)`; `base` = `H("ed3k v1 hidden head", key)[0..16)` from set's key, and day number ([`extensions/hidden-set.md`](extensions/hidden-set.md) §2) |
 | `PART` | `H("ed3k v1 parts", key ‖ id ‖ issuer key)[0..16)`; owner key, set's `id`, key of the issuer whose certificate the record carries, or no issuer key ([`extensions/multi-author-set.md`](extensions/multi-author-set.md) §3.4) |
 | `FRIEND` | `H("ed3k v1 friend target", k ‖ period(8))[0..16)`; value from two friends' keys, or a friend link, and day number ([`extensions/friend.md`](extensions/friend.md) §4). Friend request has own target (§3 there) |
 | `ANON` | `root[0..16)`, as `SOURCE`: source reached through other nodes, no address ([`extensions/hops.md`](extensions/hops.md) §4.3) |
@@ -1427,9 +1443,16 @@ refuses a record under any other target (§10.7). `Query` (§10.3) matches again
 ### 10.2 Routing table
 
 Buckets of K = 10 *(initial)* verified contacts, ordered by XOR distance between routing IDs.
+Bucket i (0..127) of a family holds the contacts whose routing ID shares exactly i leading bits
+with the own routing ID of that family (§9.2 **First lookups** before one is adopted); no
+splitting. "Bucket full", the dialled-in share and the per-bucket limits of
+[`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.1 refer to this layout.
 Entry = one (node ID, endpoint) pair; a dual-stack node gives two entries at two positions. A
 family's buckets are by distance to the node's own routing ID of that family (§6.3); when that routing ID
-changes with an address change, the family's entries are re-bucketed under the new one. A node
+changes with an address change, the family's entries are re-bucketed under the new one: placed
+again oldest first (time of insertion) under the bucket, dialled-in and diversity limits; one
+that no longer fits is removed, its host group then under the identity churn rule
+([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.1). A node
 enters a family's table only if it set `ROUTER` and its `Hello` on a connection of that family
 says `nat = 1`. A contact learned otherwise, from a `KadAnswer`, waits for such a `Hello`. A
 contact whose `Hello` on a later connection of that family no longer has `ROUTER` set and
@@ -1445,7 +1468,9 @@ An emptied table: [`extensions/bootstrap.md`](extensions/bootstrap.md) §4.1.
 
 **Maintenance.** A bucket no lookup touched for 60 min *(initial)* gets a lookup for a random ID
 in its range. A contact unverified for 60 min *(initial)* is reconnected and sent a `KadRequest`;
-failure counts toward the two above. Both run in background, spread over the hour, so a quiet
+failure counts toward the two above. Only a `KadAnswer` counting no failed attempt verifies a
+table contact again and restarts its 60 min; a completed connection alone does not, nor an
+`Error`. Both run in background, spread over the hour, so a quiet
 node neither keeps dead contacts nor bursts. Insertion obeys the per-bucket and per-table limits
 of [`extensions/ip-diversity.md`](extensions/ip-diversity.md), which hold for table contacts at
 all times: if they ever tighten, the node rechecks the table and removes what no longer fits
@@ -1604,7 +1629,8 @@ Rules:
   the answerer's routing ID in the connection's family (what the answerer judged by, above;
   requester computes it from the answerer's address on that connection), never one in the other
   family. An answer with a contact after the 16th counts as one failed attempt for the answerer (§10.2); a correct node
-  cannot produce one. A not-closer contact is only dropped: a node whose address just changed can
+  cannot produce one, also in a family not asked for. Contacts of a family not in `want`
+  (§8.2 (3)) are dropped; the answer is not failed for them. A not-closer contact is only dropped: a node whose address just changed can
   return one honestly. Check precedes the filters of
   [`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.2.
 - **Responsibility.** A node is responsible for a target when, in the family of the connection the request
@@ -1830,6 +1856,10 @@ lookup with no candidate left to query ends with fewer than M answers.
   another host, site or block than the nodes that ended the walk.
 - M doesn't change the closest set. A node asked for this reason joins it only if among the R
   closest.
+- *(Informative:)* a node with nothing closer than itself returns no contacts (§10.3), even
+  when it knows the next closest. A complete closest set thus relies on neighbourhoods filled
+  by bucket refresh (§10.2); right after bootstrap, with sparse tables, a lookup can miss some
+  of the true closest nodes (seen in one of three own-ID lookups of a 24-node test).
 - **Declined stores.** A store lookup whose closest set has fewer than 4 *(initial)* `STORED`
   for a record, `DECLINED` among the rest, MAY send that record to up to 4 *(initial)* more
   responsible nodes next in distance, not yet asked. They don't join the closest set.
@@ -3189,8 +3219,10 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
   signatures of a bid and a receipt, under a test domain: chain ID and contract of the public
   network not assigned yet
   ([`extensions/credit.md`](extensions/credit.md) §7.1).
-- The zstd dictionary does not exist yet; needs a message corpus. Until published, every node
-  announces `dict = 0` and sends frames without a dictionary (§5.3).
+- The zstd dictionary `ed3k-v1` is shipped later: needs a corpus of real messages. Until
+  published, every node announces `dict = 0` and sends frames without a dictionary (§5.3).
+  Kad datagrams ([`extensions/kad-datagram.md`](extensions/kad-datagram.md)) carry no `Hello`,
+  so how a datagram sender learns the peer's `dict` is open.
 - Field numbers of every message are collected in `proto/ed3k.proto`; a change in a document has
   to be made there too.
 - Raw-public-key support has to be confirmed in the TLS library each implementation chooses.

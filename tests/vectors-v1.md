@@ -98,9 +98,9 @@ The sample file's root is `453b9482e0d4f14e084be18f10b4b16b0f61bfa2ffae0f6e48fc4
 | `SUB` | `H("ed3k v1 topic", 01 ‖ key ‖ id)` (type 1) | `f48c084b69dab97e1a4beaa74d48bb1f` |
 | `ALIAS` | `H("ed3k v1 alias", 04 ‖ "ed2k" ‖ alias id)` | `9f8d46b06d714c56e4648bf6aa932c32` |
 | `PROXY` | `H("ed3k v1 proxy", "example.com")` | `5237c9f9b9485e7fe17dbc339f4841fe` |
-| `SVC` | `H("ed3k v1 service", "jsonrpc/eth@1" ‖ 07)` (shard of the sample node ID) | `cc298f6b2818804d98128a444f76785c` |
-| `HIDDEN` base | `H("ed3k v1 hidden head", key)` | `08299d3a4b291d676e0ecd0d39db534a` |
-| `HIDDEN` | `H("ed3k v1 hidden head target", base ‖ period)` | `3566278da07fab366afdbc5f4d76265c` |
+| `SVC` | `H("ed3k v1 service", "jsonrpc/eth@1" ‖ 07)` (shard = sample node ID[0] mod 8 = `07`; not the `r` of §6.3) | `cc298f6b2818804d98128a444f76785c` |
+| `HIDDEN` base | `H("ed3k v1 hidden head", key)[0..16)` | `08299d3a4b291d676e0ecd0d39db534a` |
+| `HIDDEN` | `H("ed3k v1 hidden head target", base(16) ‖ period(8))` | `3566278da07fab366afdbc5f4d76265c` |
 
 `FRIEND`, open link (friend.md §2 and §4):
 
@@ -1172,6 +1172,19 @@ Sealed      = { seq = 1, data = nonce ‖ ChaCha20(k_head, nonce, Head), epoch =
             = 08011238000102030405060708090a0b4b46892aec177c4e899469bc090717d73a839ec628637b6a192d801b9ffa86e1
               3c4abac4e5d896aed73c8da8189d02
               (63 bytes)
+```
+
+**`optional` at its default** (`Protocol.md` §0, canonical serialisation). Encoding only: the
+same `Sealed` with `epoch = 0` present keeps the field (`18 00`); with `epoch` absent (not
+sealed) it is left out. Epoch 0 is a valid epoch (subscription.md §3):
+
+```
+epoch = 0   = 08011238000102030405060708090a0b4b46892aec177c4e899469bc090717d73a839ec628637b6a192d801b9ffa86e1
+              3c4abac4e5d896aed73c8da81800
+              (62 bytes)
+absent      = 08011238000102030405060708090a0b4b46892aec177c4e899469bc090717d73a839ec628637b6a192d801b9ffa86e1
+              3c4abac4e5d896aed73c8da8
+              (60 bytes)
 ```
 
 **Topic of the set** (§8.4), sample day:
