@@ -1,6 +1,6 @@
 # Extension: videos named on a chain (`chaintube`)
 
-**Status:** draft 0.4 (2026-10-13). Not implemented. Optional in wire version 1.
+**Status:** draft 0.4 (2026-10-13; 2026-12-06: set served by path over HTTP, §5.6). Not implemented. Optional in wire version 1.
 **Extends:** [`file-set.md`](file-set.md) §1, §2.4 and §5, [`http-source.md`](http-source.md) §2, and [`Protocol.md`](../Protocol.md) §11 and §13.2. § = this document unless a document is named.
 **Capability:** none (`SETS`). No message types or record kinds; one manifest field, three parameters in `ed3k:set` links and one in `ed3k:file` links, a set layout, a rule for links of other entries, and chain reads/transactions outside ed3k.
 
@@ -21,6 +21,7 @@ This extension makes ed3k the place where the media is.
 - A **site** = separate program beside an ordinary ed3k node; no new ed3k role (§5).
 - A site MAY keep media in **IPFS**, served from its IPFS node's HTTP gateway. Same files are then
   ed3k and IPFS files at once, one layout (§5.5).
+- Any HTTP server MAY serve a set version by its manifest root, same layout, no IPFS (§5.6).
 
 File transfer unchanged. A node without this extension stores, uploads, downloads every file of
 such a set.
@@ -563,7 +564,8 @@ else.
   and beside its `SOURCE` record, per that document. ed3k clients then fetch from gateway and peers
   at once, verifying every byte under the root.
 - A site node SHOULD be a `ROUTER`, reachable without signalling.
-- A site keeping media in IPFS does all this with its IPFS node's gateway (§5.5).
+- A site keeping media in IPFS does all this with its IPFS node's gateway (§5.5); one without,
+  with its §5.6 server.
 
 None of this is required for a video to exist; an upload seeded by its author alone is valid.
 
@@ -692,6 +694,59 @@ node checks blocks against the CID, a foreign gateway is believed.
 node's store, not a second copy, and verifies them under their roots before serving a block, as
 always.
 
+### 5.6 A set served by path over HTTP
+
+Any HTTP server can be a source of a set version: it serves the version by its manifest root,
+laid out as the §5.5 directory. A static server over such a directory qualifies; so does an ed3k
+node fetching members on demand. No IPFS, no new identity: the root is the name.
+
+```
+<base>/<path of the member>     each member at its manifest path
+<base>/ed3k/set                 the manifest (its root = b3 of the link)
+<base>/ed3k/<root, base32>      hash body of a member (http-source.md §3.1)
+```
+
+| Server | `<base>` of a set version | One file (`ed3k:file`) |
+|---|---|---|
+| any | `<host>/ed3k/v1/set/<b3>` | `<host>/ed3k/v1/file/<root>` |
+| IPFS gateway (§5.5) | `<gateway>/ipfs/<CID>` | `<gateway>/ipfs/<CID>` |
+
+- `<b3>`, `<root>`: base32 lower case, no padding, as in links. No other spelling is a name.
+- **Version, never head.** A server holding only another version of the set answers 404 for
+  `b3`, never the newer one.
+- Each base = a plain HTTP source (`http-source.md` §1) of every member. Bytes count once they
+  pass under the root; a server that lies costs failed fetches.
+- Answers immutable: `ETag: "<root>"`, `Cache-Control: public, max-age=31536000, immutable`,
+  `Accept-Ranges: bytes`. One range → 206; several → 200, whole body; past the end → 416.
+- Content stranger-made: `X-Content-Type-Options: nosniff` and `Content-Security-Policy:
+  sandbox` on every answer. `Content-Type` from first bytes for §3.4 shown-in-place types, plus
+  `application/vnd.apple.mpegurl` for a member at a `.m3u8` path whose body starts `#EXTM3U` (a
+  playlist; no scripts). All else, `ed3k/` files included, `application/octet-stream` +
+  `Content-Disposition: attachment`.
+- `GET <host>/ed3k/v1/status` → `{"v": 1, "node": bool}` for probing; `node` = an ed3k node
+  answers behind it (can fetch what it does not hold).
+- **No base in the link.** A client MAY build these URLs for user-configured servers, ≤ 3 per
+  video *(initial)*; §5.5 gateway rules hold (none built in, the narrow address exception for a
+  server on the user's own machine). A site node hands its base out as §5.2 says.
+
+**An ed3k node as server** (MAY; operator opt-in, off by default):
+
+- Fetches a version not held by pinned follow (§3.2): needs `key`, `id`, `sz` of the link, given
+  as query `?key=&id=&sz=`; the manifest is checked as §3.2 before any member is served.
+- Members fetched on demand, Range order; only verified bytes sent; waits bounded (504).
+- A single file not held needs its size: `?sz=`, else 404.
+- **Who it serves is the operator's list of sites** (origins). A request with an `Origin` not on
+  it is refused (403), so no other page can make the node fetch. Preflight answers
+  `Access-Control-Allow-Private-Network: true` for listed origins only.
+- `Host` must be a name the server has (its addresses, `localhost`, configured names), else 421:
+  DNS rebinding reaches nothing.
+- Fetches not held: limited per minute; operator chooses who may start them (nobody, listed
+  sites and local players, anyone).
+- Listens on loopback unless the operator names other addresses. A public one MAY require a
+  token from non-loopback clients.
+- **Leaks:** a web page probing a local node learns the visitor runs one. Players SHOULD ask the
+  user before probing; nodes answer only listed sites.
+
 ---
 
 ## 6. What an attacker can do
@@ -704,7 +759,7 @@ always.
 | **A site holding a channel key, or a thief of one, changes a video** | cannot: reader takes the chain-named version, follows no head (§3.2) |
 | **A remote RPC node lies** | two independent providers (§4.3). Cannot sign for anyone |
 | **A false `ipfs` in a link**, or a gateway sending other bytes | bytes fail under root; source dropped. Web player without ed3k has no such check (§5.5) |
-| **A link names a gateway inside the reader's network** | links name a CID, never a host; gateways are the user's or come with a source and pass `http-source.md` §5 address checks |
+| **A link names a gateway inside the reader's network** | links name a CID, never a host; gateways and §5.6 servers are the user's or come with a source and pass `http-source.md` §5 address checks |
 | **Long strings on the chain** | display limits (§4.3), 512 bytes per link (§3.1) |
 | **Markup or links in a title or comment** | shown as plain text |
 | **An attachment seeded only by its writer**, to learn who reads a thread | nothing fetched before user asks; pictures on their own only if allowed (§3.4). Rest in §7 |
@@ -776,8 +831,9 @@ always.
 - **Tips and credits.** Votes carry chain-coin payment; credits ([`credit.md`](credit.md)) live on
   another chain. Nothing joins them.
 - **The contracts are a draft.** No profile contract deployed. Contract changes change §4.1.
-- A site not using IPFS serves files under its own paths. §2.1 layout under one base URL would let
-  a web front end use any site's server; no link parameter names such a base today.
+- A §5.6 base is found by config only; no link parameter names one (§9, *A gateway URL in the
+  link*). A node fetching a set not held needs `key` and `id` as query; a `b3`-only lookup would
+  keep URLs shorter.
 - How fast common IPFS nodes' gateways answer `Range` on large files: not measured.
 - **Who pays the fee** is outside this extension. Contracts take a call from the account itself, or
   an account-signed request (EIP-712) a site sends through a forwarder contract (ERC-2771) and pays
