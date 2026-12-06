@@ -304,7 +304,7 @@ target = H("ed3k v1 name claim", name)[0..16)
 ```
 
 Claim = *publisher calls this zone by this name.* Signed by publisher, any key, like a keyword
-record (`Protocol.md` §10.7). Lifetime 24 h *(initial)*, re-stored every 20 h *(initial)*. Travels in
+record (`Protocol.md` §10.7). Lifetime 7 days *(initial)*, re-stored 2 h *(initial)* before its end (`Protocol.md` §10.3 7-day switch; 24 h, every 20 h before). Travels in
 `Store.names` and `KadAnswer.names`.
 
 **Publisher**

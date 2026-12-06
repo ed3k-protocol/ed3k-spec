@@ -1752,9 +1752,10 @@ Rules:
   by the dial limits of [`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.5.
 - **Keyword and note records are signed** by their publisher (§10.7). Content is still a claim;
   the signature fixes who made it.
-- Lifetimes *(initial)*: `SOURCE`, `ANON` and `FRIEND` 5 h, `GATE` 1 h, `KEYWORD` 24 h, `NOTE` 24 h, `MEMBER`, `ALIAS`, `CLAIM` and `PROXY` 24 h, `SVC` 5 h, `LIVE` 10 min, `SUB` 60 min, `HEAD`, `HIDDEN`, `PART`
+- Lifetimes *(initial)*: `SOURCE`, `ANON` and `FRIEND` 5 h, `GATE` 1 h, `KEYWORD`, `NOTE`, `MEMBER`, `ALIAS` and `CLAIM` 7 days, `PROXY` 24 h, `SVC` 5 h, `LIVE` 10 min, `SUB` 60 min, `HEAD`, `HIDDEN`, `PART`
   and `NAME` up to 7 days, `MAIL` 8 days after its target's first record at that node. Republish before expiry; how long before is local policy where the kind
   names no interval.
+- **7-day switch.** `KEYWORD`, `NOTE`, `MEMBER`, `ALIAS`, `CLAIM` carry no `Peer`: an address change leaves them valid. Storing nodes accept 7 days at once; publishers sign 24 h until 2026-12-20 00:00 UTC, 7 days from then (§16). A publisher MAY still sign 24 h for a target whose closest known nodes include one whose `Hello.agent` shows a version that refuses 7 days. SHOULD be stored again only a few hours before `expires` (2 h *(initial)*).
 - A `Store` holds at most 256 *(initial)* records, all record fields together; every record after
   the 256th is `REJECTED`, yet still counts as held: a `Store` whose only record of `kind` comes
   after the 256th is answered per record, not `Error{MALFORMED}`. Requests per minute accepted per
@@ -1933,7 +1934,7 @@ the walk + responsible set; no protocol trick removes that. Design keeps every o
 | Keyword records batched per node | All files sharing a keyword go in one `Store` |
 | Source records batched per region | Targets sharing closest nodes go in one `Store` per node (§10.4) |
 | Index nodes | Node logged in to an index node (§11) publishes/searches there over one connection; Kad for keywords only as fallback |
-| Long record lifetimes | Publishing is the dominant Kad load; a source re-stored every 4 h, a keyword record before its 24 h end, not per search |
+| Long record lifetimes | Publishing is the dominant Kad load; a source re-stored every 4 h, a keyword record before its 7-day end, not per search |
 
 Expected cost of a lookup with operation: 3–4 hops, 8–12 nodes contacted (≥ M = 9 for a store),
 5–9 of them new connections: ≈ 15–25 KB vs 3–5 KB in eMule Kad. Price of one authentication/anti-spoofing
@@ -3058,7 +3059,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Diversity: `SOURCE` records per file and `LIVE` and `SUB` records per target, `ANON` records per target, `KEYWORD` and `NOTE` publishers counted per entry, per host / site | 8 / 32, 4 / 8, 1 / 1 |
 | Diversity, over all targets, per host / site: `HEAD` and `HIDDEN` records held, `GATE` records held, `NAME` records held, `MAIL` records held | 1,024 / 4,096, 64 / 256, 1,024 / 4,096, 4,096 / 16,384 |
 | Diversity: failed or pending dials per file and hour (source endpoints of both families, relays and gates), per host / site / block; per host and hour over all files | 2 / 4 / 8; 8 |
-| Record lifetimes: source (also anonymous) and friend, keyword, note, member and alias and claim, live, subscriber, gate, head and hidden head and part and name | 5 h, 24 h, 24 h, 24 h, 10 min, 60 min, 1 h, up to 7 days |
+| Record lifetimes: source (also anonymous) and friend, keyword, note, member and alias and claim, live, subscriber, gate, head and hidden head and part and name; 7-day kinds signed 24 h until, stored again before `expires` | 5 h, 7 days, 7 days, 7 days, 10 min, 60 min, 1 h, up to 7 days; 2026-12-20, 2 h |
 | `ALIAS` of a deleted file ([`extensions/alias.md`](extensions/alias.md) §3): its name checked at least every; MAY end by age after | 7 days; 365 days |
 | Search answer: keyword records, notes, sources and anonymous sources together max; paging secret replaced every | 100, 100, 100; 24 h |
 | Keyword target: records kept per file, files per publisher key / per publisher site; notes per file target, in all / per publisher host / per publisher site | 3, 1,000 / 2,000; 64 / 4 / 8 |
