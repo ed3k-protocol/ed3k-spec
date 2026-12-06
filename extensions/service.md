@@ -1,6 +1,6 @@
 # Extension: routed services (`service`)
 
-**Status:** draft 0.4 (2026-12-04). Registered in `Protocol.md`; not implemented. Optional in wire version 1.
+**Status:** draft 0.5 (2026-12-06). Registered in `Protocol.md`; not implemented. Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §4.1, §5.1, §5.2, §10.1, §10.3, §10.7, §11, §13.1, §13.2; [`credit.md`](credit.md) §3.1, §3.2, §4.1, §5.1, §5.2. § = this document unless a document is named.
 **Uses:** [`proxy.md`](proxy.md) §9 (record rules), [`gateway.md`](gateway.md) §1.1 (puzzle), [`subscription.md`](subscription.md) §3, §9 (sale URL, voucher), [`hops.md`](hops.md) §3, §4.3, [`friend.md`](friend.md), [`ip-diversity.md`](ip-diversity.md) §1, §2.4.
 **Capability:** bit 24, `SERVICE`. Message types 68 `SvcRequest`, 69 `SvcEvent` (two-byte tags). Record kind 18 `SVC`; one field each in `Record`, `Store`, `KadAnswer`; `ed3k:svc` links.
@@ -96,9 +96,12 @@ whole") apply to the first frame. A frame body stays ≤ 1 MiB (§5.2 there).
   session is open (§4.1 there). Closing it ends the session and every call of it.
 - **Call exchange:** one per call, on the session's connection. Request = `SvcRequest{call}`,
   then `SvcRequest{data}` frames while `more` is true, then half-close. Answer = `SvcEvent{result}`,
-  then `SvcEvent{data}` while `more` is true, then close. Parallel calls don't block each other.
+  then `SvcEvent{data}` while `more` is true, then close. The last answer frame (`more` = false)
+  carries the call's final units: `SvcResult.units` if it is the `result` frame, else
+  `SvcEvent.units`. Parallel calls don't block each other.
 - **Pipe** (`pipe` family): a call exchange whose `data` frames run both ways, in any order,
-  until each side half-closes. Payment and limits stay on the session exchange.
+  until each side half-closes; the provider's last frame carries `units` as above. Payment and
+  limits stay on the session exchange.
 - **Not a queue entry.** A session takes no upload slot and has no place in the queue of
   [`Protocol.md`](../Protocol.md) §12.5. Session and call exchanges count against the
   peer-opened exchanges of §4.1 there: `SvcState.calls` ≤ 32 *(initial)*.
@@ -138,7 +141,7 @@ message SvcCall {
   string path = 4;            // http: path and query below the service root, starts with "/"
   repeated SvcHeader headers = 5;  // provider forwards only allow-listed names (§7)
   bytes  body = 6;            // http, jsonrpc: start of the body; rest in `SvcRequest.data`
-  uint32 max_units = 7;       // consumer's cap on this call's units; 0 = the ad's `max_units`
+  uint32 max_units = 7;       // consumer's cap on this call's units; 0 = the session's `max_units` (SvcState)
 }
 
 message SvcHeader { string name = 1; string value = 2; }
@@ -148,9 +151,10 @@ message SvcEvent {            // type 69, provider → consumer; exactly one of 
   SvcResult result = 3;       // first answer frame of a call exchange
   bytes     data = 4;         // result body continuation, or pipe bytes
   bool      more = 5;
+  optional uint32 units = 6;  // with 4, `more` = false only: the call's final units (§4.1); replaces `SvcResult.units`
 }
 
-message SvcState {            // first one of a session complete; later ones: absent = unchanged
+message SvcState {            // first one of a session complete (a puzzle one is none, §4.5); later ones: absent = unchanged
   fixed64 session = 1;        // random, set once per session
   optional uint32 rank = 2;   // 0 = served; ≥ 1 = queue position (§4.6)
   optional uint32 calls = 3;  // parallel calls granted
@@ -160,13 +164,17 @@ message SvcState {            // first one of a session complete; later ones: ab
   optional uint32 paused = 7; // seconds until the service takes calls again; 0 = running
   optional uint64 balance = 8;    // pay = BALANCE: units left, after the calls in flight (§4.4)
   optional uint32 puzzle_bits = 9;  // free use: puzzle asked (§4.5); 0 = none
+  optional ServiceAd.Unit unit = 10;  // session terms, as the ad's, fixed for the session (§4.3)
+  optional uint32 max_units = 11;     // per call
+  optional uint32 ahead = 12;         // units in calls in flight at most
+  optional uint32 hold_units = 13;    // pay = CREDIT: hold asked, in units
 }
 
 message SvcResult {
   uint32 status = 1;          // http, jsonrpc: HTTP status of the backend; pipe: 0 = open
   repeated SvcHeader headers = 2;  // allow-listed answer headers
   bytes  body = 3;
-  uint32 units = 4;           // charged for this call (§4.1); final in the last frame
+  uint32 units = 4;           // charged for this call (§4.1); with `more`: so far, final in `SvcEvent.units`
   Refusal error = 5;          // backend not called, §3.3; NONE = called
 
   enum Refusal { NONE = 0; DENIED = 1; TOO_LARGE = 2; UNPAID = 3; BUSY = 4; DOWN = 5; QUOTA = 6; }
@@ -179,7 +187,9 @@ message SvcResult {
 (not covered by the paid mark or the balance, §4.3, §4.4), `BUSY` (no call slot), `DOWN` (backend
 unreachable, §5.3), `QUOTA` (free units or daily budget spent). A session refused at `open` gets
 `Error{NOT_FOUND}` (no such `svc` here), `Error{DENIED}` or `Error{BUSY}` (with `retry_after`)
-and the exchange closes. `Error{UNSUPPORTED}` keeps its meaning: no `SERVICE` here.
+and the exchange closes. A call naming no open session of this connection gets
+`Error{NOT_FOUND}` and its exchange closes. `Error{UNSUPPORTED}` keeps its meaning: no `SERVICE`
+here.
 
 ### 3.4 Remote TCP port: discarded
 
@@ -225,7 +235,7 @@ The ad names one `unit` per service:
 | `WORK` | backend-defined count, read from an answer header the provider names | tokens of a language model |
 
 A call whose units aren't known in advance (`SECOND`, `WORK`, `KIB` of the answer) is capped by
-`SvcCall.max_units` and the ad's `max_units`; the backend call is cut off at the cap. For `KIB`
+`SvcCall.max_units` and the session's `max_units`; the backend call is cut off at the cap. For `KIB`
 the consumer counts bytes itself and doesn't pay above its count; `SECOND` and `WORK` it can't
 check (§10).
 
@@ -253,6 +263,11 @@ everything ([`credit.md`](credit.md) §3): file turns and sessions at one provid
 Service traffic adds nothing to `kib`; file blocks still add theirs. Provider keeps `charged`,
 µ per payer and day over all its paid streams.
 
+**One `due`.** `due` and `spent` are one counter per payer, provider and day, not one per
+stream: a file turn's `FileStatus` and a session's `SvcState` carry the same cumulative `due`,
+each sent on the stream whose need changed it, and a receipt on either exchange pays the need of
+all streams up to its `spent`. Late payment (30 s) counts from the message carrying the `due`.
+
 ```
 provider:  due   = charged + Σ ahead of the payer's open paid streams − carry
            ahead of a file turn = credit.md §3.2
@@ -260,14 +275,18 @@ provider:  due   = charged + Σ ahead of the payer's open paid streams − carry
 
 consumer:  bound = spent before its first open paid stream there
                  + Σ over its open paid streams: a file turn's part of credit.md §3.2;
-                   a session's max_price × (units charged + max_units of calls asked, not answered)
+                   a session's max_price × (units charged + max_units of calls asked, not closed)
+           units charged of a call = its final units (§3.1), known at its last answer frame
 ```
 
 - **No payment ahead of need.** A session asks money only for calls the consumer sent; idle, it
   adds nothing to `due`. A call starts once `spent` covers it; it waits for that up to 30 s
   *(initial)*, then `UNPAID`. Two `UNPAID` in a row end the session (late payment). Unused
   units of a started call return to `carry` at its end, within the day.
-- `max_units` of a call ≤ the ad's `ahead`; calls in flight × their `max_units` ≤ `ahead`.
+- **Session terms.** `unit`, `max_units`, `ahead`, `hold_units` come in the first `SvcState`,
+  the ad's values, fixed for the session: a consumer opening by link (§5.4) has no ad. Consumer
+  SHOULD name `SvcCall.max_units` anyway.
+- `max_units` of a call ≤ `ahead`; calls in flight × their `max_units` ≤ `ahead`.
 - **Session fields of `CreditOffer`:** `floor` = `clearing` = `price` = the ad's `price`, fixed
   for the session; `used`/`slots` = calls in use / `calls_max`; information only (no ranking by
   bid yet, §4.6). `challenge` new per session, in its first `SvcState`. The `proof` receipt of
@@ -276,8 +295,10 @@ consumer:  bound = spent before its first open paid stream there
 - **Eligible** as [`credit.md`](credit.md) §5.2, where a node ID's queue entries and sessions at
   one provider count as **one** entry for "one node per credit address", and the hold has to cover
   the sum over the payer's open paid streams: `20 × max_price` per file turn, `hold_units ×
-  max_price` per session (ad, §5.1). Consumer SHOULD hold for its daily budget at that provider
-  at once: fewer holds.
+  max_price` per session (`SvcState.hold_units`); a session's `max_price` is µ per unit, a file
+  turn's µ per MiB, the sum in µ. The other checks of §5.2 there are unchanged: `proof` (on the
+  session exchange), `until` ≥ 2 h ahead, not `overdrawn`, reads ≤ 10 min old. Consumer SHOULD
+  hold for its daily budget at that provider at once: fewer holds.
 - **Void bid:** a session asking a call and closing before its first payment, or whose first
   call goes `UNPAID`, counts as a void bid of [`credit.md`](credit.md) §5.2, together with file
   bids at that provider. A later late payment ends the session only.
@@ -345,15 +366,22 @@ out = Argon2id(password = consumer node key(32) ‖ provider node ID(16) ‖ epo
 valid ⇔ first n bits of out are zero        n = puzzle_bits
 ```
 
-Epoch and window as [`key-puzzle.md`](key-puzzle.md) §2.1; nonces count from 1. Solution in
-`SvcOpen.puzzle` of the next session. A free provider MAY also take receipts with `spent` = 0 to
+Epoch and window as [`key-puzzle.md`](key-puzzle.md) §2.1; nonces count from 1. Asked at `open`:
+provider answers one `SvcState` with only `puzzle_bits` set (`session` 0) and closes the
+exchange; no session exists. Solution in `SvcOpen.puzzle` of the next session exchange. A free provider MAY also take receipts with `spent` = 0 to
 see who signs ([`credit.md`](credit.md) §3.1).
 
 ### 4.6 Slots and queue
 
 Provider has `calls_max` parallel backend calls over all sessions (ad). Sessions beyond it wait
-with `rank` ≥ 1, FIFO for now; paid before free. Priority by bid (highest `max_price` first,
-paying the next bid) is open (§11). Service traffic shares the upload limit with files; the lane
+with `rank` ≥ 1, FIFO for now; paid before free. Granted `calls` of served sessions count
+against `calls_max`; a free session gets 1. Priority by bid (highest `max_price` first,
+paying the next bid) is open (§11).
+
+**Idle sessions yield.** A served session keeps its grant while it has a call in flight or had
+one in the last 60 s *(initial)*. Idle longer while sessions wait, it goes back to the queue's
+end (`SvcState{rank ≥ 1, calls 0}`); the session stays open, a call meanwhile gets `BUSY`. So
+warm sessions (§6) never block others. Service traffic shares the upload limit with files; the lane
 rule of §4.3 bounds the paid part.
 
 ---
@@ -497,8 +525,11 @@ The backend sits on the provider's home machine and LAN: the guard is the core o
     `Authorization`, `X-Forwarded-*`). The provider MAY add its own `Authorization` for the
     backend: like a hoster login it never leaves the node.
   - `jsonrpc`: method names (globs). Catalogue templates deny administrative and wallet methods
-    (`admin_*`, `personal_*`, `debug_*`, `miner_*`, `engine_*`; `*wallet*`, `dumpprivkey`,
-    `send*` but `sendrawtransaction`, `stop`, …). Batch: every entry checked; ≤ 100 entries.
+    (`admin_*`, `personal_*`, `debug_*`, `miner_*`, `engine_*`, `eth_sign*`,
+    `eth_sendTransaction`; `*wallet*`, `dumpprivkey`, `send*` but `sendrawtransaction`, `stop`,
+    …). Deny globs match without case, so `*wallet*` catches `getWalletInfo`; allow globs and a
+    deny's exceptions match with case, as JSON-RPC names are case-sensitive. Batch: every entry
+    checked; ≤ 100 entries.
   - `pipe`: no allow-list possible; only for backends the user trusts with arbitrary input.
 - **Limits:** body sizes, `deadline_ms` ≤ 10 min *(initial)*, `calls_max`, per-consumer rate,
   **daily budget** per service (calls, units, bytes, backend seconds) as [`proxy.md`](proxy.md)
@@ -562,7 +593,8 @@ A provider can answer anything; the consumer paid for the call. Per family:
    [`filter-list.md`](filter-list.md), or a `NOTE` per family.
 4. Lightning (or another channel coin) as a third per-call method, invoice per batch: needs a
    channel node on both sides; until then Lightning buys balances (§4.4).
-5. Metering of a streamed answer (`more` frames) cut by a lost connection.
+5. Metering of a streamed answer (`more` frames) cut by a lost connection: no last frame, so no
+   final `units` (§3.1).
 6. Data relay for symmetric NAT on both sides ([`Protocol.md`](../Protocol.md) §16 reserved):
    services need it more than files.
 7. Activity for service-only providers ([`credit.md`](credit.md) §6.2 step 3) without opening a

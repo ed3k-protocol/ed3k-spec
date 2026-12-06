@@ -1658,7 +1658,7 @@ message SvcCall {
   string  path = 4;           // http: below the service root, starts with "/"
   repeated SvcHeader headers = 5;  // forwarded only if allow-listed   service.md §7
   bytes   body = 6;           // start of the body, at most 1 MiB in this frame
-  uint32  max_units = 7;      // consumer's cap for this call; 0 = the ad's max_units
+  uint32  max_units = 7;      // consumer's cap for this call; 0 = the session's max_units (SvcState)
 }
 
 message SvcHeader { string name = 1; string value = 2; }
@@ -1668,9 +1668,10 @@ message SvcEvent {            // type 69, provider → consumer; exactly one of 
   SvcResult result = 3;       // first answer frame of a call exchange
   bytes     data = 4;         // result body continuation, or pipe bytes
   bool      more = 5;
+  optional uint32 units = 6;  // with 4, more = false only: the call's final units; replaces SvcResult.units
 }
 
-message SvcState {            // first one of a session complete; later ones: absent = unchanged
+message SvcState {            // first one of a session complete (a puzzle one is none); later ones: absent = unchanged
   fixed64 session = 1;        // random, once per session
   optional uint32 rank = 2;   // 0 = served; ≥ 1 = queue position
   optional uint32 calls = 3;  // parallel calls granted, at most 32 (initial)
@@ -1679,14 +1680,18 @@ message SvcState {            // first one of a session complete; later ones: ab
   optional uint64 free_left = 6;  // free units left today
   optional uint32 paused = 7; // seconds until calls are taken again; 0 = running
   optional uint64 balance = 8;    // pay = BALANCE: units left
-  optional uint32 puzzle_bits = 9;  // free use: puzzle asked; 0 = none   service.md §4.5
+  optional uint32 puzzle_bits = 9;  // free use: puzzle asked, session 0, exchange closes; 0 = none   service.md §4.5
+  optional ServiceAd.Unit unit = 10;  // session terms, the ad's, fixed per session   service.md §4.3
+  optional uint32 max_units = 11;
+  optional uint32 ahead = 12;
+  optional uint32 hold_units = 13;    // pay = CREDIT
 }
 
 message SvcResult {
   uint32  status = 1;         // http / jsonrpc: HTTP status; pipe: 0 = open
   repeated SvcHeader headers = 2;
   bytes   body = 3;
-  uint32  units = 4;          // charged for this call; final in the last frame
+  uint32  units = 4;          // charged for this call; with more: so far, final in SvcEvent.units
   Refusal error = 5;          // backend not called; NONE = called
 
   enum Refusal { NONE = 0; DENIED = 1; TOO_LARGE = 2; UNPAID = 3; BUSY = 4; DOWN = 5; QUOTA = 6; }
