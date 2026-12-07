@@ -16,3 +16,6 @@ argon2 = "0.5.3"
 idna = "1.1.0"
 k256 = { version = "=0.13.4", default-features = false, features = ["ecdsa", "std"] }
 sha3 = "=0.10.9"
+zstd-safe = { version = "=8.1.0", default-features = false, features = ["std", "experimental"] }
+xxhash-rust = { version = "0.8", features = ["xxh64"] }
+zstd-sys = { version = "=2.1.1", default-features = false }

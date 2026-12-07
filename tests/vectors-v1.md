@@ -3,13 +3,13 @@
 Every value below was computed with the reference BLAKE3 implementation (the `blake3` crate,
 1.8.7: `derive_key` for `H`, keyed XOF for the mask stream, the `hazmat` chaining values for
 the tree) and a bitwise CRC32C. An implementation that reproduces them has the derivations of
-`Protocol.md` §4.3, §6.1, §6.3, §6.4, §10.1, §10.7, §12.4 and §14.2 right, and those of the
+`Protocol.md` §4.3, §5.3, §6.1, §6.3, §6.4, §10.1, §10.7, §12.3, §12.4 and §14.2 right, and those of the
 extensions named in the headings. Ed25519 signatures were made with `ed25519-dalek` 2.2.0 and pass its
 `verify_strict`, except the five of the section on rejected signatures, which it rejects; X25519 and the key conversion are `curve25519-dalek` 4.1.3, ChaCha20 and
 ChaCha20-Poly1305 the `chacha20` 0.9 and `chacha20poly1305` 0.10 crates, SHA-1, SHA-256 and
 SHA-512 the `sha1` and `sha2` crates, Argon2id the `argon2` crate 0.5.3 (the two outputs also
 with OpenSSL 3.6), UTS 46 the `idna` crate 1.1.0, keccak256 the `sha3` crate 0.10.9, ECDSA on secp256k1 the `k256`
-crate 0.13.4 (the credit values also with a second, independent implementation). The words of the tokeniser cases were made with the Unicode 16.0.0
+crate 0.13.4 (the credit values also with a second, independent implementation). zstd frames are libzstd 1.5.7 (`zstd-safe` 8.1.0), which also checked every accepted and refused frame of that section. The words of the tokeniser cases were made with the Unicode 16.0.0
 tables (`unicodedata` of Python 3.14). Every serialised message below is in the canonical
 serialisation of §0 and was read back with `protoc`. Hex is lower case; `‖` is
 concatenation; integers in a layout are big-endian (§0).
@@ -1855,3 +1855,46 @@ nonce 0000000000000003: out = 007c43f1f01aaad7e8a9bc395e163ed607da99898a59956a75
 
 The second nonce is the lowest one, counted from 1, that gives 8 zero bits; nonce 0 means none
 and is never valid.
+
+## zstd (§5.3 and §12.3)
+
+libzstd 1.5.7 (`zstd-safe` 8.1.0). Block header = 3 bytes little-endian: bit 0 last,
+bits 1–2 type (0 raw, 1 RLE, 2 compressed), bits 3–23 size.
+
+Encoder: level 3, `windowLog` 20, magicless, no checksum, no content size, no dictionary ID.
+Input = the sample file 8 times (128 B).
+
+```
+frame (28 B) = 0000bd0000806564336b207465737420766563746f720100daa47309
+        00   descriptor: no content size, no single segment, no checksum, no dictionary ID
+        00   window descriptor: 1 KiB (libzstd shrinks the window to the input)
+        bd0000   block header: last, compressed, 23 B
+```
+
+Another encoder, version or level may write other bytes; what counts is that the frame decodes
+to the input and the header keeps the profile. The frame starts with no `28 b5 2f fd`.
+
+Hand-built frames, read with a limit of 1 MiB (a frame body, §5.3):
+
+| Case | Frame | Expected | libzstd |
+|---|---|---|---|
+| raw block, 1 KiB window | `00008100006564336b207465737420766563746f72` | sample file | 16 B, BLAKE3 `453b9482e0d4f14e` |
+| RLE block: 64 × `61` | `000003020061` | 64 B `61` | 64 B, BLAKE3 `472c51290d607f10` |
+| content size 16 + checksum (single segment) | `24108100006564336b207465737420766563746f72d4f3d754` | sample file (accepted) | 16 B, BLAKE3 `453b9482e0d4f14e` |
+| dictionary ID 0 written | `0100008100006564336b207465737420766563746f72` | sample file (accepted) | 16 B, BLAKE3 `453b9482e0d4f14e` |
+| window 1 MiB | `00508100006564336b207465737420766563746f72` | sample file (accepted) | 16 B, BLAKE3 `453b9482e0d4f14e` |
+| standard frame: magic `28b52ffd` first | `28b52ffd00008100006564336b207465737420766563746f72` | `MALFORMED`: reserved bit 3 of `28` | refused (Unsupported frame parameter) |
+| window 2 MiB | `00588100006564336b207465737420766563746f72` | `MALFORMED` | refused (Frame requires too much memory for decoding) |
+| dictionary ID 1 | `0100018100006564336b207465737420766563746f72` | `UNSUPPORTED` (no dictionary held) | refused (Dictionary mismatch) |
+| one byte after the frame | `00008100006564336b207465737420766563746f7200` | `MALFORMED` | refused (bytes after the frame) |
+| bad checksum | `24108100006564336b207465737420766563746f72d5f3d754` | `MALFORMED` | refused (Restored data doesn't match checksum) |
+| 9 RLE blocks of 128 KiB | `0050020010610200106102001061020010610200106102001061020010610200106103001061` | `MALFORMED`: output > 1 MiB | refused (output above limit) |
+
+The last frame is `00 50` ‖ (`02 00 10 61`) × 8 ‖ `03 00 10 61`. As a `Block` (§12.3) the raw-block
+frame is read with `plain = 16`; `plain` 15 or 17 is a protocol fault:
+
+| `plain` | Expected | libzstd |
+|---|---|---|
+| 16 | sample file | 16 B |
+| 15 | protocol fault | refused (output above limit) |
+| 17 | protocol fault | 16 B ≠ `plain` |
