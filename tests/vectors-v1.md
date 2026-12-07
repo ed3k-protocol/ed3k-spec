@@ -1596,7 +1596,7 @@ sealed      = de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f10
 
 **Acknowledgement** (mail.md §3.2): `MailAck` = `0a104d4c4f4e49484b4a4544474641404342` (payload of type `ack`).
 
-## Market (market.md §2 to §4 and §6)
+## Market (market.md §2 to §4, §6 and §6.1)
 
 The store key (vendor) is the sample key; the buyer key is the second key. The rating key has
 the Ed25519 seed byte *i* = `0x29 XOR i`. Prices are `{ currency "USD", amount 1250,
@@ -1747,6 +1747,21 @@ file        = 6564336b726174010ac3010a20d75a980182b10ab7d54bfed3c964073a0ee172f3
               1a44080112401795571e28db0f0a91141c611b8b162a7a0229348388b71991a2680076f12fac144e34b56224b8c2e309
               871928d2f56ff1124170f04c32e73bf4bfd40b813303
               (310 bytes)
+```
+
+**Moderator rating key** (market.md §6.1). The moderator key has the Ed25519 seed byte *i* =
+`0x71 XOR i`; the buyer's `mod_rating_key` the seed byte *i* = `0x3b XOR i`; `party` 1 (buyer).
+The order id is the one above, for the vector only (that order is `DIRECT`):
+
+```
+moderator   = 2c5e2331a2942dae01634fa1498ceace2ddb1058979c8e476ca5c565561e32aa
+mod rating key = d650e4df3f2c7da1835dc173d87da1356d20882cfee3cd77ac9cc7f0a5904cfa
+signed      = "ed3k v1 market moderator rating key" ‖ order id ‖ 01 ‖ mod rating key      (100 bytes)
+signature   = c66f92ed2af21eaf7c0af21c50c9a4ed3e0632aa7f6c4262ab423dfbc1611f48
+              6325e43b06514990739a4af37b7baf4f14d55a8aacfa5a7640f2e809d0d51d09
+RatingKeySig = 0a4408011240c66f92ed2af21eaf7c0af21c50c9a4ed3e0632aa7f6c4262ab423dfbc1611f486325e43b06514990739a
+              4af37b7baf4f14d55a8aacfa5a7640f2e809d0d51d09
+              (70 bytes)
 ```
 
 ## Room gateway (gateway.md §1.1, §2, §3)

@@ -1,4 +1,4 @@
-// Market (market.md §2 to §4 and §6). Prints the section of ../vectors-v1.md as markdown.
+// Market (market.md §2 to §4, §6 and §6.1). Prints the section of ../vectors-v1.md as markdown.
 use super::*;
 use ext::w;
 
@@ -64,11 +64,20 @@ pub fn run(pk1: &[u8], seed1: &[u8], pk2: &[u8], seed2: &[u8]) {
     let rsig = sign(&rseed, &rpre);
     let rfile = cat(&[&rmagic, &fb(1, &rating), &fb(2, &rpk), &fm(3, &sigmsg(&rsig))]);
 
+    // moderator rating key (§6.1): moderator key seed byte i = 0x71 XOR i, buyer's mod_rating_key seed byte i = 0x3b XOR i, party 1
+    let mseed: Vec<u8> = (0..32u8).map(|i| 0x71 ^ i).collect();
+    let mpk = SigningKey::from_bytes(mseed.as_slice().try_into().unwrap()).verifying_key().to_bytes().to_vec();
+    let mrseed: Vec<u8> = (0..32u8).map(|i| 0x3b ^ i).collect();
+    let mrpk = SigningKey::from_bytes(mrseed.as_slice().try_into().unwrap()).verifying_key().to_bytes().to_vec();
+    let mrpre = cat(&[b"ed3k v1 market moderator rating key", &order_id, &[1u8], &mrpk]);
+    let mrsig = sign(&mseed, &mrpre);
+    let mrks = fm(1, &sigmsg(&mrsig));  // RatingKeySig { sigs }
+
     // moderator directory for BTC (§3.2)
     let dir = h("ed3k v1 topic", &cat(&[&[4u8], &zero, b"market.moderators.BTC"]))[..16].to_vec();
 
     println!("
-## Market (market.md §2 to §4 and §6)
+## Market (market.md §2 to §4, §6 and §6.1)
 
 The store key (vendor) is the sample key; the buyer key is the second key. The rating key has
 the Ed25519 seed byte *i* = `0x29 XOR i`. Prices are `{{ currency \"USD\", amount 1250,
@@ -166,6 +175,19 @@ signed      = \"ed3k v1 market doc\" ‖ {} ‖ Rating      ({} bytes)
 signature   = {}
 file        = {}
               ({} bytes)
+```
+
+**Moderator rating key** (market.md §6.1). The moderator key has the Ed25519 seed byte *i* =
+`0x71 XOR i`; the buyer's `mod_rating_key` the seed byte *i* = `0x3b XOR i`; `party` 1 (buyer).
+The order id is the one above, for the vector only (that order is `DIRECT`):
+
+```
+moderator   = {}
+mod rating key = {}
+signed      = \"ed3k v1 market moderator rating key\" ‖ order id ‖ 01 ‖ mod rating key      ({} bytes)
+signature   = {}
+RatingKeySig = {}
+              ({} bytes)
 ```",
         hx(&price), hx(&dir), hx(&coupon),
         hx(&listing), hx(&lmagic), lpre.len(), sig2(&lsig), w(&hx(&lfile), 14), lfile.len(), hx(&lhash),
@@ -175,5 +197,6 @@ file        = {}
         hx(&p2), hx(&payment), plen, sig2(&psig), w(&hx(&psec), 14), psec.len(),
         hx(&p3), rkpre.len(), sig2(&rksig), w(&hx(&fulfill), 14), flen, sig2(&fsig), w(&hx(&fsec), 14), fsec.len(), hx(&p4),
         w(&hx(&ack), 14), ack.len(),
-        w(&hx(&rating), 14), rating.len(), hx(&rmagic), rpre.len(), sig2(&rsig), w(&hx(&rfile), 14), rfile.len());
+        w(&hx(&rating), 14), rating.len(), hx(&rmagic), rpre.len(), sig2(&rsig), w(&hx(&rfile), 14), rfile.len(),
+        hx(&mpk), hx(&mrpk), mrpre.len(), sig2(&mrsig), w(&hx(&mrks), 14), mrks.len());
 }

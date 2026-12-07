@@ -1342,8 +1342,8 @@ message MailBox {
 message Moderator {
   string terms = 1;           // at most 16 KiB
   repeated string languages = 2;  // BCP 47 tags
-  Price  fee_fixed = 3;       // optional
-  uint32 fee_permille = 4;    // of the disputed amount
+  repeated Price fee_fixed = 3;  // per coin: `currency` a ticker in `coins`, `amount` in its smallest units, at most one each; none = 0   market.md §5.1
+  uint32 fee_permille = 4;    // of the escrowed amount   market.md §5.1
   repeated string coins = 5;  // coins it moderates
   repeated CoinChain chain = 6;  // moderator's escrow key base per coin
 }
@@ -1361,7 +1361,7 @@ message Listing {
   repeated Option options = 10;
   repeated Sku skus = 11;
   repeated Shipping shipping = 12;  // PHYSICAL only
-  repeated bytes moderators = 13;   // 32 B store keys of moderators the vendor accepts
+  repeated bytes moderators = 13;   // 32 B store keys of moderators the vendor accepts; own store key ignored
   string terms = 14;
   string refund_policy = 15;
   string condition = 16;
@@ -1411,6 +1411,7 @@ message Market {              // type 46, request
   bool    resend = 7;         // ask the receiver for the sections of `order` it has
   uint32  skip = 8;           // resend: further sections left out, to go on after an answer that filled a frame
   bytes   head = 9;           // 32 B chain hash of the last section of `order` the sender holds, `sections` included; empty = none   market.md §4.1
+  repeated bytes ratings = 10;  // whole moderator rating files, to the order's moderator only   market.md §6.1
 }
 
 message MarketAck {           // type 47, answer
@@ -1451,6 +1452,8 @@ message Order {
   uint64 issued = 12;         // = ORDER section's time
   Price  total = 13;          // as the buyer computed it
   bytes  seed = 14;           // 32 B random, OFFLINE and MODERATED: per-order escrow keys follow from it (market.md §5); else empty
+  bytes  moderator_profile = 15;  // MODERATED: moderator's whole profile file as published; fee and escrow key base come from it
+  bytes  mod_rating_key = 16;  // MODERATED: buyer's 32 B one-off key to rate the moderator (market.md §6.1); else empty
 }
 
 message Item {
@@ -1469,9 +1472,10 @@ message Confirm {
   bytes  chain = 1;           // coin-specific: vendor's escrow key, payment address/script, amount due
   reserved 2;
   Price  total = 3;           // vendor's figure; client shows any difference to the buyer
+  bytes  mod_rating_key = 4;  // MODERATED: vendor's 32 B one-off key to rate the moderator (market.md §6.1); else empty
 }
 
-message Payment { string coin = 1; repeated string txids = 2; uint64 amount = 3; bytes chain = 4; }  // chain: signatures, scripts
+message Payment { string coin = 1; repeated string txids = 2; uint64 amount = 3; bytes chain = 4; }  // amount: smallest units of `coin`; chain: signatures, scripts
 
 message Fulfill {
   repeated Delivery delivery = 1;  // one per Item
@@ -1500,6 +1504,7 @@ message Resolution {
   uint64 to_moderator = 3;
   bytes  chain = 4;           // moderator's signatures
   string text = 5;
+  repeated RatingKeySig rating_sigs = 6;  // two, by the moderator: buyer's then vendor's mod_rating_key   market.md §6.1
 }
 
 message MarketNote { string text = 1; }   // at most 4 KiB
@@ -1516,7 +1521,8 @@ message Rating {
   uint64 issued = 12;
   bytes  buyer = 13;          // optional 32 B buyer key, not anonymous
   repeated Signature buyer_sigs = 14;  // by `buyer` over "ed3k v1 market rating buyer" ‖ rating key(32)
-  bytes  listing = 15;        // 32 B listing hash of the item
+  bytes  listing = 15;        // 32 B listing hash of the item; empty for a moderator rating
+  uint32 party = 16;          // 0 = item rating; 1 = buyer rates the moderator, 2 = vendor; other → ignored   market.md §6.1
 }
 
 // ---------------------------------------------------------------------------------------

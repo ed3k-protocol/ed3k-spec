@@ -30,6 +30,8 @@ Result: two new extensions, [`mail.md`](../extensions/mail.md) (offline messages
 | Tor transport option | hide address | paths ([`hops.md`](../extensions/hops.md)) |
 | search.ob1.io crawler | central index | `KEYWORD` with `ext = ed3klst`; richer search by an index node or crawler |
 | Escrow: direct, 1-of-2 offline, 2-of-3 + timelock | on chain | unchanged, outside ed3k ([`market.md`](../extensions/market.md) §5) |
+| Moderator fee and escrow key in its profile | read from the moderator's current profile | `ORDER` quotes the moderator's whole profile (`Order.moderator_profile`), which fixes fee and escrow key base ([`market.md`](../extensions/market.md) §4.3, §5.1) |
+| Ratings of vendors only | no rating of a moderator's judging | added: each party of a resolved dispute rates the moderator with a key the moderator signs in `RESOLUTION` ([`market.md`](../extensions/market.md) §6.1) |
 | HTTP API (~105 routes) | client UI | local, not protocol |
 
 ## 2. What fits without change
