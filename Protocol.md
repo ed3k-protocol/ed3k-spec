@@ -1741,7 +1741,9 @@ Rules:
   a declined record counts for neither `load` nor `spill` nor `sites`. Why: a storing node holds
   names, hashes and addresses, never content, but its operator may still not want to, or may not
   be allowed to, index some of them. K = 10 nodes share a target, so a few declining nodes cost
-  redundancy, not findability. Index node: §11.
+  redundancy, not findability. A whole kind is declined only by operator configuration: a
+  `ROUTER` MUST NOT decline one by default (as shipped); every install declining it would drop the
+  kind from that share of the network, not cost a few nodes' redundancy. Index node: §11.
 - **Restart.** A storing node SHOULD keep the records it holds over a restart, each until its own
   end, and with them their site counts (§10.8 `sites`,
   [`extensions/keyword-load.md`](extensions/keyword-load.md) §2,
@@ -1902,8 +1904,10 @@ and §2.3. A lookup that can't reach R nodes within those limits ends with fewer
 - **Deadline.** Each target is stored again at most 4 h *(initial)* after its last successful
   store, so every record is renewed before its 5 h end. Store succeeded when 4 nodes answered
   `STORED`, or the others `REJECTED` or `OLDER`, or its own lookup ended with a `responsible`
-  answer other than `BUSY`; a target held back only by `BUSY` has not, nor one no node answered
-  (tried again after 10 min *(initial)*). Lookups spread evenly over the 4 h: no burst. Batching
+  answer other than `BUSY` or `DECLINED`, or with `DECLINED` or `REJECTED` from ≥ 4 *(initial)*
+  distinct nodes, further nodes (**Declined stores**) included; a target held back only by `BUSY`
+  has not, nor one no node answered, nor one declined by fewer (tried again after 10 min
+  *(initial)*: the closest set may not have been complete). Lookups spread evenly over the 4 h: no burst. Batching
   is an optimisation: a target a batch stored has been stored; no deadline is passed to wait for
   a batch.
 - A new file is stored at once, out of turn; its deadline runs from that store.
@@ -2162,8 +2166,10 @@ nodes. Version 1 bounds that:
 - Store outcome judged over closest-set members (§10.4) that said `responsible`, ignoring those
   answering `BUSY` or `DECLINED`, and over further nodes of **Declined stores** (§10.4). Stored if
   one answered `STORED`, else refused. A node that declined is offered the record again at the
-  next refresh at the earliest. No node answered: neither stored nor refused, offered again after
-  10 min *(initial)*.
+  next refresh at the earliest. No node counted (all ignored) but ≥ 4 *(initial)* distinct nodes
+  answered `DECLINED` or `REJECTED`, further nodes included: refused, offered again at next
+  refresh. No node answered, only `BUSY`, or fewer declining or rejecting: neither stored nor
+  refused, offered again after 10 min *(initial)*.
 
 **Searcher**
 
@@ -3080,7 +3086,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Kad: time for one node to answer, longest lookup | 5 s, 60 s |
 | Kad: records in one `Store` max; terms in `all`, `none` and `exts` of `Query` together max | 256; 64 |
 | Source records: targets in `also`, max per request and per batch; target stored less long ago rides along in no batch; longest time from last successful store to the next; `STORED` answers below which a target gets its own lookup; store no node answered tried again after; re-store after own `Peer` changed: wait after the first, doubling up to, back to first wait after no change for | 256; 2 h; 4 h; 4; 10 min; 10 min, 4 h, 4 h |
-| Declined stores: `STORED` answers below which further nodes are asked; further nodes max | 4; 4 |
+| Declined stores: `STORED` answers below which further nodes are asked; further nodes max; `DECLINED`/`REJECTED` nodes that settle a store until next refresh (fewer: 10 min) | 4; 4; 4 |
 | Diversity, per host / site / block: bucket, answer | 1 / 2 / 4 |
 | Diversity, per host / site / block: lookup, counted over its closest set | 1 / 2 / half of R (2 for a search, 4 for a store) |
 | Diversity, closest set | as the lookup ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.3) |

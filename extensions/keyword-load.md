@@ -124,8 +124,11 @@ level is taken over storing nodes that answered `responsible`, ignoring `BUSY`, 
 - **placed:** at least half, and at least one, answered `STORED` or `OLDER` (both = node holds
   the file)
 - **full:** otherwise, if any answer counted
-- **neither:** none counted (no node answered, or only those ignored above): L unchanged, stored
-  again after 10 min *(initial)* (§10.8 **Publisher**)
+- **declined:** none counted, ≥ 4 *(initial)* distinct nodes answered `DECLINED` or `REJECTED`
+  (further nodes of §10.4 **Declined stores** included): L unchanged, stored again at next
+  refresh (§10.8 **Publisher**)
+- **neither:** none counted otherwise (no node answered, only `BUSY`, or fewer declining or
+  rejecting): L unchanged, stored again after 10 min *(initial)* (§10.8 **Publisher**)
 
 A refresh:
 
@@ -134,7 +137,8 @@ A refresh:
 3. If full, set L to L + 1 and repeat step 2, up to level 15.
 4. If level 15 is full, give up until the next refresh.
 
-All responsible nodes answered `REJECTED` → publisher stays at L, stores again next refresh.
+All responsible nodes answered `REJECTED` → publisher stays at L (**declined** above, or
+**neither** when fewer than 4).
 `REJECTED` is a per-address/per-publisher limit (§10.8), not a full level: moving down on it
 would give a fresh quota on every level.
 
