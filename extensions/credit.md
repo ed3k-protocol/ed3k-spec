@@ -1007,7 +1007,7 @@ Gas *measured* 2026-11-30 on a local L1, minter included: `buyGas` 101,300, `buy
 | Chain ID | 4662 |
 | Ledger contract address | `0x7dB47ff66ED4827F340C422dE2C13429DA50dB10` (from block 2) |
 | ED3K (§6.7) | `0xE511f5bA1371Fdac1F82AcaF8aC17dfA6E89704f` |
-| Operator contract | `0xD539A3478235475d69109f6bdac1bc0901F5b514` |
+| Operator contract | `0xD539A3478235475d69109f6bdac1bc0901F5b514` ([`contracts/Operators.sol`](../contracts/Operators.sol)) |
 | Avalanche blockchain ID | `2Z5DuiCiPPdcsJYcGs6LYYTbzr3zLbxkq2EqWikdviMUwmmzc6` |
 | RPC endpoints | a list in client configuration; none built into the protocol |
 
@@ -1019,7 +1019,7 @@ endpoints; it sets `CREDIT` only when it has them. Test vectors use a test domai
 ### 7.2 The chain
 
 - An **Avalanche L1** running the EVM (Subnet-EVM), own validators.
-- **Validators are operators**, admitted by vote: an operator contract owns the L1's validator
+- **Validators are operators**, admitted by vote: an operator contract ([`contracts/Operators.sol`](../contracts/Operators.sol)) owns the L1's validator
   manager; two thirds of all current operators add or remove one. No stake, no project key
   after genesis with power over rules; the license signer (§6.8) only signs licenses and is set
   and replaced by vote. An operator runs a validator and SHOULD run a public RPC endpoint.
