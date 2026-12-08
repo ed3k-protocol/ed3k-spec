@@ -59,7 +59,9 @@ leaves the counts first.
   any later rule varying them with table size), node re-checks the whole table, removes what no
   longer fits. Insertion then uses the stricter of current limits and those last checked
   against, so removed contacts don't come back.
-- A working contact is removed only when the table is over a limit, never to make room.
+- A working contact is removed only when the table is over a limit, never to make room. Re-bucketing
+  after a routing-ID change (`Protocol.md` §10.2) places entries anew: one no longer fitting its
+  new bucket (K, dialled-in share, these limits) is over a limit in that sense.
 - **Identity churn.** A host group whose contact was removed from the table for whatever reason
   (failed attempts, a `Hello` without `ROUTER` and `nat = 1`, `Protocol.md` §10.2, or a stricter
   limit) is not admitted under another node ID for 1 h after removal. The same node ID is admitted again at once.

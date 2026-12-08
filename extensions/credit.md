@@ -179,6 +179,9 @@ bound = spent at the start of the turn
   downloader signs `kib` with `spent` unchanged and waits for the next `due`. None within the bound → uploader
   takes the slot away as for a late payment (§5.2); downloader SHOULD NOT bid there again.
 - Downloader stops paying when it stops receiving; loss ≤ one tranche.
+- **Other paid streams at the same uploader** ([`service.md`](service.md) §4.3 **One `due`**):
+  `due` and bound then span all of the payer's open paid streams there that day; the sums above
+  are this turn's part, and a receipt on any of them pays all up to its `spent`.
 - An unused payment (turn ended inside a tranche, or ended by a higher bid, §5.3) counts towards
   the next priority turn at the same uploader the same day.
 - **A new day inside a turn.** Counters restart at 0 (§3), but paid stays paid: uploader carries
@@ -1031,7 +1034,10 @@ endpoints; it sets `CREDIT` only when it has them. Test vectors use a test domai
   signer and licensed parameters, revokes and clears revokes (§6.8), the gas grant (§6.6). Each
   after a vote of two thirds of all current operators.
 - **Joining is by vote only.** No node becomes an operator without two thirds of all current
-  operators.
+  operators. The vote invites an account with its **root**, the operator's one credit address
+  (§7.3 `isMature`); it counts as operator once it accepts from that account, so a wrong
+  address never counts for the two thirds. A vote can take an invitation back. Removal clears
+  the operator's root.
 - **Votes.** Only approvals by current operators count, each given in its current membership:
   removed and admitted again = approve again. Two thirds is taken when the proposal runs. A
   proposal not run within 14 days *(initial)* expires.
@@ -1386,8 +1392,8 @@ On the stake token (§6.7):
   price. Licensed age runs from activation, so pre-aging does not help there (§6.8).
 - **State growth.** Settled entries are never deleted. Whether entries older than 7 days can be
   dropped by a later call is open.
-- **The validator manager** contract is named, not specified; of the operator vote only the rules
-  of §7.2. More than a third of operators lost = no vote passes; no recovery defined. Ledger has tests
+- **The validator manager** contract is named, not specified; the operator vote is
+  [`contracts/Operators.sol`](../contracts/Operators.sol), rules in §7.2. More than a third of operators lost = no vote passes; no recovery defined. Ledger has tests
   ([`tests/contracts`](../tests/contracts/README.md)), no external audit.
 - **Two thirds for bidders, and bid-endable turns,** leave a node without credits one slot in
   three at a selling uploader, and no certainty of finishing a turn. Whether the network stays

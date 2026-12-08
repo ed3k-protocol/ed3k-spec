@@ -24,7 +24,7 @@ interface INativeMinter {
     function mintNativeCoin(address addr, uint256 amount) external;
 }
 
-/// The operator contract of the chain (credit.md §7.2). Not specified yet.
+/// The operator contract of the chain (credit.md §7.2, Operators.sol).
 /// After a vote of two thirds it calls the setters of CreditLedger marked "the operator contract only"
 /// (credit.md §6.2, §6.3, §6.6–§6.8).
 interface IOperators {

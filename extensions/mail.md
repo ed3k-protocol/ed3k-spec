@@ -247,10 +247,10 @@ timing and the storing connection (§7 here).
    closest set, at a random time within 1 h *(initial)*; further nodes per `Protocol.md` §10.4
    **Declined stores**; outcome per record over those answers. Spill per record (§1 here). A record no node took because of host or site limits (`REJECTED`, §4
    here) is never stored again from the same address: sender tells the user it failed, or
-   stores it from another address it has. A record judged not stored without `FULL` (every node `BUSY`,
-   or none answered) is stored again after 10 min *(initial)*, at most 3 times, then waits for step 2.
-   None answered: as `Protocol.md` §10.8 **Publisher**. Every node `BUSY`: deviates from "not
-   earlier than next refresh" there; the 3-try cap is this document's. Nodes that answered
+   stores it from another address it has. A record judged neither stored nor refused
+   (`Protocol.md` §10.8 **Publisher**: none answered, only `BUSY`, or fewer than 4 declining) is
+   stored again after 10 min *(initial)* as there, at most 3 times, then waits for step 2; the
+   3-try cap is this document's. Declined by ≥ 4 nodes: waits for step 2. Nodes that answered
    `DECLINED` are not asked in these retries.
 2. Re-stores the *same* records under the *same* target every 12 h *(initial)*, each in its own
    `Store` at a random time, so nodes newly responsible get them, until acked (§3.2 here) or 8

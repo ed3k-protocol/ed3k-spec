@@ -896,7 +896,7 @@ message RoomEntry {
 - **Entry valid** when `info` is a room info passing the checks of §2 under
   `room = H("ed3k v1 room", info.key ‖ id)[0..16)` with `info.key` as room key and without secret
   (so never `closed`), and `listed` is in the future. Reader drops an invalid entry, keeps the rest;
-  of two entries for one room, the winner by §2.1. A room info reader holds
+  of two entries for one room, the winner by §2.1. A room info the reader holds
   of that room counts too: unlisted there, or a later one, beats the entry. `info.key` and `id` are the link (§1.3).
 - File ≤ 256 KiB *(initial)*, magic included, as is an answer of §5.2; larger is refused. Writer
   leaves out entries that don't fit.
@@ -906,7 +906,9 @@ message RoomEntry {
   [`Protocol.md`](../Protocol.md) §10.1. Publishes and
   renews it under its keywords like any file ([`Protocol.md`](../Protocol.md) §10), searchers find it
   with `Query.ext` = `ed3kroom`. `ed3kroom` is the name's extension, no keyword: no target common to
-  all rooms. New room info → new file, old one no longer shared. An owner under its anonymous key
+  all rooms. New room info → new file, old one no longer shared. Keyword records of an unshared
+  file still find it until they end, up to 7 days ([`Protocol.md`](../Protocol.md) §10.3); a
+  searcher fetching it from no source finds nothing, and `listed` bounds an entry anyway. An owner under its anonymous key
   ([`hops.md`](hops.md) §1) SHOULD NOT list; under its node key, listing ties that node to the room.
 - Uploader SHOULD give a request for a room list file a short slot ([`name.md`](name.md) §6.4).
 - **Searcher** fetches found files ≤ 256 KiB, shows valid entries only, title from the room info, never

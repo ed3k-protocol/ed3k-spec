@@ -805,7 +805,7 @@ A name in a zone is as public as a set's `id`. Zones with names only some can fi
 | A global name | nothing when pinned; else a `NameQuery` to online friends and one claims lookup |
 | A name from the web | one DNS query and one HTTPS fetch, outside ed3k |
 | Records per zone | one per name plus apex, stored by owner and by those who opened it, once per 24 h |
-| Claims | one per vouched name and publisher, ≈ 120 B, once per 20 h |
+| Claims | one per vouched name and publisher, ≈ 120 B, 2 h before its end (7 days; 24 h until 2026-12-20) |
 | Trust added | none the user did not choose: own names, lists, friends, a domain. Network's count shown as such |
 
 ---

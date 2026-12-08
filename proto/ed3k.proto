@@ -439,6 +439,14 @@ message FileSet {
   EpochKey released = 13;     // newest released epoch key                     subscription.md §4.3
   SignedChain released_chain = 14;  // the season of `released`
   repeated string exts = 15;  // suggested extensions for followers' downloads   file-set.md §5.3
+  repeated Posted posted = 16;  // the author's Usenet posts of this set; extension on hold   usenet-post.md §3.1
+}
+
+message Posted {
+  bytes  list = 1;            // 32 B root of an article list                  usenet.md §2
+  uint32 list_size = 2;
+  repeated uint32 members = 3;  // per list entry, in list order: 1 + index into `files`; 0 = not of this set (a repair file)
+  uint64 time = 4;            // Unix time the post was made
 }
 
 message Member {
@@ -594,6 +602,8 @@ message Alias {
   uint64 set_size = 8;
   string entry = 9;           // PACKED: path of the file inside the archive, "/" between components; absent = the only file
   string password = 10;       // PACKED: password of the archive, if it has one
+  uint64 checked = 11;        // nzb, nzb-file: Unix time articles were last asked; 0 = never   usenet-post.md §6.1
+  uint32 missing = 12;        // at that time: articles not found, out of the post's or file's total
 
   enum Relation {
     SAME = 0;                 // the bytes that `id` names are the file `root`   alias.md §1

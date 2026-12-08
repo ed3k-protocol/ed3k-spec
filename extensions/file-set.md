@@ -433,7 +433,7 @@ repeated Signed members = 7;  // MEMBER
 ```
 
 Target = member's `root[0..16)`, as for `SOURCE` and `NOTE`. Signed by its publisher like a
-keyword record (`Protocol.md` §10.7). Lifetime 7 days *(initial)* (`Protocol.md` §10.3 7-day switch).
+keyword record (`Protocol.md` §10.7). Lifetime at most 7 days *(initial)*, 24 h until 2026-12-20, re-stored 2 h *(initial)* before its end (`Protocol.md` §10.3 7-day switch).
 
 **Publisher**
 
@@ -519,7 +519,7 @@ keyword record (`Protocol.md` §10.7). Lifetime 7 days *(initial)* (`Protocol.md
 | Extra Kad records | those of one more file, the manifest |
 | Head record | ~180 B; stored once per 24 h by author and each follower |
 | Checking a followed set | 1 lookup per 6 h |
-| Member record | ~150 B per file and set, once per 7 days, on the source lookup's connections |
+| Member record | ~150 B per file and set, 2 h before its end (7 days; 24 h until 2026-12-20), on the source lookup's connections |
 | Per member in a turn | one `FileRequest` / `FileStatus` pair |
 
 - Manifest travels as file data. Sender may compress blocks (`Protocol.md` §12.3), but a stored

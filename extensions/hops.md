@@ -1,6 +1,6 @@
 # Extension: anonymous paths (`hops`)
 
-**Status:** draft 0.2 (2026-11-09: leaves as hops, §2.5; path built in one message, §2.2; deniable 0 hops, §2.6; 0.1 2026-10-12). Not implemented. Optional in wire version 1. **The key agreement and ciphers of §2.3 and §3.2 are a first design and need review by professionals before anyone relies on them.**
+**Status:** draft 0.2 (2026-12-09: 0-hop holds per virtual path, §2.6; `symmetric` leaves as middle hops, §2.5; friends as entry hops, §2.1; own traffic hidden from hop answers, §5. 2026-11-09: leaves as hops, §2.5; path built in one message, §2.2; deniable 0 hops, §2.6; 0.1 2026-10-12). Not implemented. Optional in wire version 1. **The key agreement and ciphers of §2.3 and §3.2 are a first design and need review by professionals before anyone relies on them.**
 **Extends:** [`Protocol.md`](../Protocol.md) §2, §5.1, §9.4, §9.5, §10.1, §10.3 and §10.7. § = this document unless a document is named.
 **Capability:** bit 14, `ANON`; bit 15, `HOP`. Message types 26, 27, 29 to 34 and 39 (28 unused). Record kinds 11 and 12. One field in `Record`, one in `Store`, one in `KadRequest`, one in `Relay`, four in `KadAnswer`.
 **Required of every `ROUTER`:** storing and returning the record kinds `ANON` and `GATE`, and accepting `signer` in a `Store` (§4). The rest is optional.
@@ -38,7 +38,7 @@ Starting point was NeoLoader's NeoShare: a user-chosen number of hops. What was 
 | Bit | Name | Meaning |
 |---|---|---|
 | 14 | `ANON` | Node accepts sessions arriving through a path (§3) and understands anonymous sources (§4). Set only when it does |
-| 15 | `HOP` | Node forwards for others' paths (§2, §5). Set by a `ROUTER`, or by a leaf that is `cone` where it holds relay reservations (§2.5); a node setting it sets `ANON` |
+| 15 | `HOP` | Node forwards for others' paths (§2, §5). Set by a `ROUTER`, or by a leaf that is `cone` or `symmetric` where it holds relay reservations (§2.5); a node setting it sets `ANON` |
 
 **Anonymous key.** A hiding node has a second Ed25519 key pair, the *anonymous key*, with its
 own node ID (`Protocol.md` §6.1). Everything it does through a path it does under that key.
@@ -52,8 +52,8 @@ own node ID (`Protocol.md` §6.1). Everything it does through a path it does und
 **One machine, two nodes.** The same machine MAY be a hop under its node key (a `ROUTER`, or a
 leaf of §2.5) and share and download under its anonymous key. A hiding node SHOULD be a hop
 where it can: others' traffic covers its own, and a node not setting `HOP` is known as owner by its
-first hop (§6). A client turns `HOP` on by default while hiding is on and the node is open or `cone`
-(§2.5), before its first own path.
+first hop (§6). A client turns `HOP` on by default while hiding is on and the node is open, `cone` or
+`symmetric` (§2.5), before its first own path.
 
 - A file MUST NOT be offered under both keys: two source records for the same rare files connect
   the keys. Records naming a file shared under anonymous key (keywords, notes, aliases,
@@ -118,8 +118,14 @@ hop furthest from owner is the **last hop**.
 - **Entry hops.** Owner picks 3 *(initial)* `ROUTER` hops and uses one of them as first hop of every path,
   for 30 days *(initial)*. With a new first hop per path an owner would sooner or later pick a
   hostile first and last hop at once. Tor does this for the same reason.
+- **Friends as entry hops.** User MAY pin friends ([`friend.md`](friend.md)) as entry hops. A
+  pinned friend fills an entry place before a random one while the `Hello` of a connection owner
+  dialled to it shows `HOP` and `ROUTER`, and it keeps the site rule with owner and the other
+  entry hops; exception to "filled from nodes it dials itself in Kad lookups" above. It stays while pinned, without
+  the 30 days. A friend knows owner's key and address anyway; as entry hop it also learns that
+  owner builds paths (§6). Client tells user so.
 - Other hops picked at random per path. A leaf hop is never first hop and never last hop of a path
-  with a gate (§2.5).
+  with a gate; a `symmetric` one only middle hop between two `ROUTER`s (§2.5).
 - A node keeps up to 4 *(initial)* outward paths and up to 4 gates (§3.1). It measures each
   path's rate and replaces the slowest when far below the others; how far is local policy.
 - An owner MUST NOT send `HopLookup` (§4.1) on a path with a gate, and SHOULD NOT open a
@@ -327,8 +333,8 @@ message HopOk {}              // type 39. Status frame: accepted, raw bytes foll
 
 ### 2.5 Leaf hops
 
-A hop needn't be open. A leaf (`Protocol.md` §2) behind a cone NAT is reached by a punch through
-its relays, as any leaf is (`Protocol.md` §9.5). So it can forward, and earn give and take (§5),
+A hop needn't be open. A leaf (`Protocol.md` §2) behind a cone NAT, or a symmetric one between
+two `ROUTER`s (below), is reached by a punch through its relays, as any leaf is (`Protocol.md` §9.5). So it can forward, and earn give and take (§5),
 instead of only using paths.
 
 ```protobuf
@@ -343,13 +349,14 @@ bytes leaves6 = 22;           // n × 34 B; likewise
 bool hop = 3;                 // request: the leaf sets HOP
 ```
 
-**Who.** A leaf MAY set `HOP` while `cone` (`Protocol.md` §9.2) in a family where it holds relay
-reservations (§9.4 there).
+**Who.** A leaf MAY set `HOP` while `cone` or `symmetric` (`Protocol.md` §9.2) in a family where
+it holds relay reservations (§9.4 there). Not `unknown`.
 
-- Not `symmetric`: a hop meets neighbours of every class, and two symmetric sides aren't punched
-  (`Protocol.md` §9.5). Not `unknown` either.
-- A leaf no longer `cone` in such a family clears `HOP` on new connections, as `ROUTER` is cleared
-  (`Protocol.md` §2). Its paths end when its mapping does (§2.2).
+- `symmetric` only as middle hop between two `ROUTER`s: the open hop before it punches it, dialling
+  where its `PROBE`s come from (`Protocol.md` §9.5 step 4), and it dials the `ROUTER` after it.
+  Two symmetric sides aren't punched (§9.5 there), so no leaf next to it.
+- A leaf neither `cone` nor `symmetric` in such a family any more clears `HOP` on new connections,
+  as `ROUTER` is cleared (`Protocol.md` §2). Its paths end when its mapping does (§2.2).
 - **Telling its relays.** Its reservation connections predate `HOP`, and `caps` shows only on new
   connections (`Protocol.md` §2). So a leaf sends `Relay{reserve, hop}` again on each reservation
   connection whenever its `HOP` changes: `hop` set when it turns `HOP` on, clear when off. Relay
@@ -373,7 +380,7 @@ it instead.
 
 - It takes ≤ 1 *(initial)* leaf per answer, so no single relay fills the list. It punches the leaf
   through the answering node (`Protocol.md` §9.5) and keeps it when its `Hello` shows `HOP` and
-  `nat` = 2. The answering node is noted as the leaf's relay.
+  `nat` = 2 or 3, noting which. The answering node is noted as the leaf's relay.
 - Owner already connected to the leaf in that family (e.g. as its relay): no punch, and that
   connection's `Hello` predates `HOP`. Owner keeps the leaf on the listing alone; as its relay,
   on the leaf's `Relay{hop}`, until a `Relay` clears `hop` or the slot ends. Then it drops only
@@ -387,7 +394,9 @@ it instead.
 - first hop: entry hops are kept 30 days (§2.1), a leaf's relays and mapping are not;
 - gate: `Gate.node` (§4.3) is dialled at its address, with no relays.
 
-A leaf hop therefore sits only on paths of 2 hops or more.
+A leaf hop therefore sits only on paths of 2 hops or more; a `symmetric` one, with a `ROUTER` before
+and after it, only on paths of 3. A leaf kept on a listing alone without a `Hello` showing `HOP` (§2.5 **Taking one**: owner
+already connected) counts as `symmetric` until such a `Hello` shows its `nat`.
 
 **Reaching it.** Owner names the leaf's relays in `relays` of the record of the hop before it
 (§2.3); that hop punches through one as §3.1 says. Site and block rules (§2.1) take the leaf's
@@ -407,6 +416,9 @@ between.
 - **Only while it sets `HOP`** (§1) and forwards for others: without paths through it, every
   session from it would be its own. A client offers 0 only then, and tells the user it is
   deniable, not hidden. While node doesn't set `HOP` (§2.5, §5), its 0-hop uses go over 1 hop.
+- **Outwards only where it can be a last hop:** a `ROUTER`, or a leaf while `cone`. A
+  `symmetric` leaf is only ever a middle hop (§2.5), so every `HopJoin` or lookup it sends itself
+  is its own: its 0-hop outward uses go over 1 hop.
 - **Outwards** it does for itself what a last hop does on `HopConnect` and `HopLookup`: sends
   `HopJoin` itself (§3.1) and opens the session (§3.2) under anonymous key; runs its lookups as
   §4.1 says of last hop, with its limits and refusals, storing with `signer`. Its own Kad requests
@@ -419,8 +431,13 @@ between.
   §3.1 apply as to any gate.
 - **Hold.** A peer can time a session against a direct connection to the node; a real last hop or
   gate adds at least one link. So node holds back every byte it sends in a 0-hop session, and the
-  status frame of a `HopJoin` to its own gate, by a delay drawn once per session from round-trip
-  times it measures to its `HOP` neighbours. Costs latency, not rate.
+  status frame of a `HopJoin` to its own gate, by a delay drawn from round-trip times it measures
+  to its `HOP` neighbours. Costs latency, not rate.
+- **Holds per virtual path.** A real path adds one fixed delay to all its sessions; a delay per
+  session would spread where an owner's few paths give few values. So outwards node keeps as many
+  virtual paths as it would keep paths (§2.1), each with one hold, and puts each session on one at
+  random; inwards its gate has one hold. A hold is drawn anew after a random 30 to 120 min
+  *(initial)*, as paths come and go; a session keeps its virtual path while it lasts.
 - **Left over** (§6): the key keeps one last hop and one gate for as long as it uses 0 hops, where
   an owner's change with its paths and its `GATE` record lists up to 4; whoever watches the node's
   links sees no path carrying its sessions.
@@ -627,7 +644,7 @@ message HopLookup {           // type 30. First frame on a stream, read by the l
 }
 
 message HopLookupAnswer {     // type 31
-  repeated KadAnswer answers = 1;   // one per closest-set member that said responsible (Protocol.md §10.4), closest first; the page of request.offset
+  repeated KadAnswer answers = 1;   // one per closest-set member that said responsible (Protocol.md §10.4), closest first, then further nodes; the page of request.offset
 }
 ```
 
@@ -636,8 +653,10 @@ message HopLookupAnswer {     // type 31
   answers when the lookup ends (`Protocol.md` §10.4), at the latest 60 s *(initial)* after the
   `HopLookup`, with what it has, possibly no answers. Never `Error{NOT_FOUND}` for a lookup that
   found nothing. For a store, empty `answers` = no node answered (`Protocol.md` §10.4, §10.8).
-- `answers` holds one `KadAnswer` per closest-set member that said `responsible`, closest first:
-  the page the request's `offset` asks for. Owner asks for further pages by resending the request
+- `answers` holds one `KadAnswer` per closest-set member that said `responsible`, closest first,
+  then one per further node of a store's **Declined stores** (`Protocol.md` §10.4), so owner
+  judges the store as §10.8 says; each from a distinct node. The page the request's `offset`
+  asks for. Owner asks for further pages by resending the request
   with the next `offset`; each node pages in its own order (`Protocol.md` §10.3). Answers are left
   out from the far end so the frame fits 1 MiB.
 - **Paging across nodes.** An answer doesn't say which node gave it, and last hop walks again
@@ -795,6 +814,12 @@ neighbour host; above its limit that neighbour host gets `BUSY`.
 
 Above a limit it answers `Error{BUSY}`. A hop taking no new paths clears `HOP` in its `Hello`.
 
+**Own traffic doesn't show.** What a hop answers, `BUSY`, `HOP` and the rates it gives, MUST NOT
+depend on what the node does for itself under either key, at 0 hops (§2.6) too: its share is set
+aside from the upload limit before own uploads, own paths aren't counted as neighbours, own streams
+don't take a hop's room. Else a neighbour sees the hop busy or slow whenever the anonymous key is
+active and ties the two keys.
+
 **Give and take.** Per neighbour a hop counts two numbers: bytes it forwarded on paths this
 neighbour asked it for with `HopCreate`, and bytes this neighbour forwarded on paths hop asked
 *it* for.
@@ -808,8 +833,8 @@ neighbour asked it for with `HopCreate`, and bytes this neighbour forwarded on p
 
 The count needs only what two neighbours see of each other, so it unmasks nobody. It also reaches
 only one link: a middle hop is charged by the next hop for data not its own, and must earn that by
-forwarding. A node that can't be a hop, a leaf behind a `symmetric` or `unknown` NAT (§2.5), gets the
-base rate and what is free.
+forwarding. A node that can't be a hop, a leaf behind an `unknown` NAT (§2.5), gets the base rate
+and what is free.
 
 **What a hop is not.** A hop never sends anything out of ed3k. It connects to ed3k nodes and speaks
 `HopCreate`, `HopJoin` and Kad to them; can't be used to reach a web server or any other service.
@@ -822,22 +847,23 @@ base rate and what is free.
 |---|---|
 | A peer, or a storing node | sees a gate or a last hop instead of the address |
 | A single hop | sees its two neighbours and how much flows. Can't read it. Learns from the build (§2.2) only whether it is last hop; a last hop also sees where a stream goes, and a gate. Its place otherwise follows only from the rows below |
-| A hop asked by a node not setting `HOP` | knows that node is the owner: only an owner or a hop sends `HopCreate`. A hiding node that can be a hop sets `HOP` by default (§1); left are leaves behind a `symmetric` or `unknown` NAT (§2.5) |
+| A hop asked by a node not setting `HOP` | knows that node is the owner: only an owner or a hop sends `HopCreate`. A hiding node that can be a hop sets `HOP` by default (§1); left are leaves behind an `unknown` NAT (§2.5) |
 | A hop that isn't last, asked by a leaf hop | knows the leaf is the owner: a leaf is never first hop (§2.5), and a path has ≤ 3 hops |
+| A friend as entry hop | knows owner's key and address anyway (§2.1); learns that it builds paths, and sees all built through it. Harmless only while the friend is |
 | An entry hop | sees one neighbour build all its paths through it for 30 days (§2.1). A neighbour that builds often but forwards little for others is likely an owner. Tor's guards know their clients the same way |
 | A hop timing the build | the answer comes back after the rest of the path and last hop's random hold of up to 1 s (§2.2). One build tells little; over many, the shortest waits still hint at hops after it, most to an entry hop, which sees an owner's builds for 30 days |
 | A last hop | reads the lookups it runs: targets, search words, records stored. Not for whom |
 | A last hop, or a gate | reads `sid` on every further stream of a session (§3.2), so it can tell which paths carry one session and link their last hops |
 | The first and last hop of a path together | match a path by timing and volume. Limit of every design of this kind, and file sharing makes it easy: flows are large and long |
 | Whoever runs many hops | is picked as first and last more often. Hops are found via Kad, where nodes are cheap; no vouched-for list. Entry hops and the site rule make this slower, not impossible |
-| Leaf hops | cheaper to run than `ROUTER` hops: no open address needed. Bounded by their relays (≤ 2 reservations per host, 4 per site, `Protocol.md` §9.4), one leaf per answer, half the hop list, and never first hop or gate (§2.5) |
+| Leaf hops | cheaper to run than `ROUTER` hops: no open address needed. Bounded by their relays (≤ 2 reservations per host, 4 per site, `Protocol.md` §9.4), one leaf per answer, half the hop list, never first hop or gate, a `symmetric` one only between two `ROUTER`s (§2.5) |
 | Someone who watches the links of a node | sees that it takes part, and how much. Sizes and times not hidden; no padding, no delay |
 | Someone who watches for a long time | learns from which files appear and vanish together with which node being online |
 | The crowd | is the nodes using paths. A small network hides little |
 | A gate | is known to everyone and can be flooded. Owner replaces it |
 | Anonymous key, taken later | names the node's past records. Path and session keys are gone |
 | A hop's node key, taken later | with a recorded build, shows that hop's next hop and relays (§2.3). Layer and session keys are gone |
-| At 0 hops (§2.6) | a peer sees a last hop or gate and, from one session, bytes or timing, can't tell it from an owner behind one. Over time: the key keeps one last hop and one gate, an owner's change with its paths; one gate in its `GATE` record where an owner lists up to 4; no path feeding its sessions to whoever watches its links. Deniable, not hidden |
+| At 0 hops (§2.6) | a peer sees a last hop or gate and, from one session, bytes or timing, can't tell it from an owner behind one; its holds take few values, as an owner's paths do. Over time: the key keeps one last hop and one gate, an owner's change with its paths; one gate in its `GATE` record where an owner lists up to 4; no path feeding its sessions to whoever watches its links. Deniable, not hidden |
 | With 1 hop | hop knows everything. It's a relay for a pair that can't be hole-punched (`Protocol.md` §9.4), not anonymity |
 | Speed | each hop re-uploads every byte. A path is as fast as its slowest hop is willing to be |
 
@@ -872,7 +898,7 @@ was run. Broader comparison: [`docs/neoloader-comparison.md`](../docs/neoloader-
 | **Path built in one message**, in place of one hop at a time (Tor's extend) | every hop sees one build of one size; slots in random order: no hop but the last learns its place from it, an owner from its neighbour's view no more than a hop. One round trip. Length capped at 3 by the format | record readable later by whoever takes a hop's node key (§2.3); one failed hop fails the build; a hop keeps seen `e` against replays |
 | **Deniable 0 hops**, in place of 0 = node key | a node paying for no hop still can't be named from one session: it looks like a last hop or gate; its own lookups like those it runs for owners | needs `HOP`; one last hop and gate for the key over time; held bytes cost latency |
 | **Voluntary, give and take**, in place of a duty | nobody carries strangers' data against its will | capacity depends on users turning it on |
-| **Leaves behind a cone NAT as hops**, in place of `ROUTER`s only | NATed nodes add capacity and earn give and take instead of only using it; Tribler lets every punchable peer relay ([`docs/tribler-comparison.md`](../docs/tribler-comparison.md) §4.2) | one punch per leaf hop of a build; a path dies with a leaf's mapping; leaves are found through their relays' listings |
+| **Leaves behind a cone NAT as hops**, and `symmetric` ones between two `ROUTER`s, in place of `ROUTER`s only | NATed nodes add capacity and earn give and take instead of only using it; Tribler lets every punchable peer relay ([`docs/tribler-comparison.md`](../docs/tribler-comparison.md) §4.2) | one punch per leaf hop of a build; a path dies with a leaf's mapping; leaves are found through their relays' listings |
 
 **Alternatives**
 
@@ -900,7 +926,8 @@ was run. Broader comparison: [`docs/neoloader-comparison.md`](../docs/neoloader-
 - **The build record is not forward secret** (§2.3): sealed under the hop's node key alone. Forward
   secrecy for it needs the hop's fresh key first, i.e. one hop at a time, which a hop can count.
   To revisit with the review.
-- Where a node gets hops more trustworthy than a Kad sample: signed lists, as for first contact
+- Where a node gets hops more trustworthy than a Kad sample: friends pinned as entry hops (§2.1)
+  answer it for the first hop only; for the rest signed lists, as for first contact
   ([`bootstrap.md`](bootstrap.md)), or the key puzzle ([`key-puzzle.md`](key-puzzle.md)).
 - Anonymous keys cost nothing, and a storing node's limits count last hop. The key puzzle
   would give a key a price.

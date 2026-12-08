@@ -352,10 +352,10 @@ prev     = 32 zero bytes for ORDER; order id for the section after ORDER;
   signed a section after it, that branch is its own: forking it back is an equivocation.
 - **Escrow time** of an order = the highest of its listings' `escrow_hours`, each
   0 replaced by the coin default first, at least 72 h *(initial)* for `MODERATED`, counted from the `time` of its `PAYMENT`: when the buyer funds the escrow, as the
-  coin's timelock (§5) counts. **Escrow time over** = that `time` + escrow time. It is also
-  the moderator's deadline: after it the vendor can claim alone on the coin, so `FINALIZED`
+  coin's timelock (§5) counts. **Escrow time over** = that `time` + escrow time. No deadline
+  for the moderator (§9), but after it the vendor can claim alone on the coin, so `FINALIZED`
   may follow an open dispute. The 2-of-3 stays spendable after it too, so `ACCEPT` may still
-  follow a `RESOLUTION`: both after the deadline → Race decides the chain, the coin the money.
+  follow a `RESOLUTION`: both after escrow time over → Race decides the chain, the coin the money.
   `time` is the signer's, so a back-dated `DISPUTE` gains nothing. `DISPUTE` needs 48 h
   *(initial)* left, the moderator's answer time (§4.3): one opened later leaves the moderator
   no time before the vendor may claim alone.

@@ -146,7 +146,7 @@ message SvcCall {
 
 message SvcHeader { string name = 1; string value = 2; }
 
-message SvcEvent {            // type 69, provider → consumer; exactly one of 2–4 set; `more` only with 3 or 4
+message SvcEvent {            // type 69, provider → consumer; exactly one of 2–4 set (a last frame with `units` and empty `data` counts as 4); `more` only with 3 or 4
   SvcState  state = 2;        // session exchange
   SvcResult result = 3;       // first answer frame of a call exchange
   bytes     data = 4;         // result body continuation, or pipe bytes
@@ -269,9 +269,9 @@ each sent on the stream whose need changed it, and a receipt on either exchange 
 all streams up to its `spent`. Late payment (30 s) counts from the message carrying the `due`.
 
 ```
-provider:  due   = charged + Σ ahead of the payer's open paid streams − carry
-           ahead of a file turn = credit.md §3.2
-           ahead of a session   = price × max_units of its calls asked and not started
+provider:  due   = charged + Σ paid-ahead of the payer's open paid streams − carry
+           paid-ahead of a file turn = credit.md §3.2 (the tranche ahead)
+           paid-ahead of a session   = price × max_units of its calls asked, not closed
 
 consumer:  bound = spent before its first open paid stream there
                  + Σ over its open paid streams: a file turn's part of credit.md §3.2;

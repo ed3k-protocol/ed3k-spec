@@ -143,7 +143,8 @@ All responsible nodes answered `REJECTED` → publisher stays at L (**declined**
 would give a fresh quota on every level.
 
 - Step 1 is how a file rises: nodes one level up count sites offering it, admit it once it
-  outranks their weakest file. A file rises at most one level per refresh.
+  outranks their weakest file. A file rises at most one level per refresh, i.e. per week once
+  keyword records last 7 days (`Protocol.md` §10.3 7-day switch); it moves down at once.
 - Record stored on fewer than half of the nodes stays there; publisher still moves down, step 1
   of next refresh renews it.
 - Minority answering `FULL` can't push a file down.
@@ -229,12 +230,12 @@ Measures discussed for crowded keywords; "later" ones can be added w/o message c
 Further alternatives:
 
 - **Load threshold instead of per-record results.** Every publisher, incl. already stored,
-  would see high load and move; the level would empty within a day and fill again.
+  would see high load and move; the level would empty within a refresh period and fill again.
 - **Repeated hash instead of level index.** Equivalent, but can't jump to a level w/o computing
   all before it.
-- **Delete displaced file at once.** Missing until publishers' next refresh, up to a day.
-- **Walk from level 0 every refresh.** Popular file reaches its place within a day, at up to 16
-  lookups per keyword and day for every file in a deep level.
+- **Delete displaced file at once.** Missing until publishers' next refresh, up to 7 days.
+- **Walk from level 0 every refresh.** Popular file reaches its place within one refresh, at up
+  to 16 lookups per keyword and refresh for every file in a deep level.
 - **Random start level for searches** (spread query load). Defeats ranking, which puts best
   results at level 0.
 
@@ -246,7 +247,7 @@ Further alternatives:
 | All keywords on a node | 60,000 | local | local, ≥ 2 levels' worth |
 | When full | refuse; above 90 % also refuse refreshes | refuse new, renew held | displace weakest, or send one level down |
 | Signal to publisher | load 0–100, averaged over 3 nodes | result per record from 8 nodes | same |
-| Publisher reaction | no publish for up to 7 days when average is above 20 | retry next refresh | next level at once |
+| Publisher reaction | no publish for up to 7 days when average is above 20 | retry next refresh (up to 7 days; 10 min when undecided) | next level at once |
 | One lying node | silences keyword for days | no effect below half of nodes | no effect below half of nodes |
 | Order of results | trusted entries first, at most 300 | storing node's choice | by publisher sites |
 

@@ -69,8 +69,8 @@ Two nodes completing one torrent must reach one manifest; canonical form leaves 
 - **Names.** Where a key with suffix `.utf-8` exists, that one is used. Non-UTF-8 name → read as
   ISO 8859-1, written as UTF-8, as [`usenet.md`](usenet.md) §2; `Member.name` is a protobuf
   string, must be UTF-8.
-- **Serialisation.** Canonical, `Protocol.md` §0: fields ascending by number, each once,
-  repeated fields in order, shortest varints, default values omitted. File = the 8 bytes of a
+- **Serialisation.** Canonical, `Protocol.md` §0 (fields ascending by number, each once,
+  repeated fields in order, shortest varints, defaults omitted except a present `optional`). File = the 8 bytes of a
   manifest + a `SetFile` with `body` only.
 - **No canonical manifest** for a torrent
   - whose info dictionary is not strict bencoding: each dictionary's keys ascending by bytes,

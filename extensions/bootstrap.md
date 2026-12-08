@@ -209,7 +209,8 @@ by itself (saved contacts load at start, lists once, a fetch ≤ once per 6 h). 
 - **Stores wait for 10 contacts.** A client SHOULD NOT start a lookup that stores (§10.3
   `store`, publishing included) while its table holds < 10 *(initial)* contacts, whether its
   lookups work or not; it holds the store until then. The hold covers re-stores after an own
-  `Peer` change and retries of stores no node answered (§10.4, §10.8): they go out when it ends.
+  `Peer` change and 10-min retries of stores neither stored nor refused (no node answered, only
+  `BUSY`, or fewer than 4 declining; §10.4, §10.8): they go out when it ends.
   A held store is no "no node answered". Searches are not held by this. A lookup
   that only asks index nodes (§11) is not a walk of the table and not held. A network of fewer
   nodes (tests, a closed network) MAY lower the 10.

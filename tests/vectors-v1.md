@@ -1176,7 +1176,7 @@ Sealed      = { seq = 1, data = nonce ‖ ChaCha20(k_head, nonce, Head), epoch =
 
 **`optional` at its default** (`Protocol.md` §0, canonical serialisation). Encoding only: the
 same `Sealed` with `epoch = 0` present keeps the field (`18 00`); with `epoch` absent (not
-sealed) it is left out. Epoch 0 is a valid epoch (subscription.md §3):
+sealed) it is left out. Epoch 0 is a valid epoch (subscription.md §4):
 
 ```
 epoch = 0   = 08011238000102030405060708090a0b4b46892aec177c4e899469bc090717d73a839ec628637b6a192d801b9ffa86e1

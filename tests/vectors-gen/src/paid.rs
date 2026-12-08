@@ -105,6 +105,9 @@ pub fn run(pk1: &[u8], seed1: &[u8], node_id: &[u8], pk2: &[u8], sample: &[u8], 
     let hdata = cat(&[&nonce, &chacha(&k_head, &nonce, &head)]);
     let sealed_rec = cat(&[&fv(1, 1), &fb(2, &hdata), &fv(3, 285)]);
     dump("paid_sealed.bin", &sealed_rec);
+    // `optional` at its default (Protocol.md §0): epoch = 0 present keeps `18 00`; absent leaves it out
+    let sealed_e0 = cat(&[&fv(1, 1), &fb(2, &hdata), &[0x18u8, 0x00][..]]);
+    let sealed_none = cat(&[&fv(1, 1), &fb(2, &hdata)]);
 
     // topic target of the set scope
     let target = h("ed3k v1 paid topic", &cat(&[&s2, &day.to_be_bytes()]))[..16].to_vec();
@@ -233,6 +236,17 @@ Sealed      = {{ seq = 1, data = nonce ‖ ChaCha20(k_head, nonce, Head), epoch 
               ({} bytes)
 ```
 
+**`optional` at its default** (`Protocol.md` §0, canonical serialisation). Encoding only: the
+same `Sealed` with `epoch = 0` present keeps the field (`18 00`); with `epoch` absent (not
+sealed) it is left out. Epoch 0 is a valid epoch (subscription.md §4):
+
+```
+epoch = 0   = {}
+              ({} bytes)
+absent      = {}
+              ({} bytes)
+```
+
 **Topic of the set** (§8.4), sample day:
 
 ```
@@ -255,6 +269,7 @@ ShareReport = {}
         kreq.len(), w(&hx(&kans), 14), kans.len(),
         hx(&k_seg), hx(&stored), stored.len(), hx(&sroot), w(&hx(&seg), 14), seg.len(), lpre.len(), hx(&lsig[..32]), hx(&lsig[32..]),
         hx(&k285h), hx(&k_data), hx(&sealed_m), sealed_m.len(), hx(&k_head), w(&hx(&sealed_rec), 14), sealed_rec.len(),
+        w(&hx(&sealed_e0), 14), sealed_e0.len(), w(&hx(&sealed_none), 14), sealed_none.len(),
         hx(&target),
         w(&hx(&report), 14), report.len());
 

@@ -274,8 +274,9 @@ none of either.
 
 ## 11. Open points
 
-- Who the first operators are, and how the operator contract and the validator manager are
-  wired. Neither is specified.
+- Who the first operators are, and how the operator contract
+  ([`contracts/Operators.sol`](../contracts/Operators.sol)) and the validator manager are wired.
+  The validator manager is not specified.
 - Whether credits that can be sold, and ED3K that is traded, are acceptable in law. Not checked.
 - A staking contract for ED3K, and whether stake replaces the vote of operators or adds to it.
 - The bridge contracts, who deploys them, and who pays their relayers.

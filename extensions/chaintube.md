@@ -1,7 +1,7 @@
 # Extension: videos named on a chain (`chaintube`)
 
-**Status:** draft 0.4 (2026-10-13; 2026-12-06: set served by path over HTTP, §5.6). Not implemented. Optional in wire version 1.
-**Extends:** [`file-set.md`](file-set.md) §1, §2.4 and §5, [`http-source.md`](http-source.md) §2, and [`Protocol.md`](../Protocol.md) §11 and §13.2. § = this document unless a document is named.
+**Status:** draft 0.5 (2026-12-06: set served by path over HTTP, §5.6; 0.4 2026-10-13). Not implemented. Optional in wire version 1.
+**Extends:** [`file-set.md`](file-set.md) §1, §2.4 and §5, [`http-source.md`](http-source.md) §2 and §3.1, and [`Protocol.md`](../Protocol.md) §11 and §13.2. § = this document unless a document is named.
 **Capability:** none (`SETS`). No message types or record kinds; one manifest field, three parameters in `ed3k:set` links and one in `ed3k:file` links, a set layout, a rule for links of other entries, and chain reads/transactions outside ed3k.
 
 ChainTube: a video site whose catalogue is a set of contracts on an EVM chain. Upload, comment,
@@ -708,7 +708,7 @@ node fetching members on demand. No IPFS, no new identity: the root is the name.
 
 | Server | `<base>` of a set version | One file (`ed3k:file`) |
 |---|---|---|
-| any | `<host>/ed3k/v1/set/<b3>` | `<host>/ed3k/v1/file/<root>` |
+| any | `<host>/ed3k/v1/set/<b3>` | `<host>/ed3k/v1/file/<root>`; hash body `<host>/ed3k/v1/file/<root>.hashes` |
 | IPFS gateway (§5.5) | `<gateway>/ipfs/<CID>` | `<gateway>/ipfs/<CID>` |
 
 - `<b3>`, `<root>`: base32 lower case, no padding, as in links. No other spelling is a name.
@@ -716,8 +716,8 @@ node fetching members on demand. No IPFS, no new identity: the root is the name.
   `b3`, never the newer one.
 - Each base = a plain HTTP source (`http-source.md` §1) of every member. Bytes count once they
   pass under the root; a server that lies costs failed fetches.
-- Answers immutable: `ETag: "<root>"`, `Cache-Control: public, max-age=31536000, immutable`,
-  `Accept-Ranges: bytes`. One range → 206; several → 200, whole body; past the end → 416.
+- Answers immutable: `ETag: "<root>"` (hash body: `"<root>.hashes"`), `Cache-Control: public,
+  max-age=31536000, immutable`, `Accept-Ranges: bytes`. One range → 206; several → 200, whole body; past the end → 416.
 - Content stranger-made: `X-Content-Type-Options: nosniff` and `Content-Security-Policy:
   sandbox` on every answer. `Content-Type` from first bytes for §3.4 shown-in-place types, plus
   `application/vnd.apple.mpegurl` for a member at a `.m3u8` path whose body starts `#EXTM3U` (a
@@ -733,8 +733,18 @@ node fetching members on demand. No IPFS, no new identity: the root is the name.
 
 - Fetches a version not held by pinned follow (§3.2): needs `key`, `id`, `sz` of the link, given
   as query `?key=&id=&sz=`; the manifest is checked as §3.2 before any member is served.
+- MAY take `?sz=` alone: fetches the manifest as a file by root `b3` and size `sz` (§3.2 step 2),
+  then follows pinned with the `key` and `id` it names. The page still checks the link's `key`
+  and `id` itself (§3.2 step 3) before trusting the video.
 - Members fetched on demand, Range order; only verified bytes sent; waits bounded (504).
 - A single file not held needs its size: `?sz=`, else 404.
+- **Preparing.** A member too large to fetch within a request's wait MAY be fetched in the
+  background; meanwhile answer `403` + `X-Ed3k-Preparing: <0-100, percent done>` +
+  `Retry-After` + `Cache-Control: no-store`, the header in `Access-Control-Expose-Headers`.
+  Players show "preparing, try later"; a 403 without the header is a refusal. Hash body of such
+  a member the same.
+- **Given up.** Such a fetch finding no source for long MAY be given up: `404` + `Retry-After` +
+  no-store, not the preparing header; a later request MAY start it again.
 - **Who it serves is the operator's list of sites** (origins). A request with an `Origin` not on
   it is refused (403), so no other page can make the node fetch. Preflight answers
   `Access-Control-Allow-Private-Network: true` for listed origins only.
@@ -743,7 +753,8 @@ node fetching members on demand. No IPFS, no new identity: the root is the name.
 - Fetches not held: limited per minute; operator chooses who may start them (nobody, listed
   sites and local players, anyone).
 - Listens on loopback unless the operator names other addresses. A public one MAY require a
-  token from non-loopback clients.
+  token from non-loopback clients. A token holder MAY start fetches (a site's server proxying
+  versions it does not hold to its node).
 - **Leaks:** a web page probing a local node learns the visitor runs one. Players SHOULD ask the
   user before probing; nodes answer only listed sites.
 
@@ -832,8 +843,8 @@ node fetching members on demand. No IPFS, no new identity: the root is the name.
   another chain. Nothing joins them.
 - **The contracts are a draft.** No profile contract deployed. Contract changes change §4.1.
 - A §5.6 base is found by config only; no link parameter names one (§9, *A gateway URL in the
-  link*). A node fetching a set not held needs `key` and `id` as query; a `b3`-only lookup would
-  keep URLs shorter.
+  link*). A node fetching a set not held needs `sz` as query (and `key`, `id` unless it reads them
+  from the manifest, §5.6); a lookup by `b3` alone would need a record naming the size.
 - How fast common IPFS nodes' gateways answer `Range` on large files: not measured.
 - **Who pays the fee** is outside this extension. Contracts take a call from the account itself, or
   an account-signed request (EIP-712) a site sends through a forwarder contract (ERC-2771) and pays

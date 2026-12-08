@@ -67,8 +67,8 @@ routers must solve at once.
 
 - Node setting `ROUTER` and `PUZZLE` sends the solution for the site it believes the peer sees
   (site of its adopted endpoint, `Protocol.md` §9.2; none adopted: of its best-known address).
-- 12 bytes. Compact contacts in `KadAnswer` carry none: a contact is verified by connecting to
-  it (`Protocol.md` §6.3), and that connection's `Hello` brings it.
+- 12 bytes. Compact contacts in `KadAnswer` carry none: a contact's solution is checked once
+  connecting to it (`Protocol.md` §6.3), and that connection's `Hello` brings it.
 
 ## 4. Verification
 

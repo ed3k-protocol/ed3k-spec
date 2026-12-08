@@ -60,7 +60,7 @@ repeated Signed aliases = 18; // answer to a search of kind ALIAS
 target = H("ed3k v1 alias", len(scheme) as 1 byte ‖ scheme ‖ id)[0..16)
 ```
 
-- Signed by publisher like a keyword record (`Protocol.md` §10.7). Lifetime 7 days *(initial)* (`Protocol.md` §10.3 7-day switch).
+- Signed by publisher like a keyword record (`Protocol.md` §10.7). Lifetime at most 7 days *(initial)*, 24 h until 2026-12-20, re-stored 2 h *(initial)* before its end (`Protocol.md` §10.3 7-day switch).
 - `scheme`: 1 to 16 bytes of `a`–`z`, `0`–`9`, `-`.
 - `entry` ≤ 255 bytes, `password` ≤ 128 bytes.
 - Target hashes the name, but `scheme`, `id` are record fields: storing node holds every stored

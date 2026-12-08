@@ -587,8 +587,8 @@ Profile:
   reading an answer resets the exchange instead, §5.2)
 
 A sender MUST write this profile. A receiver MUST still accept a frame with content size or
-checksum; it answers `Error{MALFORMED}` to a body not exactly one zstd frame or with
-window > 1 MiB. Dictionary IDs count from 1: RFC 8878 keeps IDs below 32,768 for a public registry,
+checksum, and MUST check both when present; it answers `Error{MALFORMED}` to a body not exactly
+one zstd frame, with window > 1 MiB, or whose content size or checksum doesn't match. Dictionary IDs count from 1: RFC 8878 keeps IDs below 32,768 for a public registry,
 irrelevant to magicless frames never leaving ed3k.
 
 **Dictionaries.** A published dictionary never changes; a better one gets the next ID. A zstd
@@ -1445,7 +1445,8 @@ refuses a record under any other target (§10.7). `Query` (§10.3) matches again
 Buckets of K = 10 *(initial)* verified contacts, ordered by XOR distance between routing IDs.
 Bucket i (0..127) of a family holds the contacts whose routing ID shares exactly i leading bits
 with the own routing ID of that family (§9.2 **First lookups** before one is adopted); no
-splitting. "Bucket full", the dialled-in share and the per-bucket limits of
+splitting. "Bucket full" (K contacts), the dialled-in share (**Contacts that dialled in**
+below) and the per-bucket limits of
 [`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.1 refer to this layout.
 Entry = one (node ID, endpoint) pair; a dual-stack node gives two entries at two positions. A
 family's buckets are by distance to the node's own routing ID of that family (§6.3); when that routing ID
@@ -1743,7 +1744,9 @@ Rules:
   be allowed to, index some of them. K = 10 nodes share a target, so a few declining nodes cost
   redundancy, not findability. A whole kind is declined only by operator configuration: a
   `ROUTER` MUST NOT decline one by default (as shipped); every install declining it would drop the
-  kind from that share of the network, not cost a few nodes' redundancy. Index node: §11.
+  kind from that share of the network, not cost a few nodes' redundancy. "Required of every
+  `ROUTER`" in an extension means so as shipped; an operator's decline under this rule is no
+  breach. Index node: §11.
 - **Restart.** A storing node SHOULD keep the records it holds over a restart, each until its own
   end, and with them their site counts (§10.8 `sites`,
   [`extensions/keyword-load.md`](extensions/keyword-load.md) §2,
@@ -1783,7 +1786,7 @@ Rules:
 - Lifetimes *(initial)*: `SOURCE`, `ANON` and `FRIEND` 5 h, `GATE` 1 h, `KEYWORD`, `NOTE`, `MEMBER`, `ALIAS` and `CLAIM` 7 days, `PROXY` 24 h, `SVC` 5 h, `LIVE` 10 min, `SUB` 60 min, `HEAD`, `HIDDEN`, `PART`
   and `NAME` up to 7 days, `MAIL` 8 days after its target's first record at that node. Republish before expiry; how long before is local policy where the kind
   names no interval.
-- **7-day switch.** `KEYWORD`, `NOTE`, `MEMBER`, `ALIAS`, `CLAIM` carry no `Peer`: an address change leaves them valid. Storing nodes accept 7 days at once; publishers sign 24 h until 2026-12-20 00:00 UTC, 7 days from then (§16). 7 days is the default and the most: a publisher MAY sign any shorter `expires`, not under 24 h, where it deems its records lose storers before they end (churn near its targets); local policy, storing nodes take any `expires` within the bound (§10.7). A publisher MAY still sign 24 h for a target whose closest known nodes include one whose `Hello.agent` shows a version that refuses 7 days. SHOULD be stored again only a few hours before `expires` (2 h *(initial)*).
+- **7-day switch.** `KEYWORD`, `NOTE`, `MEMBER`, `ALIAS`, `CLAIM` carry no `Peer`: an address change leaves them valid. Storing nodes accept 7 days at once; publishers sign 24 h until 2026-12-20 00:00 UTC, 7 days from then (§16). 7 days is the default and the most: a publisher MAY sign any shorter `expires`, not under 24 h, where it deems its records lose storers before they end (churn near its targets); local policy, storing nodes take any `expires` within the bound (§10.7). A publisher MAY still sign 24 h for a target whose closest known nodes include one whose `Hello.agent` shows a version that refuses 7 days. Publisher SHOULD store such a record again only a few hours before its `expires` (2 h *(initial)*). No capability bit: storing nodes accept 7 days at once, only publishers wait for the date (§16).
 - A `Store` holds at most 256 *(initial)* records, all record fields together; every record after
   the 256th is `REJECTED`, yet still counts as held: a `Store` whose only record of `kind` comes
   after the 256th is answered per record, not `Error{MALFORMED}`. Requests per minute accepted per
@@ -1904,7 +1907,7 @@ and §2.3. A lookup that can't reach R nodes within those limits ends with fewer
 - **Deadline.** Each target is stored again at most 4 h *(initial)* after its last successful
   store, so every record is renewed before its 5 h end. Store succeeded when 4 nodes answered
   `STORED`, or the others `REJECTED` or `OLDER`, or its own lookup ended with a `responsible`
-  answer other than `BUSY` or `DECLINED`, or with `DECLINED` or `REJECTED` from ≥ 4 *(initial)*
+  answer other than `BUSY` or `DECLINED`, or with `DECLINED` from ≥ 4 *(initial)*
   distinct nodes, further nodes (**Declined stores**) included; a target held back only by `BUSY`
   has not, nor one no node answered, nor one declined by fewer (tried again after 10 min
   *(initial)*: the closest set may not have been complete). Lookups spread evenly over the 4 h: no burst. Batching
@@ -2167,9 +2170,10 @@ nodes. Version 1 bounds that:
   answering `BUSY` or `DECLINED`, and over further nodes of **Declined stores** (§10.4). Stored if
   one answered `STORED`, else refused. A node that declined is offered the record again at the
   next refresh at the earliest. No node counted (all ignored) but ≥ 4 *(initial)* distinct nodes
-  answered `DECLINED` or `REJECTED`, further nodes included: refused, offered again at next
-  refresh. No node answered, only `BUSY`, or fewer declining or rejecting: neither stored nor
-  refused, offered again after 10 min *(initial)*.
+  answered `DECLINED`, further nodes included: refused, offered again at next refresh. No node
+  answered, only `BUSY`, or fewer declining: neither stored nor refused, offered again after
+  10 min *(initial)*. (`REJECTED` counts, so it makes a store refused by the rule above;
+  [`extensions/keyword-load.md`](extensions/keyword-load.md) §3 ignores it instead.)
 
 **Searcher**
 
@@ -3031,7 +3035,9 @@ packets existing only as a second way to do the same thing.
 - Additive changes use new fields (unknown fields MUST be ignored), new message types (answered
   with `UNSUPPORTED`) and new capability bits.
 - **Network rules** (who counts as verified, record lifetimes, an ID puzzle) change by upgrade: a
-  capability bit announces support, a date fixed in the spec switches enforcement.
+  capability bit announces support, a date fixed in the spec switches enforcement. A rule
+  receivers accept at once, only senders waiting for the date, needs no bit (7-day records,
+  §10.3).
 - A signed message MUST travel as `bytes` and be verified over exactly those bytes; a signature a
   document defines over a fixed field layout is computed over that layout. Serialisation not
   canonical, except where a document requires the canonical form of §0.
@@ -3088,7 +3094,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Kad: time for one node to answer, longest lookup | 5 s, 60 s |
 | Kad: records in one `Store` max; terms in `all`, `none` and `exts` of `Query` together max | 256; 64 |
 | Source records: targets in `also`, max per request and per batch; target stored less long ago rides along in no batch; longest time from last successful store to the next; `STORED` answers below which a target gets its own lookup; store no node answered tried again after; re-store after own `Peer` changed: wait after the first, doubling up to, back to first wait after no change for | 256; 2 h; 4 h; 4; 10 min; 10 min, 4 h, 4 h |
-| Declined stores: `STORED` answers below which further nodes are asked; further nodes max; `DECLINED`/`REJECTED` nodes that settle a store until next refresh (fewer: 10 min) | 4; 4; 4 |
+| Declined stores: `STORED` answers below which further nodes are asked; further nodes max; `DECLINED` nodes that settle a store until next refresh (fewer: 10 min) | 4; 4; 4 |
 | Diversity, per host / site / block: bucket, answer | 1 / 2 / 4 |
 | Diversity, per host / site / block: lookup, counted over its closest set | 1 / 2 / half of R (2 for a search, 4 for a store) |
 | Diversity, closest set | as the lookup ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.3) |
@@ -3139,6 +3145,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Anonymous paths: hops known before path is built, reach `next` of a build or `HopConnect` node within, status frame awaited (after `HopStream` or `HopJoin` / after `HopConnect`), `HopJoin` per gate and host, give and take measured over, relays per family in `HopConnect` | 20, 10 s, 10 s / 30 s, 10 per minute, 7 days, 2 |
 | Anonymous paths: `HopCreated` awaited by a hop from next hop; held back by last hop; awaited by owner after `HopCreate` / answer after `HopGate`; seen build `e` kept, build `time` off by at most; refused session not opened again to that node ID for | 30 s; random 0–1 s; 60 s / 10 s; 20 min, 10 min; 60 s |
 | Anonymous paths: next message of session handshake awaited; `HopLookup` answered by last hop at latest / awaited by owner | 10 s; 60 s / 70 s |
+| Anonymous paths, 0 hops: hold of a virtual path drawn anew after | random 30–120 min |
 | Anonymous paths: replay window for stream numbers of path and of session, PING on path link every | 1,024, 20 s |
 | Browse: entries per answer; pages and entries requester takes per directory, entries per node, max; requests per peer (burst) | 1,000; 100 and 10,000, 100,000; 1 per s (10) |
 | Chat: message ids of sender remembered for, max; senders remembered max, of them per host address; resends after lost connection max, within | 10 min, 1,024; 256, 16 (friends apart); 3, 10 min |
@@ -3167,7 +3174,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Local network: group IPv4 / IPv6, port, announce every, multicast announces per interface max, announce datagram max, reply wait up to, replies per node, replies per minute, LAN peer kept, LAN peers max, new per minute | 239.255.101.51 / ff02::6533:6b, 6533, 5 min, 1 per minute, 512 B, 1 s, 1 per 5 min, 10, 15 min, 256, 10 |
 | Local network: `LanQuery` per peer, once more on new download, roots per query | 1 per 10 min, 1 per minute, 256 |
 | Names: labels per name, label, name max; zones followed, lookups per name; links per record, links of record together max; `NAME` `expires` ahead max, stored again every; delegation from `issued` to `expires` max, `issued` ahead max | 8, 63 B, 253 B; 8, 24; 4, 512 B; 7 days (+1 h), 24 h; 90 days, 1 h |
-| Names, global: label; zones per target (per key / per site / in all), records kept per zone, records per answer, site count saturates at, claim stored again every; refused zones remembered per `CLAIM` target | 3–63 B; 2 / 8 / 64, 3, 16, 255, 20 h; 64 |
+| Names, global: label; zones per target (per key / per site / in all), records kept per zone, records per answer, site count saturates at, claim stored again before its end; refused zones remembered per `CLAIM` target | 3–63 B; 2 / 8 / 64, 3, 16, 255, 2 h; 64 |
 | Names, friends and lists: names per `NameQuery`, queries answered per peer, pinned name asked of friends again; sets of lists followed, list file max, entries per list, `note` max | 16, 1 per 10 s, 1 per 24 h; 32, 4 MiB, 100,000, 256 B |
 | Names from the web: TXT record max, its query, links used per domain, `ed3k.json` max, its fetch, kept max | 1,024 B, 10 s, 4, 64 KiB, 10 s, 24 h |
 | Websites: member awaited, cache by default; short slots per uploader, member max, short slots per downloader and minute; shown = last request within | 60 s, 2 GiB; 4, 256 KiB, 32; 10 min |
@@ -3185,7 +3192,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Market: profile / listing / rating file max, listings per order together, items per order, nodes per profile, sections per order / `FULFILL` of them, section max / `ORDER` max, `ORDER` time off the vendor's clock (online) / mail's `sent`, section time ahead, store unreachable before mail after, `Delivery.file` shared at most after `FULFILL`, `MODERATED` escrow time min, `DISPUTE` time left min, moderator answer | 64 KiB / 256 KiB / 16 KiB, 512 KiB, 64, 8, 64 / 8, 56 KiB / 640 KiB, 1 h / 1 h, 1 h, 2 min, 9 days, 72 h, 48 h, 48 h |
 | Links at hosters: per `FileStatus`, per source record, per Kad answer, per member of set; results until link is dropped; streams per hoster and account | 8, 3, 16, 4; 3; 1 |
 | Hoster proxy: share of `trafficMax` sold / reserve / day cap if unlimited, account read every, `PROXY` record lifetime, records per target (per host / site), Checks per buyer node ID / per `payer`, Check answered within, commits per `FileStatus`, pieces pinned for (`keep`), cache cap (LRU), free-disk floor, rootless single-proxy download max, samples per proxy, non-resumable file max (proxy's choice) / such turns at once / hold raised within or queued reserve lost / buyer takes less in that turn than, in, own Checks of mirrors apart ≤, `ALIAS` publisher sites for an independent root / mirror, tries per piece within, wait for a hoster stream, asked again after | 50 % / 0 / 40 GiB, 10 min, 24 h, 64 (4 / 8), 10 / 10 per h, 60 s, 64, 7 days, 50 GiB, 10 GiB, 4 GiB, 1 per 64 pieces (≥ 1), 4 GiB / 1 / 5 min / 4 MiB, 5 min, 24 h, 3, 3 in 2 min, 5 min, 10 min |
-| Routed services: `svc` length **(wire)**, shards per name **(wire)**, candidates sought, `SVC` record lifetime (`expires` max ahead), records per target (per host / site), backend health check every, wait for payment before `UNPAID` / in a row ending the session, calls granted max, consumer PING every, call deadline max, JSON-RPC batch entries max, settle at share of hold, `info` + `offer` / `pay_url` max, `Signed` ad max | 3–64 B, 8, 16, 5 h (6 h), 64 (4 / 8), 60 s, 30 s / 2, 32, 20 s, 10 min, 100, 75 %, 384 B / 256 B, 1 KiB |
+| Routed services: `svc` length **(wire)**, shards per name **(wire)**, candidates sought, `SVC` record lifetime (`expires` max ahead), records per target (per host / site), backend health check every, wait for payment before `UNPAID` / in a row ending the session, calls granted max, consumer PING every, call deadline max, idle served session yields after, JSON-RPC batch entries max, settle at share of hold, `info` + `offer` / `pay_url` max, `Signed` ad max | 3–64 B, 8, 16, 5 h (6 h), 64 (4 / 8), 60 s, 30 s / 2, 32, 20 s, 10 min, 60 s, 100, 75 %, 384 B / 256 B, 1 KiB |
 | Credits: tranche, priority slots max, time for payment (from `FileStatus` with `price` or `due`), bid raise (a lower bid any time), ledger read valid for | 4 MiB, 2/3, 30 s, 1 per 10 min, 10 min |
 | Credits: void bids before priority is withheld (per node ID, per `payer`), counted for, withheld for | 2, 24 h, 24 h |
 | Credits: payments earning no reward sent: own ones for an uploader per, or from this part of its hold; for others per asker and day, in all; unsent for, turn ends | 1 h, half; 4, 32; 5 min |
@@ -3217,20 +3224,19 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
   §10.7 rejects, user hash, obfuscation keys and whole datagrams of each kind, the §12.4 tree, the
   key conversion of §6.4, of the extensions: hop keys, signatures of a set and its grant, one
   canonical torrent manifest, sealed forms of a hidden set and of a friend record, LAN announce,
-  one live segment record, one exchange of Kad datagrams, key puzzle, a Usenet post, the
+  one live segment record, key puzzle, a Usenet post, the
   `canonical` of hoster links, the hash body; of paid subscriptions: scopes, a season with its
   tip, an offer, a pass, a proof, a key exchange, sealed forms and a share report; the node list
   tag, keys of private channels, hop session, pair key of friend records; of rooms: names,
   proofs, keys, a sealed post and an invite; of readable names: targets, a delegation, a `NAME` and a
   `CLAIM` record; of offline messages: box, bucket targets and a two-part sealed message; of the
-  market: a listing, an order with its id and frame, a chain to `FULFILL`, its `MarketAck`, a rating and a moderator rating key; and credit
-  signatures of a bid and a receipt, under a test domain: chain ID and contract of the public
-  network not assigned yet
-  ([`extensions/credit.md`](extensions/credit.md) §7.1).
+  market: a listing, an order with its id and frame, a chain to `FULFILL`, its `MarketAck`, a rating and a moderator rating key; of the room gateway and routed services;
+  zstd frames (§5.3); an `optional` field at its default (§0); and credit
+  signatures of a bid and a receipt, under a test domain, so vectors don't depend on the
+  public network's contract ([`extensions/credit.md`](extensions/credit.md) §7.1). Vectors of
+  the discarded Kad datagrams (§10.6) are kept for reference only.
 - The zstd dictionary `ed3k-v1` is shipped later: needs a corpus of real messages. Until
   published, every node announces `dict = 0` and sends frames without a dictionary (§5.3).
-  Kad datagrams ([`extensions/kad-datagram.md`](extensions/kad-datagram.md)) carry no `Hello`,
-  so how a datagram sender learns the peer's `dict` is open.
 - Field numbers of every message are collected in `proto/ed3k.proto`; a change in a document has
   to be made there too.
 - Raw-public-key support has to be confirmed in the TLS library each implementation chooses.

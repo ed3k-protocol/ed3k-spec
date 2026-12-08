@@ -69,7 +69,7 @@ seeder's only hop.
 | Who picks the next hop | the owner, from a list of 4 relays + 4 exits that **the previous hop** sends in its `Created`. The owner's own list is only a fallback | the owner picks every hop (§2.1) |
 | First hop | random. The least-used peers among own circuits come first. No entry guards | 3 entry hops kept for 30 days (§2.1) |
 | Network diversity | none in the code | hops in different sites, should be different blocks (§2.1) |
-| Who may relay | any peer with the `RELAY` flag. Every Tribler sets it by default. NATed peers too, reached through IPv8 hole punching | a `ROUTER`, or a leaf behind a cone NAT, reached by a punch; never first hop or gate (§2.5) |
+| Who may relay | any peer with the `RELAY` flag. Every Tribler sets it by default. NATed peers too, reached through IPv8 hole punching | a `ROUTER`, or a leaf behind a cone NAT (symmetric: only between two `ROUTER`s), reached by a punch; never first hop or gate (§2.5) |
 | Handshake per hop | ephemeral × ephemeral ‖ static × ephemeral X25519, HMAC auth | the same pattern: `ss1` static, `ss2` ephemeral; the answer sealed under `ss1` proves the hop. All hops in one build, not one extend each (§2.2) |
 | Layer cipher | ChaCha20-Poly1305 per layer, 8-byte explicit counter + 16-byte tag: **24 B per layer per cell** | ChaCha20 without a tag, running over the stream (§2.3) |
 | What a link carries | UDP cells, nothing resent along the way. uTP end to end repairs loss | one reliable QUIC exchange per link and stream (§2.4) |
@@ -122,8 +122,8 @@ set `HOP`, so a NATed node used paths, never carried them, and got only the base
 
 Taken in `hops.md` §2.5 (draft 0.2):
 
-- A leaf that is `cone` where it holds relay reservations MAY set `HOP`. Not `symmetric` or
-  `unknown`.
+- A leaf that is `cone` where it holds relay reservations MAY set `HOP`; since 2026-12-09 a
+  `symmetric` one too, as middle hop between two `ROUTER`s only. Not `unknown`.
 - Relays list their `HOP` leaves in a `KadAnswer` when a `KadRequest` sets `hops`. No new record
   kind is needed, and the endpoint is the one the relay observes.
 - A build record carries the leaf's relays, as `HopConnect` does. The hop before it punches.

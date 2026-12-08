@@ -33,19 +33,20 @@ pays off only if ordinary nodes accept the browser binding as well, not only a f
 | 1 | **Local server of a client** | specified, [`name.md`](../extensions/name.md) §6 | websites and files from ed3k, on `*.localhost`, when the user runs a client |
 | 2 | **Hand-off** from a page or a browser extension | specified, [`name.md`](../extensions/name.md) §5.4 | an `ed3k:` link opened in the client; the extension is not a node |
 | 3 | **Site gateway** | specified, [`chaintube.md`](../extensions/chaintube.md) §5.2 | a site's own files over HTTP; its node lists the gateway as an HTTP source |
-| 4 | **Public gateway** | not specified (§1.1) | any file or set over HTTPS, by root, from a node operator |
+| 4 | **Public gateway** | URL layout specified, [`chaintube.md`](../extensions/chaintube.md) §5.6; naming not (§1.1) | any file or set over HTTPS, by root, from a node operator |
 | 5 | **Lookups over HTTPS** | not specified (§1.2) | sources of a root, without a Kad walk |
 | 6 | **Live streams as HLS or DASH** | segment form fits, [`live.md`](../extensions/live.md) §2 | a stream played by the browser's own player, from a gateway |
 | 7 | **IPFS** | named in links, [`chaintube.md`](../extensions/chaintube.md) §5.5 | files that also have a content ID, through IPFS tooling |
 
 ### 1.1 A public gateway
 
-A node that also serves files to browsers by root:
+A node that also serves files to browsers by root, in the layout of
+[`chaintube.md`](../extensions/chaintube.md) §5.6:
 
 ```
-https://<gateway>/ed3k/<root>                 the file
-https://<gateway>/ed3k/<root>/hashes          its hash body (http-source.md §3.1)
-https://<gateway>/ed3k/set/<key>/<id>/<path>  a member of a set
+https://<gateway>/ed3k/v1/file/<root>?sz=<size>        the file
+https://<gateway>/ed3k/v1/file/<root>.hashes           its hash body (http-source.md §3.1)
+https://<gateway>/ed3k/v1/set/<b3>/<path>?key=&id=&sz= a member of a set version
 ```
 
 - It downloads from ed3k on demand and answers with `Range`, like a plain HTTP source
@@ -60,8 +61,7 @@ https://<gateway>/ed3k/set/<key>/<id>/<path>  a member of a set
 - The gateway sees what each visitor asks for, and carries the upload cost alone. It decides
   what it serves, as any HTTP server does. Abuse rules are its operator's.
 
-What would need specifying: the URL layout, how a gateway is named (a capability bit, or a
-link), and whether it serves sets as websites under one origin per set, as
+What would need specifying: how a gateway is named (a capability bit, or a link), and whether it serves sets as websites under one origin per set, as
 [`name.md`](../extensions/name.md) §6.2 does on the loopback address.
 
 ### 1.2 Lookups over HTTPS
