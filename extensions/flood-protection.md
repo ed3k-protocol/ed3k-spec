@@ -50,20 +50,24 @@ token ~16.
 
 | Token | Issued in | Valid for *(initial)* | Bound to |
 |---|---|---|---|
-| Retry token | a Retry packet | 10 s | host address (IPv4 /32, IPv6 /64) and port |
-| Return token | a `NEW_TOKEN` frame after a handshake | 24 h | host address |
+| Retry token | a Retry packet | 10 s | exact IP address (IPv4 /32, IPv6 /128) and port |
+| Return token | a `NEW_TOKEN` frame after a handshake | 24 h | exact IP address (IPv4 /32, IPv6 /128) |
 
-- **One binding.** Bound at least to the host address (IPv4 address or IPv6 /64,
-  [`ip-diversity.md`](ip-diversity.md) §1); Retry token also the port. A node MAY bind to the
-  exact address: a peer whose address changed within its /64 then answers one more Retry.
+- **Exact IP binding (RFC 9000 §8.1.3–8.1.4).** Both Retry and Return tokens MUST bind to the exact
+  source IP address (IPv4 `/32` or IPv6 `/128`, never an IPv6 `/64` or site prefix), and a Retry
+  token MUST also bind to the source port, so one peer cannot lift the 3× anti-amplification limit
+  against another host in the same `/64`. A peer whose IPv6 address changes within its `/64`
+  simply answers one Retry.
 - `secret` random, replaced every 24 h; previous stays valid one period.
 - A node SHOULD send a return token on every connection, guarded or not; a peer returning from
   the same address presents it and isn't asked to retry.
 - A node SHOULD accept a return token once (RFC 9000 §8.1.4); used-token log is the only state
-  needed, entry kept until token validity ends; log full → token not valid. Initiator uses a
-  return token once, keeps newest per node. Validated-start limit (§3 of this document) stays for nodes accepting
-  a token more than once. Usual case: downloaders returning to a queue (§12.5), routing-table
-  contacts.
+  needed, entry kept until token validity ends. To prevent an attacker from filling a global
+  used-token log and causing all honest return tokens to be rejected, bound the log per host and
+  site (e.g. LRU per host/site, rejecting only tokens from groups over their share). Initiator uses
+  a return token once, keeps newest per node. Validated-start limit (§3 of this document) stays for
+  nodes accepting a token more than once. Usual case: downloaders returning to a queue (§12.5),
+  routing-table contacts.
 - Retry costs initiator one round trip and one more padded Initial; 0-RTT data resent with the
   second Initial.
 - Retry packet is smaller than its Initial → no amplification. Sent as a `HANDSHAKE` datagram
@@ -86,10 +90,11 @@ groups of [`ip-diversity.md`](ip-diversity.md) §1.
   handshake, as if guarded for that group; doesn't drop the Initial. Forged Initials from one
   site/block then cost the group's other addresses one round trip, not access: an honest node
   there answers the Retry and is served.
-- **Only the Retry budget drops.** Tokenless Initial from a host that already got 4 Retry
-  packets this second is dropped unanswered. Bounds what a forged source makes the node send to
-  one victim host. Victim is cut off only for a first contact w/o token; with a return token it
-  isn't counted here at all.
+- **Only the Retry budget drops.** An Initial without a valid token (whether tokenless or carrying
+  an invalid/expired token) from a host that already got 4 Retry packets this second is dropped
+  unanswered. Bounds what a forged source makes the node send to one victim host. Victim is cut
+  off only for a first contact w/o valid token; with a valid return token it isn't counted here at
+  all.
 - **No Retry budget per site or block.** Retry = one keyed hash, no state, smaller than its
   Initial. Such a budget would reintroduce the fault removed here: a forger of /16 addresses
   could use it up, leaving the whole /16 unanswered.
@@ -97,9 +102,10 @@ groups of [`ip-diversity.md`](ip-diversity.md) §1.
 - A node SHOULD also limit total handshakes in progress, dropping oldest unvalidated first.
 - While guarded, validated handshake starts are limited per host, site and block: 30, 120 and
   480 per minute *(initial)*, one, four and sixteen times the §4.6 host budget. Counts starts,
-  not completed handshakes: a token passes for its whole host for 24 h, and a never-completed
-  handshake escapes §4.6. Above them handshake is refused, not banned: a site or block holds many
-  unrelated users.
+  not completed handshakes: a token passes for its address for 24 h, and a never-completed
+  handshake escapes §4.6. Above them, further Initials are dropped silently (or closed `BUSY`), not
+  banned: a site or block holds many unrelated users. Private addresses (where exempt in §4.6) are
+  exempt, and a node with `INDEX` capability MAY use wider limits as in §4.6.
 
 ## 4. Kad datagrams (discarded)
 
@@ -121,9 +127,7 @@ goes over QUIC, so §1 to §3 cover it. No datagram budgets.
   low-power nodes pay too during an attack. Next step if floods from real addresses become a
   problem.
 - **Puzzle only.** Does by computation what Retry does for free against forged addresses.
-- **Retry always, as protocol rule.** One more round trip and second padded Initial
-
- on every first
+- **Retry always, as protocol rule.** One more round trip and second padded Initial on every first
   contact, ~1.2 KB, for all nodes always.
 - **Bans for unvalidated packets.** Rejected, see §3 of this document.
 
@@ -131,7 +135,7 @@ goes over QUIC, so §1 to §3 cover it. No datagram budgets.
 
 - Budgets are first values. A router that many nodes behind one carrier NAT bootstrap from may
   need a wider host budget.
-- Whether to accept a return token also from another address in the same site, for nodes whose
-  address changes within their network.
+- Cross-IP return tokens (within a `/24` or `/48`) are intentionally not used because RFC 9000
+  §8.1.3–8.1.4 requires address-validated tokens to bind to the exact client IP address.
 - Interaction with §4.4 fragment limits under load: 4 incomplete messages per source address
   and port may be too many with forged sources.

@@ -122,9 +122,13 @@ message Moderator {
 ```
 
 Reader checks: magic, size, `key` 32 B and = the set's key (profile, listing), signature per
-`Protocol.md` §10.7 rules. Failing → document ignored. `handle` shown only when the name
-resolves ([`name.md`](name.md) §1.2 by its kind; a link per §1.3) to a record whose `ed3k:set` link has `key` = this store
-key and `id` = `store` (§2.1); else ignored.
+`Protocol.md` §10.7 rules. Failing → document ignored. `handle` MUST NOT trigger automatic DNS,
+HTTPS (`ed3k.json`) or friend (`NameQuery`) lookups when displaying a profile (violating
+[`name.md`](name.md) §4.3 & §5.3 and leaking the reader's IP even over [`hops.md`](hops.md)):
+on display, a client checks `handle` ONLY against local petnames, pins, followed lists and cache,
+and verifies it online only upon explicit user action (using the anonymous HTTP proxy if browsing
+anonymously). It is shown as verified only when it resolves to a record whose `ed3k:set` link has
+`key` = this store key and `id` = `store` (§2.1); else ignored.
 
 ### 2.3 Listing
 
@@ -169,8 +173,8 @@ message Option { string name = 1; repeated string values = 2; }
 
 message Sku {
   repeated uint32 choice = 1; // index into each option's values, in option order
-  int64  surcharge = 2;       // added to price.amount, may be negative
-  int64  quantity = 3;        // −1 = unlimited
+  sint64 surcharge = 2;       // added to price.amount, may be negative
+  sint64 quantity = 3;        // −1 = unlimited
   string product_id = 4;
 }
 
@@ -216,11 +220,15 @@ DIRECTORY = 4;                // key = 32 zero bytes, id = UTF-8 directory name;
   coin it moderates. Spreads the directory over targets; each still a target that unsigned
   `SUB` records can fill (pubsub.md §5 limits).
 - Client searches `SUB` there, dials, asks `Market{who}`, gets the store keys the node acts
-  for (`MarketAck.stores`), reads their profiles; keeps those with `moderator` whose `nodes` lists the answering node (§1).
+  for (`MarketAck.stores`, at most 16 *(initial)* keys; excess ignored or `Error{MALFORMED}` so a
+  single answer cannot trigger thousands of Kad lookups), reads their profiles; keeps those with
+  `moderator` whose `nodes` lists the answering node (§1).
 - A moderator reached only through paths ([`hops.md`](hops.md)) stores an `ANON` record there
   instead, as any hidden subscriber ([`pubsub.md`](pubsub.md) §5); a client setting `ANON`
   searches those too and dials through the gates. Also found through `Listing.moderators` of
-  stores accepting it.
+  stores accepting it. An `ANON` target holds at most 64 records (8 sites can fill it), so
+  clients SHOULD also discover moderators via `Listing.moderators` of trusted stores and curated
+  lists.
 - The directory is for vendors: they choose who goes into `Listing.moderators`. A buyer picks
   only among those (§4.3), never from the directory.
 - `DIRECTORY` topics have no items: `TopicJoin` for one → `Error{UNSUPPORTED}`. Other
@@ -266,14 +274,20 @@ message MarketAck {           // type 47, answer
   checked by the handshake + `from`'s current profile (§1). By mail ([`mail.md`](mail.md) §3, type `market`,
   payload = serialised `Market`): `MailHead.from` MUST equal `Market.from`, or be listed in its
   profile's `nodes`.
-- About an order (`order` set): `from` MUST be its buyer or vendor, or its moderator once the
-  chain held, or `sections` of this `Market` checked by the rules of §4.2, hold a `DISPUTE`;
-  else `Error{DENIED}`, nothing answered or appended. A moderator's `resend` therefore carries
-  the `DISPUTE` (and the sections the asked party may lack, from its `head` on) when the asked
-  party may not hold it yet. By mail the same
-  for `Market.from`; a mail failing it is dropped unanswered. Order ids are public (rating paths,
-  `Rating.order`, §6): without this check anyone could `resend` an `ORDER` with `ship_to`.
-- Repeated (`from`, `id`) → `MarketAck`, handled once. Rate limits: as chat.
+- About an order (`order` set; `order` MUST be 32 B when present and match the `order_id` of any
+  `sections` carried, else `Error{MALFORMED}`): `from` MUST be its buyer or vendor, or its
+  moderator once the chain held, or `sections` of this `Market` checked by the rules of §4.2, hold
+  a `DISPUTE`; else `Error{DENIED}`, nothing answered or appended. A moderator's `resend` therefore
+  carries the `DISPUTE` (and the sections the asked party may lack, from its `head` on) when the
+  asked party may not hold it yet. If an order chain (e.g. a 640 KiB `ORDER` plus multiple
+  `FULFILL`s and `DISPUTE`) exceeds `Protocol.md` §5.2's 1 MiB frame limit, the sender splits it
+  across consecutive `Market` messages in chain order (and `resend` uses `skip` across multiple
+  answers) so every frame stays ≤ 1 MiB. By mail the same for `Market.from`; a mail failing it is
+  dropped unanswered. Order ids are public (rating paths, `Rating.order`, §6): without this check
+  anyone could `resend` an `ORDER` with `ship_to`.
+- Repeated (`from`, `id`) → `MarketAck`, handled once. Rate limits and replay caches: as chat
+  ([`chat.md`](chat.md) §2), kept in a separate table from stranger chat so chat floods cannot
+  starve market orders.
 - `ratings`: sender buyer or vendor, `to` the order's moderator, chain holding a `RESOLUTION`;
   each file a valid moderator rating (§6.1) of that order and the sender's party. Else
   `error`, none taken. Moderator adds them to `ratings/` of its store set.
@@ -339,11 +353,18 @@ prev     = 32 zero bytes for ORDER; order id for the section after ORDER;
 - **Resend answer**: the sections after the asker's `head` when the receiver holds that
   section on its chain; else, the asker on another fork or `head` empty, from `ORDER` on. Then
   `skip` more left out. Asker adds them by the rules above.
-- **State** = kind of the last section. Kinds marked *end* close the chain; nothing follows.
-- **Race**: two valid sections with the same `prev` (buyer `CANCEL`, vendor `CONFIRM`), neither
-  an equivocation → the one whose chain hash (the `prev` it gives the next section) is lower
-  wins, at every party; a party holding the other drops it and everything after it. Parties
-  learn by `resend` and end on the same chain. Not fair: the party seeing the other's section
+- **State** = kind of the last section. Kinds marked *end* close the chain; nothing follows (except
+  in `MODERATED` mode, where a timely `DISPUTE` by the other party may still follow `COMPLETE` or
+  `REFUND` before `escrow time over`, §4.3).
+- **Race**: two valid sections with the same `prev` (e.g. buyer `CANCEL` vs vendor `CONFIRM`, or
+  `DISPUTE` vs `REFUND`/`FULFILL`), neither an equivocation:
+  - if one is `DISPUTE` and the other is not `DISPUTE`, **`DISPUTE` always wins** regardless of
+    chain hash (preventing a party from hash-grinding a competing section to erase an active
+    dispute or resolution);
+  - otherwise, the one whose chain hash (the `prev` it gives the next section) is lower wins, at
+    every party.
+  A party holding the losing branch drops it and everything after it. Parties
+  learn by `resend` and end on the same chain. For non-`DISPUTE` races this is not fair: the party seeing the other's section
   first can try `time` or text until its own hash is lower. The Race decides the contract chain
   only, never the money: `OFFLINE` after `PAYMENT` (`CANCEL` vs `CONFIRM`) both keys can spend
   the 1-of-2 alone, the coin decides who does first. Money moves only on chain (§5): a party acts on
@@ -373,10 +394,10 @@ Allowed after the state; D = `DIRECT`, O = `OFFLINE`, M = `MODERATED`, none name
 | `CANCEL` | buyer | `ORDER`; `CONFIRM` (D, M); `PAYMENT` (O) | `MarketNote`; *end*. Receiver checks the state only; buyer MUST NOT sign it after `CONFIRM` once it paid on the coin: the end leaves no `REFUND` |
 | `FAILURE` | vendor | `ORDER`; `PAYMENT` (O) | `MarketNote`: order couldn't be processed; *end* |
 | `FULFILL` | vendor | `PAYMENT` (D, M); `CONFIRM` (O); `FULFILL` | `Fulfill`; at most 8 per chain (§4.2) |
-| `COMPLETE` | buyer | `FULFILL` | `Complete`; *end* |
-| `REFUND` | vendor | `PAYMENT` (D, M); `CONFIRM` (O); `FULFILL` | `Payment`; *end* |
+| `COMPLETE` | buyer | `FULFILL` | `Complete`; *end* (D, O; in M, vendor may still open `DISPUTE` before escrow time over) |
+| `REFUND` | vendor | `PAYMENT` (D, M); `CONFIRM` (O); `FULFILL` | `Payment`; *end* (D, O; in M, buyer may still open `DISPUTE` before escrow time over) |
 | `FINALIZED` | vendor | `FULFILL`, `DISPUTE`, `DISPUTE_UPDATE`, `RESOLUTION` (M only), `time` ≥ escrow time over | `Payment`; *end* |
-| `DISPUTE` | buyer or vendor | `PAYMENT`, `FULFILL` (M only), `time` < escrow time over − 48 h *(initial)* | `MarketNote` |
+| `DISPUTE` | buyer or vendor | `PAYMENT`, `FULFILL` (either party), `REFUND` (buyer only), `COMPLETE` (vendor only) — all M only, `time` < escrow time over − 48 h *(initial)* | `MarketNote` |
 | `DISPUTE_UPDATE` | moderator | `DISPUTE`, `DISPUTE_UPDATE` | `MarketNote`: moderator has both chains |
 | `RESOLUTION` | moderator | `DISPUTE`, `DISPUTE_UPDATE` | `Resolution`; refused unless the §5.1 checks pass |
 | `ACCEPT` | buyer or vendor | `RESOLUTION` | `Payment` (release signatures); *end*: one party's and the moderator's signatures release the 2-of-3 (§5); after the escrow time also `FINALIZED`, Race decides (§4.2) |
@@ -477,13 +498,19 @@ unless:
 - `method` set; `coin` in `coins` of every listing; a listing with empty `coins`: vendor only,
   when it first takes the `ORDER`, checks its current profile's `coins`;
 - `MODERATED`: `moderator` 32 B, in `moderators` of *every* listing quoted, neither `vendor`
-  nor the buyer key; `moderator_profile` a valid profile file (§2.2) under `moderator`, with
+  nor the buyer key (nor either party's on-chain escrow pubkey in `chain`: a 2-of-3 self-escrow
+  steals); `moderator_profile` a valid profile file (§2.2) under `moderator`, with
   `moderator` set, `coin` in its `Moderator.coins` with a `CoinChain` and at most one `fee_fixed`, `updated` ≤ `issued`;
   `mod_rating_key` 32 B, not equal to any item's `rating_key`. Else all three empty.
   Vendor only, when it first takes the `ORDER`: MAY `REJECT` a quoted profile older than the
   moderator's current one (§1). A moderator on a dispute skips that: the vendor's `CONFIRM`
   and being listed were consent; the profile it signed binds its fee (§5.1).
-- `seed` 32 B for `OFFLINE` and `MODERATED`, else empty.
+- `seed` 32 B fresh random per order for `OFFLINE` and `MODERATED` (MUST NOT be reused across
+  orders), else empty.
+- Each party SHOULD check escrow timelocks directly on the coin (§5) rather than relying solely
+  on self-reported section `time` fields (`PAYMENT.time`, `FULFILL.time`, `DISPUTE.time`), and
+  reject a listing with `escrow_hours = 0` unless its coin specification defines an explicit
+  default. At most 32 *(initial)* `DISPUTE_UPDATE` sections per order.
 
 Buyer's client SHOULD warn before a `MODERATED` order when `moderator_profile`'s `nodes` share a
 key with the vendor's current profile's `nodes`: one node acting for both = one party holding
@@ -578,8 +605,14 @@ message Rating {
 ```
 
 Reader checks, `Protocol.md` §10.7 rules: `party` 0 (1 and 2: §6.1; other values → rating
-ignored); `vendor_sigs` under `vendor` for (`order`, `index`, `listing`, rating key); `buyer_sigs` when `buyer` set; `slug` only shown, the listing is `listing`. Counts one rating
-per (order, index): highest `issued` wins, a tie → the rating file lower in byte order.
+ignored); `vendor` equals the store key of the store being read (preventing a vendor from copying
+another store's 5-star ratings into its own `ratings/`), `overall` is in `1..5` and
+`quality`/`description`/`delivery`/`service` are each in `0..5` (else rating dropped),
+`vendor_sigs` valid under `vendor` for (`order`, `index`, `listing`, rating key), `buyer_sigs`
+valid when `buyer` set; `slug` only shown, the listing is `listing`. Counts one rating per
+(order, index): highest `issued` wins, a tie → the rating file lower in byte order. Note that
+publishing a rating in a buyer's own store set links that rating to the buyer's store key even when
+`buyer` is left empty.
 
 ### 6.1 Moderator ratings
 

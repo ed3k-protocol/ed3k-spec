@@ -71,9 +71,9 @@ Datagram of this binding MUST NOT exceed 1200 bytes of UDP payload.
 
 ### 2.1 `INIT` (48)
 
-No payload. `pad_len` MUST be at least 52 → datagram ≥ 70 bytes, so a `CHALLENGE` with a
-key-puzzle solution ([`key-puzzle.md`](key-puzzle.md) §3) never exceeds the `INIT` it answers.
-Receiver drops `INIT` with `pad_len` below 52 or bytes after `txid`, as §2.2 here drops a wrong
+No payload. `pad_len` MUST be at least 40 → datagram ≥ 58 bytes, so a `CHALLENGE` (58 bytes) never
+exceeds the `INIT` it answers.
+Receiver drops `INIT` with `pad_len` below 40 or bytes after `txid`, as §2.2 here drops a wrong
 payload length.
 
 ### 2.2 `CHALLENGE` (49)
@@ -82,13 +82,12 @@ payload length.
 cookie(8) ‖ responder_public_key(32)
 ```
 
-Payload after `txid`: 40 bytes, or 52, with a key-puzzle solution after the key
-([`key-puzzle.md`](key-puzzle.md) §3); length tells which, any other → dropped. Datagram = 58 or 70
-bytes + padding. MUST NOT be longer than the datagram it answers. Replies to `INIT` and to a
-`REQUEST` with invalid cookie.
+Payload after `txid`: 40 bytes; any other → dropped. Datagram = 58 bytes + padding. MUST NOT be
+longer than the datagram it answers. Replies to `INIT` and to a `REQUEST` with invalid cookie.
 
 Requester MUST check `H("ed3k v1 node id", responder_public_key)[0..16)` equals the node ID it
-meant to contact, else drop.
+meant to contact, else drop. Key-puzzle solutions are never carried in unauthenticated `CHALLENGE`;
+they travel inside AEAD-authenticated `ANSWER` plaintext (§2.4–§2.5 here).
 
 ### 2.3 `REQUEST` (50)
 
@@ -96,19 +95,24 @@ meant to contact, else drop.
 requester_public_key(32) ‖ cookie(8) ‖ seal_req( nf(1) ‖ tag ‖ body )
 ```
 
+Minimum datagram size: a `REQUEST` datagram shorter than 76 bytes (8 salt + 5 header + 5 type/txid
++ 40 key/cookie + 18 minimum sealed payload and tag) MUST be dropped silently before cookie
+validation so a short forged `REQUEST` can never elicit a larger `CHALLENGE` (reflection
+amplification).
+
 ### 2.4 `ANSWER` (51)
 
 ```
-seal_ans( nf(1) ‖ [cookie(8)] ‖ tag ‖ body )
+seal_ans( nf(1) ‖ [cookie(8)] ‖ [puzzle(12)] ‖ tag ‖ body )
 ```
 
 ### 2.5 Sealed content
 
 | Field | Meaning |
 |---|---|
-| `nf` | bit 0: sender `ROUTER`; bit 1: sender `INDEX`; bit 7 (`ANSWER` only): fresh cookie follows. Other bits MUST be 0 |
+| `nf` | bit 0: sender `ROUTER`; bit 1: sender `INDEX`; bit 6 (`ANSWER` only): 12-byte key-puzzle solution (`key-puzzle.md` §3) follows (after `cookie` if bit 7 is also set); bit 7 (`ANSWER` only): fresh cookie follows. Other bits MUST be 0 |
 | `tag` | varint `(type << 1) \| z` exactly as §5.1. Allowed: 3 `KadRequest` in `REQUEST`; 4 `KadAnswer` or 2 `Error` in `ANSWER` |
-| `body` | protobuf message to end of plaintext; no length field. zstd as §5.3 when `z = 1` |
+| `body` | protobuf message to end of plaintext; no length field. zstd as §5.3 without a dictionary (`Dictionary_ID` absent or 0; no `Hello.dict` exists on datagrams) when `z = 1` |
 
 Other `nf` bit set, or `tag` not allowed for the type → dropped after opening, no answer.
 
@@ -177,9 +181,12 @@ previous-secret cookies valid → lifetime one to two hours. `ip` is 4 or 16 byt
 | Requester accepts an `ANSWER` | Seal opens under `k_ans` with a pending request's `txid`: made by the responder key's holder, after seeing a request sent to that address. Responder **verified** |
 
 Verified here = same standing as verified by QUIC handshake, except: datagram has no `Hello`, so
-no `nat = 1`. Contact first seen via Kad datagram not inserted until a `Hello` on a connection of
-that family says `ROUTER` and `nat = 1` (`Protocol.md` §10.2). Contact first verified by a
-`REQUEST` it sent is dialled-in, like one that opened a connection.
+no `nat = 1`. Contact first seen via Kad datagram is not inserted into the routing table until an
+outbound QUIC connection's `Hello` in that family says `ROUTER` and `nat = 1` (`Protocol.md`
+§10.2). When a node needs candidates to fill an under-full bucket (including after §9 step 3), it
+opens an outbound QUIC connection to the datagram-verified contact to obtain its `Hello`. A
+responder stays stateless on incoming `REQUEST`s and does not track `REQUEST` senders as
+dialled-in contacts.
 
 ### 3.5 Properties and limits
 
@@ -228,8 +235,9 @@ that family says `ROUTER` and `nat = 1` (`Protocol.md` §10.2). Contact first ve
 **Responder**
 
 1. `INIT`: reply `CHALLENGE`, subject to the limits of §5 here. Nothing else.
-2. `REQUEST`: cookie first. Invalid → reply `CHALLENGE`, stop; no Diffie-Hellman for an
-   unvalidated address.
+2. `REQUEST`: drop silently if datagram length < 76 bytes (§2.3), then check cookie first.
+   Invalid → reply `CHALLENGE` (no longer than the triggering datagram), stop; no Diffie-Hellman
+   for an unvalidated address.
 3. Open seal; failure → drop silently.
 4. `KadRequest` with `store` not accepted over datagrams: nothing stored; `ANSWER` carries
    `Error{UNSUPPORTED}` (§5.6) → requester repeats over QUIC.
@@ -241,16 +249,18 @@ Only a `ROUTER` answers; a leaf only requests, drops `INIT` and `REQUEST` unansw
 
 ### 4.1 Fitting one datagram
 
-No fragmentation. Sealed `ANSWER` leaves ~1150 bytes for the body, `REQUEST` ~1110.
+No fragmentation. Sealed `ANSWER` leaves ~1150 bytes for the body (~1138 with a puzzle, ~1130
+with both cookie and puzzle), `REQUEST` ~1110.
 
 - Responder fills `KadAnswer` in order, stopping when the next item won't fit: contacts (closest
   first, families interleaved by distance), then records in the paging order of §10.3. Records
   dropped only from the end of that order; next request's `offset` counts carried ones. `http`,
-  `links` only for carried sources, dropped before any record; requester can't see that, gets
-  them over QUIC or from the source ([`http-source.md`](http-source.md) §2.1,
+  `links` and `file_names` only for carried sources, dropped before any record if needed; requester
+  can't see that, gets them over QUIC or from the source ([`http-source.md`](http-source.md) §2.1,
   [`hoster.md`](hoster.md) §2). `proxies` and `services` go with their source: carried or dropped
-  together ([`proxy.md`](proxy.md) §9, [`service.md`](service.md) §5.1). Records left out → set `more`. `sites`: one entry per carried
-  record; `keys`: every key a carried record references. zstd before measuring.
+  together ([`proxy.md`](proxy.md) §9, [`service.md`](service.md) §5.1). Records left out → set
+  `more`. `sites`: one entry per carried record; `keys`: every key a carried record references.
+  zstd (no dictionary) before measuring.
 - On `more`: ask again with `Query.offset`, or open QUIC for the rest.
 - `more` with no record → contacts left no room: ask again with `want = 0` (no contacts). Still
   no record → one record doesn't fit: go QUIC, no third datagram try. Request already with
@@ -302,10 +312,10 @@ Sizes: whole UDP payloads w/o padding, estimated from the layouts above.
 
 | Datagram | Fixed part | Typical total |
 |---|---|---|
-| `INIT` | 18 (70 with the pad of §2.1 here) | 70–81 |
-| `CHALLENGE` | 58 (70 with a key-puzzle solution) | 58–70 |
+| `INIT` | 18 (58 with the minimum pad of §2.1 here) | 58–81 |
+| `CHALLENGE` | 58 | 58 |
 | `REQUEST` | 76 + body | ~96 for a find-node, ~140 for a search |
-| `ANSWER` | 36 + body (+8 with cookie) | ~390 with 16 IPv4 contacts |
+| `ANSWER` | 36 + body (+8 with cookie, +12 with puzzle) | ~390 with 16 IPv4 contacts |
 
 | | QUIC binding (§10.5) | This binding | eMule Kad |
 |---|---|---|---|
@@ -346,7 +356,8 @@ from relay and peer sessions (§9.2). A datagram never counts as an address repo
    the sense of §10.2. Such a contact is then asked over QUIC until a `Hello` from it sets
    `KAD_DGRAM`. Later `CHALLENGE` only fills the cache.
 3. Network upgrade (§16): from a date fixed in the specification, a node MUST set `KAD_DGRAM` to
-   be accepted as `ROUTER`. Then step 2 needs no fallback.
+   be accepted as `ROUTER`. Then step 2 needs no fallback for lookups (a node still opens outbound
+   QUIC to verify `Hello` when promoting a new contact into a routing-table bucket, §3.4).
 
 No capability flag in compact contacts: step 2 fallback costs one small datagram, temporary.
 

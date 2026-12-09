@@ -41,7 +41,7 @@ def tok(name):
     return s, words, kws
 names = ["The.Big_Sleep (1946) [1080p].mkv", "Ça-va_ÉTÉ.MP3", "Straße.ﬁnal.txt", "東京物語 Tokyo Story.avi",
  "Avi.Love.avi", "AC/DC", "a.b", "notes.", "archive.tar.backup123", "co­op.TXT", "été à la carte",
- "ＦＵＬＬ　Ｗｉｄｔｈ", "İstanbul", "x² ½", "don't", "abc東京物def.mkv", "x東y", "ｶﾞｰﾄﾞ", "映画.日本語", "น้ำ", "ab.x日本"]
+ "ＦＵＬＬ　Ｗｉｄｔｈ", "İstanbul", "x² ½", "don't", "abc東京物def.mkv", "x東y", "ｶﾞｰﾄﾞ", "映画.日本語", "น้ำ", "ab.x日本", "song.m\u200dp3"]
 esc = lambda s: "".join(c if 0x20 < ord(c) < 0x7f else "U+%04X " % ord(c) for c in s)
 allk = []
 for n in names:

@@ -25,7 +25,7 @@ Same rules as index node (§11). Records held when the lists change are dropped.
 
 ## 2. Other places
 
-- **Search answers.** Leave matching held records out of `FindValue` / search answers, or
+- **Search answers.** Leave matching held records out of `KadAnswer` search answers, or
   answer nothing for a listed keyword target. §10.3 already lets a node leave held records out;
   with the store side in place this matters only for records stored before the list changed
   and not purged.

@@ -150,8 +150,8 @@ public key itself, which the DHT never saw, before the other side sends data.
 Syncthing uses blocks of 128 KiB to 16 MiB, the smallest size that gives a file fewer than
 2,000 blocks.
 
-ed3k has no list of blocks to keep small. The tree is asked for level by level (§12.4), and a
-request names a range. Nothing to take.
+ed3k has no list of blocks to keep small. Block chaining values are asked for by range with a
+Merkle proof (§12.4). Nothing to take.
 
 ### 4.7 A device that adds devices for others (Syncthing)
 

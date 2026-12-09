@@ -116,40 +116,50 @@ target = H("ed3k v1 alias", len(scheme) as 1 byte ‖ scheme ‖ id)[0..16)
 | Signature, `expires` | as keyword record (`Protocol.md` §10.7) |
 | Content | `alias` only. `root` 32 B, `id` 1 to 64 B, `scheme` per §1, `name` ≤ 255 B UTF-8, `entry` ≤ 255 B, `password` ≤ 128 B; else `REJECTED` |
 | Target | request target = computed from `scheme` and `id` |
-| Count | one record per publisher, target, root. Per target ≤ 2 *(initial)* roots per publisher key, 8 *(initial)* per publisher site ([`ip-diversity.md`](ip-diversity.md) §2.4); more → `REJECTED`, checked before target; a root counts as a file in `Protocol.md` §10.8. ≤ 64 *(initial)* distinct roots per target; more → `FULL`. ≤ 3 *(initial)* records kept per root per target (below) |
+| Count | one record per publisher and claim tuple `(target, root, rel, entry, password)`. Per target ≤ 2 *(initial)* claim tuples per publisher key, 8 *(initial)* per publisher site ([`ip-diversity.md`](ip-diversity.md) §2.4); more → `REJECTED`, checked before target; a claim tuple counts as a file in `Protocol.md` §10.8 (including its `lifetime / 2` quota window). ≤ 64 *(initial)* distinct claim tuples per target; more → `FULL`. ≤ 3 *(initial)* records kept per claim tuple per target (below) |
 
 - No scheme-dependent checks; stores records of unknown schemes. Cannot check the claim.
-- **Records per root.** ≤ 3 *(initial)* per root per target, distinct publishers, by
-  `Protocol.md` §10.8. Kept record's site = site ([`ip-diversity.md`](ip-diversity.md) §1) of
+- **Records per claim tuple.** Keyed by `(target, root, rel, entry, password)` so an attacker
+  cannot substitute a forged archive `password`, `entry` or `rel` while inheriting honest sites'
+  `sites` count. ≤ 3 *(initial)* records per claim tuple per target, distinct publishers and sites,
+  using `Protocol.md` §10.8's stable secret-hashed site ranking (`H("ed3k v1 keep", secret ‖ target
+  ‖ tuple_hash ‖ site)`) and short-`expires` eviction protection (a new site's record whose
+  remaining lifetime is shorter than `min(victim's remaining lifetime, lifetime / 2)` never evicts
+  an unexpired kept record). Kept record's site = site ([`ip-diversity.md`](ip-diversity.md) §1) of
   the address of the `Store` that last stored it, renewal included.
   - A record of an already-kept publisher replaces its old one, from any site; kept record takes this
     `Store`'s site.
-  - Else a record from a site holding a place replaces that site's (least fresh one, if a renewal
-    left two of one site).
-  - Record from another site: added while fewer than 3 are kept, else replaces least fresh kept record.
+  - Else a record from a site holding a place replaces that site's (worst-ranked one, if a renewal
+    left two of one site), subject to the short-`expires` rule above.
+  - Record from another site: added while fewer than 3 are kept, else replaces the worst-ranked
+    kept record only if the new site ranks lower AND satisfies the short-`expires` rule; otherwise
+    still counted toward `sites` and answered `STORED`.
   - `Store` with `signer` never replaces another publisher's record of another site →
     `REJECTED`. Else `STORED`.
 
   This is the storing node's limit; the 4 per root and scheme above limit one publisher over its names.
-- **Sites per root.** Per root per target, remembers sites (as above: of each `Store`'s address)
-  that stored a valid record for it, each until that record would have expired, even if
-  displaced. `Store` with `signer` adds no site; only stores answered `STORED` count. Site counts
-  once; count saturates at 255 *(initial)*. `sites` and the order below use this count.
-- Search: ≤ 16 *(initial)* records in `aliases`, one per root, most publisher sites first; ties by `H("ed3k v1 page", secret ‖ root)` as bytes, `root` = 32 bytes of `Alias.root`,
-  `secret` that of `Protocol.md` §10.3. Of a root's kept records the answer carries the one with the lowest
+- **Sites per claim tuple.** Per claim tuple per target, remembers sites (as above: of each
+  `Store`'s address) that stored a valid record for it, each until that record would have expired,
+  even if displaced. `Store` with `signer` adds no site (unless later corroborated directly per
+  `Protocol.md` §10.7); only stores answered `STORED` count. Site counts once; count saturates at
+  255 *(initial)*. `sites` and the order below use this count.
+- Search: ≤ 16 *(initial)* records in `aliases`, one per claim tuple, most publisher sites first;
+  ties by `H("ed3k v1 page", secret ‖ root ‖ rel ‖ entry ‖ password)` as bytes, `secret` that of
+  `Protocol.md` §10.3. Of a tuple's kept records the answer carries the one with the lowest
   `H("ed3k v1 page", secret ‖ root ‖ publisher key)`: no publisher picks which is shown, not
   even by frequent renewal. Site = group of [`ip-diversity.md`](ip-diversity.md) §1.
 - `KadAnswer.sites` (`Protocol.md` §10.3): one entry per `aliases` entry, publisher sites counted for that
-  root, 0 = not counted.
-- Paged with `offset`, `more` as in `Protocol.md` §10.3, along this order; `offset` counts roots.
+  claim tuple, 0 = not counted.
+- Paged with `offset`, `more` as in `Protocol.md` §10.3, along this order; `offset` counts claim tuples.
 
 **Searcher**
 
 - Checks signature, `expires`, content as keyword record (`Protocol.md` §10.7) and Content row
   above, and that `scheme`, `id` give the searched target; else drops it.
 - **Every record is a claim;** §4 says how each relation is checked.
-- Merges answers by `root`; site count = lower median of non-zero reported `sites` (0 if all
-  0); ties → lower `root` first.
+- Merges answers by `(root, rel, entry, password)`; site count = lower median of reported `sites`
+  (counting 0 when absent if ≥ 2 nodes answered, or lower median of non-zero reported `sites`, 0 if
+  all 0); ties → lower `root` then bytes first.
 - Tries ≤ 3 *(initial)* roots per name, most publisher sites first.
 - Publisher whose claim proved false: ignored from then on.
 

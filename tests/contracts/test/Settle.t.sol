@@ -48,7 +48,7 @@ contract SettleTest is Base {
         settleRaw(r, sg);
         assertEq(L.balanceOf(alice), 2 * UNIT);
         assertEq(L.totalSupply(), 2 * UNIT);
-        (uint64 k, uint64 sp,) = L.settled(root, alice, today());
+        (uint64 k, uint64 sp,,,) = L.settled(root, alice, today());
         assertEq(k, 2048);
         assertEq(sp, 0);
         assertEq(L.issuedKib(root, today() / 7), 2048);
@@ -93,7 +93,7 @@ contract SettleTest is Base {
         assertEq(minter.amounts(1), REWARD - REWARD * 60 / 100);
         assertEq(minter.tos(2), carol);
         assertEq(minter.tos(3), alice);
-        (,, bool rw) = L.settled(root, alice, today());
+        (,,, bool rw,) = L.settled(root, alice, today());
         assertTrue(rw);
     }
 
@@ -131,7 +131,7 @@ contract SettleTest is Base {
     function test_reward_belowThenAbove() public {
         settle1(rootPk, rc(root, alice, today(), 512, 0));
         assertEq(minter.count(), 0);
-        (,, bool rw) = L.settled(root, alice, today());
+        (,,, bool rw,) = L.settled(root, alice, today());
         assertFalse(rw);
         settle1(rootPk, rc(root, alice, today(), 2048, 0)); // grows by 1.5 credits: first to earn
         assertEq(minter.count(), 2);
@@ -260,7 +260,7 @@ contract SettleTest is Base {
         settle1(rootPk, paid);
         assertEq(L.balanceOf(bob) - c, 40 * UNIT); // share 10 %
         assertEq(L.balanceOf(root), b - 400 * UNIT);
-        (uint64 k, uint64 sp,) = L.settled(root, bob, today());
+        (uint64 k, uint64 sp,,,) = L.settled(root, bob, today());
         assertEq(k, 50 << 20);
         assertEq(sp, 400 * UNIT);
     }
@@ -351,7 +351,7 @@ contract SettleTest is Base {
         bytes memory s = sign(alicePk, r);
         settleRaw(r, s);
         assertEq(L.balanceOf(carol), 0);
-        (uint64 k,,) = L.settled(alice, carol, d);
+        (uint64 k,,,,) = L.settled(alice, carol, d);
         assertEq(k, 0);
         assertEq(L.accountOf(carol).registeredAt, block.timestamp); // registered anyway
         vm.warp(t0 + 30 days);
@@ -373,7 +373,7 @@ contract SettleTest is Base {
         settle1(rootPk, rc(root, alice, d2, 1024, 0));
         if (d2 / 7 == d / 7) {
             assertEq(L.balanceOf(alice), before);
-            (uint64 k,,) = L.settled(root, alice, d2);
+            (uint64 k,,,,) = L.settled(root, alice, d2);
             assertEq(k, 1024);
         }
     }
@@ -403,7 +403,7 @@ contract SettleTest is Base {
         assertEq(L.issuedKib(root, d / 7), 100 << 20);
         settle1(rootPk, rc(root, alice, d, 1 << 20, 0));
         assertEq(L.balanceOf(alice), 0);
-        (uint64 k,,) = L.settled(root, alice, d);
+        (uint64 k,,,,) = L.settled(root, alice, d);
         assertEq(k, 1 << 20); // lost
     }
 
@@ -436,7 +436,7 @@ contract SettleTest is Base {
         pay(alicePk, bob, uint64(8 * UNIT));
         assertTrue(L.isOverdrawn(alice));
         assertEq(L.balanceOf(alice), 0);
-        (, uint64 sp,) = L.settled(alice, bob, today());
+        (, uint64 sp,,,) = L.settled(alice, bob, today());
         assertEq(sp, 8 * UNIT); // the rest is not owed any more
     }
 
@@ -466,7 +466,7 @@ contract SettleTest is Base {
         settle1(alicePk, rc(alice, carol, today(), 4096, uint64(bal + UNIT)));
         assertTrue(L.isOverdrawn(alice));
         assertEq(L.balanceOf(carol), bal / 10);
-        (uint64 k,,) = L.settled(alice, carol, today());
+        (uint64 k,,,,) = L.settled(alice, carol, today());
         assertEq(k, 0);
         settle1(alicePk, rc(alice, carol, today(), 8192, uint64(bal + UNIT)));
         assertEq(L.balanceOf(carol), bal / 10);
@@ -528,5 +528,31 @@ contract SettleTest is Base {
         assertTrue(rm.entered());
         assertEq(L.balanceOf(alice), 90 * UNIT);
         assertEq(L.balanceOf(bob), UNIT);
+    }
+
+    function test_reward_mintDoesNotStripSpendReward() public {
+        fundKib(root2Pk, root, 100 * 1024);
+        // payer settles a minimal mint first
+        settle1(rootPk, rc(root, alice, today(), 1024, 0));
+        uint256 n = minter.count();
+        // uploader's later payment on the same pair-day still earns its own spend reward
+        settle1(rootPk, rc(root, alice, today(), 1024, uint64(10 * UNIT)));
+        assertEq(minter.count(), n + 2);
+        (,,, bool rwM, bool rwS) = L.settled(root, alice, today());
+        assertTrue(rwM);
+        assertTrue(rwS);
+    }
+
+    function test_overdrawn_laterDayPaymentBurnsAllAndNoReward() public {
+        fund(alice, 5);
+        pay(alicePk, bob, uint64(8 * UNIT)); // alice flagged overdrawn today
+        assertTrue(L.isOverdrawn(alice));
+        fund(alice, 20); // alice receives more credits while overdrawn
+        vm.warp(block.timestamp + 2 days);
+        uint256 n = minter.count();
+        uint256 carolBefore = L.balanceOf(carol);
+        pay(alicePk, carol, uint64(10 * UNIT));
+        assertEq(L.balanceOf(carol), carolBefore); // 100 % burned, no evacuation
+        assertEq(minter.count(), n); // no gas reward
     }
 }

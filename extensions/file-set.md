@@ -122,7 +122,8 @@ A manifest comes from a stranger and names places in the reader's file system.
   downloading any.
 - A client MUST NOT treat a downloaded file as a manifest by its name alone, and MUST NOT start
   member downloads of a manifest the user didn't ask for.
-- Member of size 0 is created w/o download.
+- Member of size 0 is valid only when `root` equals `BLAKE3("")` (`Protocol.md` §7.1; else the
+  manifest is refused) and is created w/o download.
 - A member that is a manifest is treated as inner set only when marked `set` (§2.5); unmarked
   it's downloaded as a plain file.
 
@@ -167,10 +168,12 @@ manifest; lets an existing set join a larger one w/o copying its list.
 - Client keeps the inner manifest next to the outer one, not in the set's directory tree.
 - **Depth.** At most 8 *(initial)* manifests below each other, counting the outer one. A `set`
   member at the eighth level isn't opened.
-- **Total.** Reader stops opening inner sets when files of outer set and all inner sets opened
-  so far exceed 1,000,000 *(initial)*. Every `files` entry counts, `set` members included; an
-  inner manifest that is a member in several places counts each time. Otherwise a few small
-  manifests naming each other many times would describe more files than any disk holds.
+- **Total.** Reader stops opening inner sets when the total of `files` and `dirs` entries
+  (`len(files) + len(dirs)`) across the outer set and all inner sets opened so far exceeds
+  1,000,000 *(initial)*. Every `files` entry (`set` members included) and every `dirs` entry
+  counts; an inner manifest that is a member in several places counts each time. Otherwise a few
+  small manifests naming each other many times would describe more files or empty directories than
+  any disk holds.
 - A path, with directories of all levels, has at most 32 components. Only directories count,
   from the top of the outer set: each `set` member's `dir` and `name`, and the inner set's
   `dirs`; a file name, and the user-chosen directory for the set, don't. §2.1's limit is per
@@ -455,20 +458,27 @@ keyword record (`Protocol.md` §10.7). Lifetime at most 7 days *(initial)*, 24 h
   *(initial)* per publisher site under a target ([`ip-diversity.md`](ip-diversity.md) §2.4);
   further one `REJECTED`, checked before the target. A set counts as a file does in
   `Protocol.md` §10.8. ≤ 64 *(initial)* different sets per target; further ones `FULL`.
-- Keeps at most 3 *(initial)* records per set under a target, of different publishers, by the
-  rule of `Protocol.md` §10.8. Kept record's site = site ([`ip-diversity.md`](ip-diversity.md)
-  §1) of the address of the `Store` that last stored it, renewal included.
+- Keeps at most 3 *(initial)* records per set under a target, of different publishers and sites,
+  using `Protocol.md` §10.8's stable secret-hashed site ranking (`H("ed3k v1 keep", secret ‖ target
+  ‖ set ‖ site)`), short-`expires` eviction protection (a new site's record with remaining lifetime
+  shorter than `min(victim's remaining lifetime, lifetime / 2)` never evicts an unexpired kept
+  record), and `lifetime / 2` quota retention window. Kept record's site = site
+  ([`ip-diversity.md`](ip-diversity.md) §1) of the address of the `Store` that last stored it,
+  renewal included.
   - Record of an already-kept publisher takes that publisher's place, whatever its site; kept
     record then has this `Store`'s site.
-  - Else record from a site holding a place takes that site's record's place (least fresh one,
-    should a renewal have left two of one site).
-  - Record from another site: added while fewer than 3 kept, else replaces least fresh kept.
+  - Else record from a site holding a place takes that site's record's place (worst-ranked one,
+    should a renewal have left two of one site), subject to the short-`expires` rule above.
+  - Record from another site: added while fewer than 3 kept, else replaces the worst-ranked kept
+    record only if the new site ranks lower AND satisfies the short-`expires` rule; otherwise still
+    counted toward `sites` and answered `STORED`.
   - A `Store` with `signer` never takes the place of another publisher's record of another
     site; answered `REJECTED`. Otherwise answer is `STORED`.
 - Node remembers, per set under a target, sites (as above: of each `Store`'s address) that
-  stored a valid record for it, each until that record would have expired, even if displaced. `Store` with `signer` adds no site; only stores answered `STORED` count. One
-  site counts once; count saturates at 255 *(initial)*. `sites` and the order below use this
-  count.
+  stored a valid record for it, each until that record would have expired, even if displaced.
+  `Store` with `signer` adds no site (unless corroborated directly per `Protocol.md` §10.7); only
+  stores answered `STORED` count. One site counts once; count saturates at 255 *(initial)*. `sites`
+  and the order below use this count.
 - `set` is 32 bytes, `name` at most 255 bytes of UTF-8; else `REJECTED`.
 - Can't check the claim (no manifest).
 - Search returns up to 16 *(initial)* records in `sets`, one per set: sets named by most

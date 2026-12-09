@@ -59,15 +59,17 @@ Sealed data:
 sealed bytes = nonce(12) ‖ ChaCha20(key, nonce, plain bytes)              RFC 8439 cipher, counter from 0
 ```
 
-with a random `nonce` per use, except the sealed `Head` of a head record (§3): nonce derived,
-so a re-stored version has the same bytes, also after a restart:
+with a random `nonce` per use (including paid hidden sets' `Sealed.data`,
+[`subscription.md`](subscription.md) §8.3), except the sealed `Head` of a non-paid hidden head
+record (§3): nonce derived, so a re-stored version has the same bytes, also after a restart:
 
 ```
-head nonce = H("ed3k v1 hidden head nonce", k_head ‖ seq(8) ‖ root)[0..12)     seq and root as in the Head
+head nonce = H("ed3k v1 hidden head nonce", k_head ‖ head_bytes)[0..12)        head_bytes = canonical serialisation of Head
 ```
 
-Plain `Head` follows from `seq` and `root` → one nonce never seals two different texts. No
-authentication tag: everything sealed is fixed by a signature or signed root.
+The `Head` inside `Sealed.data` MUST use `Protocol.md` §0 canonical serialisation (`head_bytes`), so
+the nonce is a deterministic function of every byte of `Head` and one nonce never seals two
+different plaintexts under `k_head`. No authentication tag: everything sealed is fixed by a signature or signed root.
 
 ---
 
@@ -125,8 +127,9 @@ message Sealed {
 
 **Reading**
 
-1. Search `HIDDEN` at today's and yesterday's targets, merge answers: a follower's new-day
-   store of an old version must not hide a newer one still under yesterday's target.
+1. Search `HIDDEN` at today's and yesterday's targets (and tomorrow's target during the last hour
+   before UTC midnight, guarding against clock skew), merge answers: a follower's new-day store of
+   an old version must not hide a newer one still under yesterday's target.
 2. Take highest-`seq` record, open `data`. One not opening per the Content row isn't taken:
    reader keeps its held version and stores the record it held.
 3. Download the sealed manifest by its `root`, open it (§4.1), accept per
@@ -143,8 +146,9 @@ for a hidden set in this version, except for a paid one ([`subscription.md`](sub
 
 ### 4.1 Manifests
 
-- Manifest written per [`file-set.md`](file-set.md) §1, signed (§2.4 there), with `id` and
-  `seq`, then sealed with `k_data`; the sealed file is shared.
+- Manifest written per [`file-set.md`](file-set.md) §1 (plain manifest at most 4 MiB, so the
+  sealed manifest is at most 4 MiB + 12 bytes), signed (§2.4 there), with `id` and `seq`, then
+  sealed with `k_data`; the sealed file is shared.
 - Signed by the set key alone. No co-owners for a hidden set
   ([`multi-author-set.md`](multi-author-set.md) §7): reader refuses a hidden manifest with a
   `grant`. No parts or mounts either: a hidden manifest with `open`, or a member with `mount`
@@ -166,8 +170,9 @@ bool sealed = 9;              // the shared file is sealed with k_data; root and
 - With `sealed`: stored and shared sealed. Client opens it after download, or while reading
   (cipher allows reading from any position). The opened plain copy MUST NOT be shared: no
   record, not served. Where either copy is kept is local.
-- A sealed member holds ≤ 256 GiB plain bytes, the cipher's one-nonce limit: `size` at most
-  2^38 + 12 bytes. Reader refuses a manifest listing a larger one.
+- A sealed member holds ≤ 256 GiB plain bytes, the cipher's one-nonce limit: `size` MUST be at
+  least 12 bytes (the nonce prefix) and at most 2^38 + 12 bytes. Reader refuses a manifest listing
+  a smaller or larger one.
 - Sealed data doesn't compress; the rule of [`Protocol.md`](../Protocol.md) §12.3 then sends it
   as is.
 
@@ -181,7 +186,9 @@ bool sealed = 9;              // the shared file is sealed with k_data; root and
 ### 4.3 Rules for a node that holds a hidden set
 
 - Publishes a `SOURCE` record for the sealed manifest and each sealed member it shares; MUST NOT
-  publish `KEYWORD` or `MEMBER` records for them; doesn't list them in `Browse`.
+  publish `KEYWORD`, `MEMBER`, `NOTE` or `ALIAS` records for them, MUST NOT include
+  `Store.file_names` on their `SOURCE` records or `FileStatus.note` on their file streams, and
+  doesn't list them in `Browse`.
 - Open member: nothing published because of the hidden set; shared for another reason → usual
   rules.
 - A sealed file is named on the wire, in `FileStatus.name` (`Protocol.md` §12.1), by the first 16

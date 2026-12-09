@@ -85,8 +85,11 @@ NEEDS_USER = 9;               // a wait, a puzzle, a login or a quota stands in 
 GONE = 10;                    // the hoster says the file was removed
 ```
 
-An uploader stops handing out a link after 3 *(initial)* results of `GONE`, `SIZE_MISMATCH` or
-`CORRUPT` from downloaders in 3 different sites ([`ip-diversity.md`](ip-diversity.md) §1).
+An uploader accepts `HttpResult` entries only for links it offered on that stream (at most 16
+*(initial)* per `FileRequest`), ignores failure votes from addressless connections
+([`hops.md`](hops.md) §3), and stops handing out a link after 3 *(initial)* results of `GONE`,
+`SIZE_MISMATCH` or `CORRUPT` within 24 h *(initial)* from downloaders in 3 different sites
+([`ip-diversity.md`](ip-diversity.md) §1); an `OK` result or 24 h expiry clears prior votes.
 `NO_RESOLVER`, `NEEDS_USER`, `HTTP_FAILED` concern the downloader or the moment; don't count.
 
 ---
@@ -146,14 +149,16 @@ id        = H("ed3k v1 url", canonical)                          32 B
 `canonical` is built by these steps, in order. A link a step calls invalid has no `id`: no
 `ALIAS` record of it published or looked up. A link above 1,024 bytes is invalid before step 1.
 
-1. **Split** per RFC 3986 §3: fragment = after first `#`; query = after first `?` before it;
-   authority = between `//` and next `/`, `?` or `#`; path = rest. Scheme `http` or `https`,
-   any letter case, not part of `canonical`; other schemes → invalid.
+1. **Split** per RFC 3986 §3: scheme MUST be `http` or `https` (any letter case) immediately
+   followed by `://` (other schemes or missing `://` → invalid), not part of `canonical`;
+   fragment = after first `#`; query = after first `?` before it; authority = between `://` and
+   next `/`, `?` or `#`; path = rest.
 2. **Authority.** User name removed: everything up to last `@`, inclusive. Port removed: from
    first `:` after the host, or the `:` right after `]` of a bracketed host, to end of
-   authority. What follows that `:` MUST be digits only; empty port allowed. Anything else
-   after `]` → invalid. Rest is the host; empty host → invalid. Port dropped on purpose: same
-   path on 443, 80 or other port = one `id`; fetch decides if bytes match.
+   authority. What follows that `:` MUST be empty or a decimal integer 1 to 65535 (no leading signs
+   or non-digits; port `0` or above `65535` → invalid). Anything else after `]` → invalid. Rest is
+   the host; empty host → invalid. Port dropped on purpose: same path on 443, 80 or other port =
+   one `id`; fetch decides if bytes match.
 3. **Host in brackets.** MUST be an IPv6 address (RFC 4291 §2.2) w/o zone. Written in RFC 5952
    form inside `[` and `]`: lower case, longest zero-group run as `::`, always hex groups, never
    dotted IPv4 part. Anything else in brackets → invalid. Skip steps 4–6.
@@ -189,13 +194,15 @@ id        = H("ed3k v1 url", canonical)                          32 B
 | `SAME` | link delivers exactly this file | the file |
 | `SET` | link names a folder or list | a manifest listing its files, with their links (§5) |
 
-**Publisher.** Publishes `SAME` when ≥ 1 block fetched from the link verified under the root
-(block hashes from ed3k, `Protocol.md` §12.4), or the whole file from the link gave the root,
-or the hoster checksum (hash ≥ 128 bits, no CRC) from its own resolver's Check matches the whole file whose root it
-computed (bytes got elsewhere, e.g. via a proxy, [`proxy.md`](proxy.md) §6.3), or it uploaded
-the file there itself. A node sharing the file does so unless it holds
-links back (§4.1); so does one that deleted it after unpacking ([`alias.md`](alias.md) §3
-"Deleted file"). `SET`: when it expanded the link itself and holds every member.
+**Publisher.** Publishes `SAME` only for a whole-file plain link (`offset = 0`, `length = 0`,
+`sealed` absent) and only when it confirmed whole-file correspondence: the complete file fetched
+from the link gave `root`, OR the hoster checksum (hash ≥ 128 bits, no CRC) from its own
+resolver's Check matches the complete file whose `root` it computed (e.g. bytes got via a proxy,
+[`proxy.md`](proxy.md) §6.3), OR it uploaded the file there itself. Verifying only a partial slice
+or a single block MUST NOT trigger publishing `ALIAS SAME` (an attacker could supply a link
+matching only the first block). A node sharing the file publishes unless it holds links back
+(§4.1); so does one that deleted it after unpacking ([`alias.md`](alias.md) §3 "Deleted file").
+`SET`: when it expanded the link itself and holds every member.
 
 **Searcher**
 
@@ -280,6 +287,7 @@ Nothing in the manifest marks it as an archive.
 | `id` | root of the output file |
 | `rel` | `PACKED` |
 | `root`, `size`, `name` | the volumes' manifest, also for a one-volume archive: `root` is always a manifest here, per the `PACKED` comment |
+| `set_files`, `set_size` | member count and total size of the volumes' manifest (`alias.md` §1, `file-set.md` §3) |
 | `entry` | file's path inside the archive; absent when the archive holds one file. `/` between components. Compared byte for byte with the archive's path after the format's separator is replaced by `/` |
 | `password` | archive password, if any |
 
@@ -302,10 +310,11 @@ Either way it vouches for the archive: §7 blames it alike.
   delivering source.
 - Downloads the volumes as their own set. Every volume block verified under the volume's root,
   whoever sent it.
-- **Unpacking is the check.** Unpacks only `entry`. Stops and drops unverified output once it
-  grows beyond the sought file's size. Blocks already passed under the root stay, as from any
-  source. With block hashes of that file it verifies output block by block as it comes; else
-  computes the root at the end.
+- **Unpacking is the check.** Unpacks only `entry`. Stops immediately and drops unverified output
+  once decompressed bytes exceed the sought file's declared `size` (protecting against archive
+  decompression bombs). Blocks already passed under the root stay, as from any source. With block
+  hashes of that file it verifies output block by block as it comes; else computes the root at the
+  end.
 - Output not the file → claim false; client ignores the publisher. Volumes stay verified files
   of their own roots.
 - Already-held file bytes don't shrink the archive. A client SHOULD compare what's missing with

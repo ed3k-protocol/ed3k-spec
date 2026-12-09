@@ -35,11 +35,13 @@ Client tries in order, stops when its lookups work:
    (§10.2) but asked like a LAN peer: a lookup starting at it, for its routing ID with every bit
    flipped (each contact it knows is closer to that than itself, §10.3). Its routing ID = the one
    it judges by (§10.3): of the address it advertises in its `Hello` in the connection's family,
-   taken as sent even where §5.5 would put the observed address there (a claim, used only as a
-   target); in a named network at a private address, its node ID (§6.3). A LAN peer on the
-   public network is reached at a private address, which has no routing ID; one advertising no
-   address there has adopted none and returns no contacts (the requester's observed address is
-   private too, §10.3), so it is not asked. A node that **dials
+   taken as sent even where §5.5 would put the observed address there (a claim, used both as the
+   target and, when the peer is a LAN peer reached over a private address on the public network,
+   as the answerer's routing ID for `Protocol.md` §10.3 answer verification); in a named network at
+   a private address, its node ID (§6.3). A LAN peer on the public network is reached at a private
+   address, which has no routing ID; one advertising no acceptable address in `Hello` in that
+   family has adopted none and returns no contacts (the requester's observed address is private
+   too, §10.3), so it is not asked. A node that **dials
    in** while the table holds < 10 contacts and does not enter it is asked the same way, each
    address once, ≤ 16 *(initial)* such lookups at a time: a client whose user hash is not
    derived cannot be dialled from eD2K, but can dial a peer whose hash is.
@@ -47,12 +49,12 @@ Client tries in order, stops when its lookups work:
    eMule ships `nodes.dat`. No request leaves the host for it. Used once, at the point where
    lists would be fetched, and kept for a rejoin (§4.1 of this document); never refused for its
    age (§2), so it lasts as long as the release.
-   Its nodes count as nodes of sources 1 to 5 below: a fetch follows only if it too gives
-   < 10 handshakes, at the next check.
+   Its nodes count as nodes of sources 1 to 5 below: a fetch follows only if the routing table
+   still holds < 10 contacts at the next check.
 6. **Fetched node lists** (§2 to §4 of this document).
 
-Client auto-fetches node lists only when < 10 *(initial)* nodes from sources 1 to 5
-completed a handshake, at most once per 6 h *(initial)*. Judged once every candidate of those
+Client auto-fetches node lists only when its routing table holds < 10 *(initial)* verified `ROUTER`
+contacts after trying sources 1 to 5, at most once per 6 h *(initial)*. Judged once every candidate of those
 sources was dialled, or 60 s *(initial)* after start, whichever first. Saved contacts count once
 loaded (also if none readable); LAN discovery once its first round ended: 2 s *(initial)* after
 its first announce on every interface it listens on, or at once with no such interface or
@@ -135,8 +137,10 @@ File SHOULD be named `nodes.ed3knod`.
   for each that fails.
 - Server certificate verified as for any HTTPS request, signature on top, so a mirror or cache
   the signer doesn't run may serve a list.
-- HTTPS only. At most 3 *(initial)* redirects, each to an HTTPS URL; a redirect to anything
-  else, or a fourth, fails the fetch.
+- HTTPS only, with [`http-source.md`](http-source.md) §5 target-address global-unicast checks
+  (on initial URL and every redirect, rejecting userinfo and private/loopback targets on the public
+  network) and timeouts of 15 s to connect and 30 s total *(initial)*. At most 3 *(initial)*
+  redirects, each to an HTTPS URL; a redirect to anything else, or a fourth, fails the fetch.
 - Client stops reading at 32 KiB, the largest list of §2 of this document; an answer going
   beyond is a failed fetch.
 - Request carries nothing naming the node: no node ID, no cookie, a plain user agent. Follows
@@ -168,14 +172,17 @@ public endpoint of each family it is open in; a seed node's file thus names that
 
 ## 4. Using a list
 
-- Per list ≤ 50 *(initial)* random nodes. One entry per IP address, whatever port and node ID;
-  further entries of an IP dropped before sampling. Sample ≤ 2 *(initial)* nodes per site, 8 per
-  block ([`ip-diversity.md`](ip-diversity.md) §1); further entries of that site/block skipped
-  while drawing; up to 50 taken from the rest.
+- Per list ≤ 50 *(initial)* random nodes. One entry per host address (IPv4 `/32`, IPv6 `/64`,
+  [`ip-diversity.md`](ip-diversity.md) §1), whatever port and node ID; further entries of a host
+  group dropped before sampling. Sample ≤ 2 *(initial)* nodes per site, 8 per block; further
+  entries of that site/block skipped while drawing; up to 50 taken from the rest.
 - **Listed node = candidate, not contact.** Client dials it; handshake proves node ID (T1) and
   thus routing ID (§6.3). Only then inserted, under §10.2 and
   [`ip-diversity.md`](ip-diversity.md). A list gives no better place in the table.
-- ≤ half the candidates of a first contact from one list, while a second list was received.
+- ≤ half the dialled candidates of a first contact come from one list when a second list is
+  expected or received: while a second source fetch is still in flight, cap dials from the first
+  list at half the budget (25) until the second list arrives or fails/times out (30 s *(initial)*);
+  if the second list arrives later, dial from it before counting further handshakes from the first.
   Here and below, a list counts as received only if it gave ≥ 1 candidate. A node in two lists
   is a candidate of each, dialled once; toward the half of the 4 it counts for only one of
   those lists: the one with fewer nodes counted so far.
@@ -199,13 +206,15 @@ A table can empty while the node runs: a node with a few contacts sends them eve
 contacts that leave lookups unanswered are dropped (§10.2). Afterwards no source above runs again
 by itself (saved contacts load at start, lists once, a fetch ≤ once per 6 h). So:
 
-- **Rejoin.** A table that held ≥ 1 contact and is empty again gets one more first contact
+- **Rejoin.** A table that held ≥ 1 contact and is empty again gets a fresh first contact
   (this §4), 5 min *(initial)* after it was first seen empty, unless it held contacts again by
   then. Candidates: the shipped list (also if it was not used, §1 source 5), the lists of the
   last fetch, and the contacts dropped for failed attempts, as one more list (≤ 200 *(initial)*,
-  newest first, then the seeds of earlier first contacts). §4's limits per list hold. One rejoin
-  per emptying: the next is allowed only once the table held 10 *(initial)* contacts again. No
-  fetch: the 6 h of §1 still hold.
+  newest first, then the seeds of earlier first contacts). §4's limits per list hold. If the table
+  remains empty after a rejoin, retry with doubling backoff (15 min, 30 min, …, capped at 6 h
+  *(initial)*) rather than stranding permanently; once 6 h have passed since the last fetch,
+  auto-fetching (§1 source 6) is allowed again. The backoff resets once the table holds ≥ 10
+  *(initial)* contacts again.
 - **Stores wait for 10 contacts.** A client SHOULD NOT start a lookup that stores (§10.3
   `store`, publishing included) while its table holds < 10 *(initial)* contacts, whether its
   lookups work or not; it holds the store until then. The hold covers re-stores after an own

@@ -45,12 +45,12 @@ pub fn run(pk1: &[u8], seed1: &[u8], node_id: &[u8], pk2: &[u8], sample: &[u8], 
     assert!(verify(&tip_a, base_b - 1, base_a, &anchor_a) && verify(&k285a, 285, base_a, &anchor_a));
     assert!(verify(&k285, 285, base_b, &anchor_b) && !verify(&k285, 285, base_a, &anchor_a));
 
-    let chain = |base: u64, len: u64, anchor: &[u8]| cat(&[&fb(1, &s1), &fv(2, base), &fv(3, len), &fb(4, anchor)]);
-    let chain_a = chain(base_a, len_a, &anchor_a); let chain_b = chain(base_b, len_b, &anchor_b);
+    let chain = |base: u64, len: u64, anchor: &[u8], seq: u64, prev: &[u8]| cat(&[&fb(1, &s1), &fv(2, base), &fv(3, len), &fb(4, anchor), &fv(5, seq), &fb(6, prev)]);
+    let chain_a = chain(base_a, len_a, &anchor_a, 1, &[]); let chain_b = chain(base_b, len_b, &anchor_b, 2, &anchor_a);
     let cpre_a = cat(&[b"ed3k v1 paid season", &chain_a]); let csig_a = sign(&sk1, &cpre_a);
     let cpre_b = cat(&[b"ed3k v1 paid season", &chain_b]); let csig_b = sign(&sk1, &cpre_b);
     let schain_a = signed(&chain_a, &csig_a); let schain_b = signed(&chain_b, &csig_b);
-    dump("paid_chain.bin", &chain_a); dump("paid_schain.bin", &schain_a);
+    dump("paid_chain.bin", &chain_a); dump("paid_chain_b.bin", &chain_b); dump("paid_schain.bin", &schain_a);
 
     // offer
     let offer = cat(&[&fb(1, &s1), &fv(2, time), &fv(3, t0), &fv(4, period), &fm(5, &schain_b),
@@ -74,7 +74,7 @@ pub fn run(pk1: &[u8], seed1: &[u8], node_id: &[u8], pk2: &[u8], sample: &[u8], 
     let minute = time / 60;
     let proof_of = |sender: &[u8], m: u64| { let pre = cat(&[b"ed3k v1 paid proof", &s1, sender, node_id, &m.to_be_bytes()]); (pre.len(), sign(&hsk, &pre)) };
     let (prelen, prsig) = proof_of(&viewer, minute);
-    let pproof = cat(&[&fv(1, minute), &fb(2, &prsig)]);
+    let pproof = cat(&[&fv(1, minute), &fm(2, &sigmsg(&prsig))]);
     dump("paid_proof.bin", &pproof);
 
     // key request and answer
@@ -109,13 +109,19 @@ pub fn run(pk1: &[u8], seed1: &[u8], node_id: &[u8], pk2: &[u8], sample: &[u8], 
     let sealed_e0 = cat(&[&fv(1, 1), &fb(2, &hdata), &[0x18u8, 0x00][..]]);
     let sealed_none = cat(&[&fv(1, 1), &fb(2, &hdata)]);
 
+    // canonical explicit optional default (Protocol.md §0, F4): epoch = 0 MUST be written on the wire
+    let opt0_member = cat(&[&fb(1, &root), &fv(2, 16), &fb(3, b"sample.txt"), &fv_opt(12, 0)]);
+    let opt0_sealed = cat(&[&fv(1, 1), &fb(2, &hdata), &fv_opt(3, 0)]);
+    dump("opt_zero_member.bin", &opt0_member);
+    dump("opt_zero_sealed.bin", &opt0_sealed);
+
     // topic target of the set scope
     let target = h("ed3k v1 paid topic", &cat(&[&s2, &day.to_be_bytes()]))[..16].to_vec();
 
     // share report: two devices seen, offer allows 1
     let second: Vec<u8> = (0..16u8).map(|i| 0x2c ^ i).collect();
     let (_, prsig2) = proof_of(&second, minute + 3);
-    let sighting = |sender: &[u8], m: u64, sig: &[u8]| cat(&[&fb(1, sender), &fm(2, &cat(&[&fv(1, m), &fb(2, sig)]))]);
+    let sighting = |sender: &[u8], m: u64, sig: &[u8]| cat(&[&fb(1, sender), &fm(2, &cat(&[&fv(1, m), &fm(2, &sigmsg(sig))]))]);
     let report = cat(&[&fb(1, &s1), &fm(2, &spass), &fb(3, node_id), &fm(4, &sighting(&viewer, minute, &prsig)), &fm(4, &sighting(&second, minute + 3, &prsig2))]);
     dump("paid_report.bin", &report);
 
@@ -153,13 +159,16 @@ K(285) of B = {}
 ```
 
 ```
-Chain A     = {{ scope = scope(1), base = 270, length = 30, anchor A }}
+Chain A     = {{ scope = scope(1), base = 270, length = 30, anchor A, seq = 1 }}
             = {}
               ({} bytes)
 signed      = \"ed3k v1 paid season\" ‖ Chain A      ({} bytes)
 signature   = {}
               {}
 SignedChain = {}
+              ({} bytes)
+Chain B     = {{ scope = scope(1), base = 285, length = 30, anchor B, seq = 2, prev_anchor = anchor A }}
+            = {}
               ({} bytes)
 ```
 
@@ -262,7 +271,7 @@ ShareReport = {}
 ```",
         hx(&s1), hx(&s2), hx(&s3),
         hx(&seed_a), hx(&k299a), hx(&k285a), hx(&k284), hx(&k270), hx(&anchor_a), hx(&anchor_b), hx(&k285),
-        w(&hx(&chain_a), 14), chain_a.len(), cpre_a.len(), hx(&csig_a[..32]), hx(&csig_a[32..]), w(&hx(&schain_a), 14), schain_a.len(),
+        w(&hx(&chain_a), 14), chain_a.len(), cpre_a.len(), hx(&csig_a[..32]), hx(&csig_a[32..]), w(&hx(&schain_a), 14), schain_a.len(), w(&hx(&chain_b), 14), chain_b.len(),
         w(&hx(&offer), 14), offer.len(), hx(&osig[..32]), hx(&osig[32..]), soffer.len(),
         hx(&holder), w(&hx(&pass), 14), pass.len(), hx(&psig[..32]), hx(&psig[32..]), w(&hx(&spass), 14), spass.len(),
         minute, hx(&viewer), hx(node_id), hx(&minute.to_be_bytes()), prelen, hx(&prsig[..32]), hx(&prsig[32..]), w(&hx(&pproof), 14), pproof.len(),
@@ -302,7 +311,7 @@ ShareReport = {}
     let spass2 = cat(&[&fb(1, &pass2), &fb(2, pk1), &fm(3, &sigmsg(&psig2))]);
     let pre2 = cat(&[b"ed3k v1 paid proof", &s1, node_id, &viewer, &minute.to_be_bytes()]);
     let prsig2a = sign(&hsk2, &pre2);
-    let pproof2 = cat(&[&fv(1, minute), &fb(2, &prsig2a)]);
+    let pproof2 = cat(&[&fv(1, minute), &fm(2, &sigmsg(&prsig2a))]);
     // step-1 answer: what §6.2 gives without a pass (KEY_NO_PASS; no released key, no tips, no newer offer) + pass, pass_proof, private_proof
     let pans = cat(&[&fv(4, 1), &fm(7, &spass2), &fm(8, &pproof2), &fb(9, &ans_proof)]);
     dump("priv_keyreq.bin", &preq); dump("priv_keyreq_bad.bin", &preq_bad); dump("priv_keyans_bad.bin", &pans_bad); dump("priv_keyans.bin", &pans);
@@ -343,7 +352,7 @@ node IDs swapped         = H(\"ed3k v1 paid private key\",    k ‖ {node} ‖ {
 ```
 
 **Key request, step 1** (subscription.md §6.1). Without a pass; the viewer holds the sample
-offer, from the channel file, so `offer_issued` is its `issued`:
+offer, from the purchase answer (`Ed3k-Offer`, subscription.md §9.1), so `offer_issued` is its `issued`:
 
 ```
 KeyRequest  = {{ scope = scope(1), offer_issued, private_proof }}

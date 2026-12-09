@@ -377,7 +377,7 @@ of the ChainTube backend. The profile contract is the one the comment contract n
 | May this account comment here | content contract `canPost(uint256 contentId, address account)`: entry exists, not `blocked`, no `blocked` entry above, not `closed` unless account is moderator |
 | Is a profile needed | comment contract `requireProfile()`, `profileContract()`; then that profile contract's `getUserByAddress(address)`, `userId` 0 = no profile |
 | How long a vote can be changed | vote contract `voteUpdatePeriod()`, seconds; 0 = always |
-| Forward a site's request | forwarder `execute`; `getNonce(address from)` reads an account's next nonce; `verify(ForwardRequest, bytes signature)` returns true when signed by `from`, `nonce` is the next and `deadline` not passed. `ForwardRequest` = `(address from, address to, uint256 value, uint256 gas, uint256 nonce, uint256 deadline, bytes data)`, signed as EIP-712 typed data, domain `TubeForwarder`, version `1` |
+| Forward a site's request | forwarder `execute`; `getNonce(address from)` reads an account's next nonce; `verify(ForwardRequest, bytes signature)` returns true when signed by `from`, `nonce` is the next and `deadline` not passed. `ForwardRequest` = `(address from, address to, uint256 value, uint256 gas, uint256 nonce, uint256 deadline, bytes data)`, signed as EIP-712 typed data with domain `{name: "TubeForwarder", version: "1", chainId, verifyingContract}` (the network's chain ID and the forwarder contract's address, preventing cross-chain and cross-contract replay) |
 
 ABI published with the ChainTube backend (`github.com/ChainTube/stream-daemon`,
 `chain/contracts/abi/`); signatures above taken from it. Getters return values flat, not as a
@@ -398,6 +398,7 @@ Contract addresses are assigned with the parameters of §4.2.
 |---|---|
 | Chain ID | *to be assigned at deployment* |
 | Addresses of the content, comment and vote contracts and the forwarder | *to be assigned at deployment* |
+| Finality rule | *to be assigned at deployment* (e.g. `finalized` tag or fixed confirmation depth) |
 | RPC endpoints | list in client config; none built into the protocol |
 
 - **Profile contract** = comment contract's `profileContract()`, read from chain, not configured. 0 = none:
@@ -422,13 +423,16 @@ Test deployment on Avalanche Fuji (chain ID 43113): content
 | Right chain? | `eth_chainId` |
 | One video | `eth_call` of `getContentById` |
 | An account's videos | `eth_getLogs` at content contract, topics `author` and `kind` = 0 |
-| A set's video | `eth_call` of `getContentById(tube.content_id)` when id set, checking `author` and link; else `eth_getLogs` at content contract, topics `author` = `tube.author` and `kind` = 0; then the video whose link names the set's `key` and `id` |
-| An attachment set's entry | `eth_call` of `getContentById(tube.content_id)` or `getCommentById(tube.content_id)` when id set; else `eth_getLogs` at `tube.contract`, topic `author` = `tube.author` (both contracts index it, §4.1); then the entry whose link names the set's `key` and `id` |
+| A set's video | `eth_call` of `getContentById(tube.content_id)` at a final block when id set, checking `author`, `kind == 0`, `!blocked`, and that the current `ed3k` media link names the set's `key` and `id`; else bounded `eth_getLogs` at content contract (at most 16 × 2,048 blocks by default unless the user triggers a deeper scan; never auto-scanned for untrusted Kad search results), topics `author` = `tube.author` and `kind` = 0, then **confirm current state** of the newest matching `contentId` via `getContentById(id)` at the same final block (rejecting revoked/replaced links and `blocked` entries) |
+| An attachment set's entry | `eth_call` of `getContentById(tube.content_id)` or `getCommentById(tube.content_id)` at a final block when id set; else bounded `eth_getLogs` at `tube.contract`, topic `author` = `tube.author` (both contracts index it, §4.1), then **confirm current state** of the newest matching ID via `getContentById` / `getCommentById` at that same final block (checking `!blocked` and current `ed3k` link) |
 | A video's comments | `eth_getLogs` at comment contract, topics `contractHash` and `contentId` |
 | Votes on a video or comment | `eth_getLogs` at vote contract, same two topics |
-| New videos of all accounts | `eth_getLogs` at content contract, topic `kind` = 0, backwards from newest block |
+| New videos of all accounts | `eth_getLogs` at content contract, topic `kind` = 0, backwards from the latest **final** block |
 
-- ≤ 2,048 blocks *(initial)* per `eth_getLogs`; read at a block the chain treats as final.
+- ≤ 2,048 blocks *(initial)* per `eth_getLogs`; all reads for one verification MUST be pinned to
+  the same final block number across providers (eliminating multi-provider height drift and
+  reorg mismatches). If `media` holds multiple `"ed3k"` pairs, take the first valid one (or last
+  updated per `updateMedia`).
 - Client using a remote node SHOULD ask two independent providers for a read it acts on, and
   SHOULD send RPC via the user-configured proxy, if any.
 - Local chain node: nothing more needed.
@@ -453,7 +457,11 @@ Test deployment on Avalanche Fuji (chain ID 43113): content
 - An account can vote on one thing many times. A client SHOULD count one vote per account and
   thing, the newest, and SHOULD show the sum of values (newest `voteValue` per vote ID) apart from
   the count. A plain like (`voteType` 0) counts in the sum, as neither up nor down.
-- Avatar used if it is an `ed3k:file` link to a picture ≤ 1 MiB *(initial)*.
+- Avatar (`Profile.userAvatar`) is used ONLY if it is an `ed3k:file` link to a picture ≤ 1 MiB
+  *(initial)*, subject to ALL of §3.4's attachment protections: strip `ws`/`wh`/`hl` parameters (no
+  external HTTP/hoster IP tracking), verify the image type by magic bytes (PNG/JPEG/WebP/GIF only;
+  never SVG/HTML/PDF), enforce pixel limits (≤ 16,384 px per side, ≤ 64M pixels total), and fetch
+  only when user auto-fetch opt-in allows it.
 
 ### 4.4 Writing
 
@@ -465,17 +473,21 @@ Test deployment on Avalanche Fuji (chain ID 43113): content
   in an error message.
 - **Write done** when a read at a final block shows it: `getContentById`, `getCommentById` or
   `getVoteById` returns the new state, written values compared in full (`closed`, `blocked` not
-  compared). `updateVote` adds to a sum: client reads `getVoteById` at the newest block before
-  sending; vote done when `voteType` = the one written and `voteValue` ≥ that total + added value.
-  No `updateVote` sent when the newest block's `timestamp` > `created` + `voteUpdatePeriod`
-  (unless 0), as the contract checks. Best effort: the transaction lands in a later block.
+  compared). `updateVote` adds to a sum: client reads `getVoteById` at a **final** block before
+  sending (preventing reorg misreads); vote done when `voteType` = the one written and `voteValue`
+  ≥ that total + added value (also confirmed by the `VoteSet` log when possible). No `updateVote`
+  sent when the newest block's `timestamp` > `created` + `voteUpdatePeriod` (unless 0), as the
+  contract checks. Best effort: the transaction lands in a later block.
 - **Estimate.** A client SHOULD also run a transaction through `eth_estimateGas` at the
   newest block before showing the amount (below), and sends none that reverts there.
   - `from` = the sending account. A client not knowing it (wallet elsewhere) runs no estimate.
-  - A site-sent request (§10, *Who pays the fee*) is estimated as the call it carries: `from` =
-    the account, at `to`, with `data` and `value`. Plus `verify` (`eth_call` at the forwarder)
-    over the signed request: false → client does not hand it to the site. Nor when the request's
-    `gas` is below the estimate (the inner call would run out and revert).
+  - A site-sent request (§10, *Who pays the fee*) MUST be estimated through the forwarder
+    (`TubeForwarder.execute` with appropriate relayer/balance simulation or ERC-2771 call context
+    including the 20-byte appended sender and EIP-150 `64/63` forwarded-gas margin, not a raw
+    direct call to `to` which fails for gasless `value > 0` votes and underestimates ERC-2771
+    overhead). Plus `verify` (`eth_call` at the forwarder) over the signed request: false → client
+    does not hand it to the site. Nor when the request's `gas` is below the required inner call
+    estimate (the inner call would run out and revert).
   - Several providers asked: highest gas, the newest block's highest `timestamp`.
 - **Before a write is sent** (`eth_chainId`, pre-checks such as `canPost`, profile, the
   `getVoteById` pre-read, estimate, `verify`): a revert, a `verify` false or another JSON-RPC
@@ -499,14 +511,17 @@ Test deployment on Avalanche Fuji (chain ID 43113): content
 - **Failed write.** Receipt at a final block with status 0 = reverted: not done, reported once.
   So is status 1 without the log the write must leave (a create's `ContentSet`, `CommentSet` or
   `VoteSet` naming a new ID; `setModerator`'s `ModeratorSet`): the receipt is final, polling
-  changes nothing; shown as failed, no event. A
-  site request via the forwarder (§10, *Who pays the fee*) leaves no trace on revert; forwarder keeps the nonce, request
-  stays valid until its `deadline`. When a final block with `timestamp` later than `deadline` does
-  not show the write, it is not done; `getNonce(from)` still at the request's `nonce` at that block
-  shows it never executed. `from` = author.
+  changes nothing; shown as failed, no event. For a site request via `TubeForwarder` (§10, *Who
+  pays the fee*), note that standard ERC-2771 forwarders consume `nonce` on execution even if the
+  inner call reverts unless the outer `execute` reverts: confirm completion strictly by the final
+  state getter or event log (starting inclusive from the hand-over block). When a final block with
+  `timestamp` later than `deadline` does not show the write (or `getNonce(from)` advanced past
+  `nonce` without the expected state/event), the request did not succeed and is shown as failed.
+  `from` = author.
 - New item's ID is in its event (`ContentSet`, `CommentSet`, `VoteSet`): in the client's
   transaction receipt, or, if site-sent, via `eth_getLogs` at the contract with topic `author`
-  (§4.3) from the hand-over block, as the newest item showing what was written. A site-given ID is
+  (§4.3) from the hand-over block inclusive (`>= hand_over_block`), as the newest item showing what
+  was written. A site-given ID is
   a shortcut: counts when the getter shows what was written and, for a new item, the ID exceeds the
   contract's count (`totalCount`, `totalComments`, `totalVotes`) at the hand-over block. Else
   dropped, logs searched.
@@ -587,7 +602,10 @@ The two ways differ in who holds the channel key:
   wallet sends it, or visitor signs and site sends. A sending site cannot change it, only hold it
   back.
 - **New version = transaction** (§3.2), signed and sent like the first. A site cannot change a
-  video without the account's signature, even holding the channel key.
+  video on chain without the account's signature, even holding the channel key — **however**, note
+  that (a) a site holding the channel key can still sign conflicting Kad `HEAD` updates seen by
+  plain `SETS` clients that do not check the chain, and (b) theft of the user's EVM account key
+  allows rewriting any video's on-chain metadata and `ed3k` link.
 - A site holding channel keys MUST keep one per account and MUST NOT sign one account's set with
   another's key.
 - A site SHOULD say which way it does.

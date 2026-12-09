@@ -80,30 +80,38 @@ not banned.
 
 Verification = one Argon2id run, so rules keep cost under verifier's control:
 
-- **Lazily.** Verified only where the contact would otherwise be inserted, counted or stored on; not on
-  receipt of `Hello`.
+- **Lazily, epoch first.** Verified only where the contact would otherwise be inserted, counted or
+  stored on; not on receipt of `Hello`. The 4-byte `epoch` is checked against accepted epochs
+  *before* queuing or running Argon2id (out-of-epoch puzzles fail immediately at zero CPU cost).
 - **Bounded for peers that dial in.** Dialler picks when it comes and which key it shows, so its
   runs are rationed. Verified only when it would be inserted as dialled-in contact
-  (`Protocol.md` §10.2), out until then. At most 1 *(initial)* dialled-in contact verified per host group
-  ([`ip-diversity.md`](ip-diversity.md) §1) per hour, whatever the result. Failed result kept as
+  (`Protocol.md` §10.2), out until then. At most 1 *(initial)* dialled-in contact verified per host
+  group, 4 *(initial)* per site, 8 *(initial)* per block ([`ip-diversity.md`](ip-diversity.md) §1)
+  per hour, and at most 16 *(initial)* dialled-in verifications per minute globally across all
+  peers, whatever the result (closing IPv6 `/64` rotation CPU exhaustion). Failed result kept as
   below.
 - **Own lookups first.** Contacts from own lookups verified before any dialled-in one; a dialled-in one
   checked only while none of the others waits.
-- **One at a time.** At most one verification at once: 64 MiB total, not per peer. Pending ones
-  queue; a lookup doesn't wait for a still-queued contact, just doesn't count it yet.
-- **A capped queue.** At most 64 *(initial)* contacts. When full, newest dropped: stays
-  unverified, re-queued next time it would be inserted, counted or stored on.
+- **One at a time.** At most one verification at once: 64 MiB total, not per peer. Pending lookup
+  candidates are prioritised by XOR closeness to the active lookup target (with round-robin
+  fairness across concurrent lookups); a lookup MAY wait (bounded by its lookup timers) for its
+  closest queued candidates before terminating so cold starts do not stall.
+- **A capped queue.** At most 64 *(initial)* contacts. When full, drop the lowest-priority queued
+  contact (dialled-in first, then farthest from any active lookup target) rather than blindly
+  dropping closer newly discovered contacts; a dropped contact stays unverified and is re-queued
+  next time it would be inserted, counted or stored on.
 - **Cached.** Result kept per (node ID, family, site, `puzzle` value); SHOULD be written to disk with the
   routing table. Valid result kept while its epoch is accepted (§2.1): known router costs
-  nothing until then. Failed result kept until end of current epoch, so same solution isn't
-  checked twice. Another `puzzle` value for that node ID, family and site re-checked at most
-  once per hour *(initial)*: a moved router shows its old solution once before learning its new
-  address.
+  nothing until then. Failed result kept until end of current epoch in a bounded LRU cache (e.g.
+  16,384 *(initial)* entries), so same solution isn't checked twice without unbounded memory growth.
+  Another `puzzle` value for that node ID, family and site re-checked at most once per hour
+  *(initial)*: a moved router shows its old solution once before learning its new address.
 - **One value per connection.** Connection carries its `Hello` value for its whole life. Contact
   whose value leaves the accepted epochs while connection stays open is not puzzle-verified
   until next connection; requests still served.
-- **The newest value counts.** New value fails → not puzzle-verified, even if an older value of
-  the same site was valid.
+- **The newest authenticated value counts.** A new value received in an authenticated QUIC `Hello`
+  or AEAD-authenticated datagram `ANSWER` ([`kad-datagram.md`](kad-datagram.md) §2.4) that fails →
+  not puzzle-verified, even if an older value of the same site was valid.
 
 Lookup meeting 10 to 20 routers for the first time: roughly 0.4 to 2 s of one core total. Warm
 node pays close to nothing.

@@ -89,6 +89,8 @@ message Chain {
   uint64 base = 2;            // first epoch of this chain; at most the epoch of now + 1 h, plus 1 (§3)
   uint32 length = 3;          // number of epochs, 1 to 2^20
   bytes  anchor = 4;          // 32 B, H("ed3k v1 paid anchor", scope ‖ K(base))
+  uint64 seq = 5;             // season sequence number, 1 or higher; strictly increases with each new season (§4.2)
+  bytes  prev_anchor = 6;     // 32 B anchor of season `seq − 1`; empty for `seq = 1` (§4.2)
 }
 
 message SignedChain {
@@ -116,31 +118,42 @@ message SignedOffer {
   lags from refusing a begun season. Offer naming such a chain: refused, held one kept; key
   arriving with such a chain: dropped. So a publisher-key thief can't sign an `issued` or `base`
   so far ahead that no later publisher offer or season replaces it.
-- Chain covers epochs `base` to `base + length − 1`. A newer offer keeps the held chain or names one with higher `base`; an offer whose chain has lower `base`, or same `base` with other `length` or `anchor`, is refused.
+- Chain covers epochs `base` to `base + length − 1`, carries `seq` ≥ 1, and carries `prev_anchor` =
+  empty when `seq` = 1 or 32 B (the `anchor` of season `seq − 1`) when `seq` > 1 (a `Chain`
+  breaking this is invalid). A newer offer keeps the held chain or names one with `seq` > held
+  `seq` and `base` ≥ held `base` (so an emergency post-leak rotation can even supersede an active
+  season at the same `base`); an offer whose chain has lower `base`, lower `seq`, or same `seq`
+  with other `base`, `length`, `anchor` or `prev_anchor` is refused.
 - **No gaps.** Publisher begins a new season at most at previous `base + length`. Reader doesn't
   check (can't tell a gap from an unseen season); a gap only leaves epochs keyless. A chain whose
   `scope` isn't the offer's, or whose signature fails, invalidates the offer.
 - **Offer names the current season.** `chain` = season of the epoch of `issued`, or after a leak
   the new season starting next epoch (§4.5). A planned season (§4.4) isn't named in an offer
-  before it begins: travels with its keys (§6.1); publisher signs a new offer when it begins. So a
-  planned season never takes the `base` a post-leak season needs.
-- A chain named by the held offer replaces a same-`base` chain a reader got with keys; that
-  chain's keys are dropped.
-- An epoch belongs to the chain with highest `base` not above it.
-- `pay_url`, `pass_url`, `report_url`: `https`, with a host, no user name or password; client
-  refuses other forms. Optional: a publisher selling by hand omits them, keeping `price`.
-- **Stopping a sale**: a newer offer without `pay_url`, `pass_url` and `price`. `t0` and
-  `period` stay, also after a stop: a re-sale is a later offer with the same `t0` and `period`
-  (and a new season if the old one ran out; a gap only leaves epochs keyless). A new `t0` or
-  `period` needs a new scope (other channel or set `id`).
+  before it begins: travels with its keys (§6.1); publisher signs a new offer when it begins.
+- A chain named by the held offer, and every predecessor linked from it via `prev_anchor`, is the
+  authoritative season lineage: a same-`base` or discarded planned chain not linked by `prev_anchor`
+  is dropped along with its keys.
+- An epoch belongs to the chain on the valid `prev_anchor` lineage with highest `seq` whose `base`
+  is not above it.
+- `pay_url`, `pass_url`, `report_url`: `https`, with a host, no user name or password, and no
+  `#fragment`; client refuses other forms. Optional: a publisher selling by hand omits them,
+  keeping `price`.
+- **Stopping a sale**: a newer offer without `pay_url`, `pass_url` and `price`. `t0` and `period`
+  stay, also after a stop: a re-sale is a later offer with the same `t0` and `period` (and a new
+  season if the old one ran out; a gap only leaves epochs keyless). A new `t0` or `period` needs a
+  new scope (other channel or set `id`).
 - **Client checks the target** of each before opening, polling or posting, as
   [`http-source.md`](http-source.md) §5 checks a source: global unicast address, for first URL and
-  every redirect, literal or resolved, through a proxy as there. Follows redirects only to `https`. Failing URL unused.
+  every redirect, literal or resolved, through a proxy as there. Follows redirects only to `https`.
+  Failing URL unused. (For `pay_url`, which is handed to the user's web browser, the client checks
+  the initial URL and host before launching the browser; subsequent browser redirects are outside
+  the client's control.)
 - Reader keeps the offer with highest `issued` per scope; tie → lower `body`, compared as a byte
   string.
 - An issuer omitted from a newer offer signs no more valid passes for the scope; its passes stop
-  counting there. A publisher dropping a seller first lets its passes run out, or signs
-  replacements.
+  counting immediately when the newer offer arrives (do not wait for the next epoch boundary:
+  neighbours holding a pass from a dropped issuer are disconnected at once). A publisher dropping a
+  seller first lets its passes run out, or signs replacements.
 
 **Where an offer travels**
 
@@ -214,9 +227,14 @@ Seasons not linked by keys: one season's key opens nothing of another.
 - **Season length.** RECOMMENDED ~30 days *(initial)*: 720 one-hour epochs for a channel, 30
   one-day for a set. Shorter limits a leak more, costs one more tip per season in a key answer
   (below).
-- Each season is a `SignedChain`, signed when the publisher starts it; any node sending a key of
-  the season sends its `SignedChain` along (§6.1).
-- **Tip** = key of the season's last used epoch:
+- Each season is a `SignedChain` with `seq` = predecessor's `seq` + 1 (1 for the first season) and
+  `prev_anchor` = predecessor's `anchor` (empty for `seq` = 1), signed when the publisher starts
+  it; any node sending a key of the season sends its `SignedChain` along (§6.1). Walking
+  `prev_anchor` backwards from the current offer's `chain` (or an already-verified season) binds
+  the full historical lineage so a discarded planned season at the same `base` cannot be served as
+  back catalogue. If a scope has > 256 seasons, earlier tips wait until their linking `SignedChain`
+  arrives across pages before being accepted.
+- **Tip** = key of the season's last used epoch (none if the next season starts at the same `base`):
 
 ```
 tip = K(min(base + length − 1, base of the next season − 1))
@@ -228,12 +246,13 @@ tip = K(min(base + length − 1, base of the next season − 1))
   tips of seasons before its last.
 - A node keeps its seasons' tips, with their `SignedChain`, while it follows the scope.
 - Tip verified like any key (§4.1), against its own season's anchor.
-- **A key belongs to one season.** It is its epoch's key only while no later season known to the
-  reader has `base` ≤ that epoch. A key of an earlier season at or above such a `base` counts only
-  as its own season's tip, its key of epoch `base − 1` (next season's `base`), computed from it. It counts for nothing else, and an answerer never gives it for its epoch.
-- **Keys compared by season, then epoch.** "Newer" for a key, for `have` (§6.1), for newest key
-  verified (§4.1) and for "a key that new" (§6.3) compares the pair (`base` of its season, epoch).
-  So a post-leak season key (§4.5) is newer than an old-season key of the same epoch.
+- **A key belongs to one season.** It is its epoch's key only while no later season (`seq` higher)
+  on the valid `prev_anchor` lineage has `base` ≤ that epoch. A key of an earlier season at or above such a `base` counts only
+  as its own season's tip (when `base` is above that earlier season's `base`), its key of epoch `base − 1` (next season's `base`), computed from it. It counts for nothing else, and an answerer never gives it for its epoch.
+- **Keys compared by season, then epoch.** "Newer" for a key, for `have`/`have_seq` (§6.1), for newest key
+  verified (§4.1) and for "a key that new" (§6.3) compares the pair (`seq` of its season, epoch).
+  So a post-leak season key (§4.5) is newer than an old-season key of the same epoch, even at the
+  same `base`.
 
 ### 4.3 Released epochs
 
@@ -285,7 +304,9 @@ season seed.
 When a scope key leaked or an online node was broken into, publisher starts a new season at the
 next epoch.
 
-1. Draws a new seed, makes a chain with `base` = current epoch + 1, signs the `SignedChain` and a
+1. Draws a new seed, makes a chain with `base` = current epoch + 1 (or the same `base` if a second
+   leak happens before that epoch begins), `seq` = previous `seq` + 1 and `prev_anchor` = previous
+   `anchor`, signs the `SignedChain` and a
    new offer naming it. If the offline side can't answer in time, the online node draws the seed itself, and the season after is made offline again (§4.4).
 2. Sends the new offer at once to its neighbours of the scope (§6.3). A node learning a newer
    offer forwards it at once to its neighbours of the scope, as with a key.
@@ -349,10 +370,14 @@ message SignedPass {
 - Viewer's client makes a new Ed25519 key per subscription. It MUST NOT be the node key
   ([`Protocol.md`](../Protocol.md) §6.1), and SHOULD NOT be another subscription's holder key.
 - **Holder key separates subscriptions.** A neighbour sees the connection node ID and this
-  scope's holder key, as does a node asking a pass holder for a key (§6.1). A node shows its pass
-  only to a node that showed a valid pass of the scope first (§6.1, §6.3), so a passless node
-  learns no joiner's or requester's holder key. It can't tell which other scopes the node pays for, and an
-  issuer can't tell which node watches.
+  scope's holder key, as does a node asking a pass holder for a key (§6.1). A joiner or requester
+  shows its own pass only to a node that showed a valid pass of the scope first (§6.1, §6.3), so a
+  passless node learns no joiner's holder key — **however**, because an answering pass holder shows
+  its own `SignedPass` (including `holder` and all its scopes) and `PassProof` first to any asker,
+  a passless crawler or seller enumerating public `LIVE`/`SUB` records can dial answering pass
+  holders and link their `holder` key to their node ID and IP address. Users needing unlinkability
+  between node ID/IP and subscription holder key MUST use an anonymous key ([`hops.md`](hops.md))
+  and fetch `pass_url` only through an anonymous HTTP proxy (below).
 - A multi-scope pass shows all its scopes to every node it's shown to; a client SHOULD tell the
   user before it first shows one. The offer names one scope, so a client can't know before the
   pass arrives; a user declining keeps the pass unused. Asked once per set of scopes: a pass
@@ -361,10 +386,12 @@ message SignedPass {
 - Renewal (§9.2) keeps the holder key. A client MAY make a new one per purchase.
 - A node MAY hold a pass under its anonymous key ([`hops.md`](hops.md) §1); holder key then shown
   under that key only, never the node key. Buying and polling `pass_url` (§9.1) aren't ed3k and
-  show an address to the seller, who can tie it to the holder key; a client MUST tell its user so
-  before buying for the anonymous key, once per holder key: §9.1 step 3 and §9.2 polls for that
-  key need no new warning. Offering it is local policy. The scope's `SUB` or `LIVE` record is
-  then an `ANON` record at its target ([`pubsub.md`](pubsub.md) §5, [`live.md`](live.md) §5.1).
+  show an address to the seller, who can tie it to the holder key; a node using its anonymous key
+  MUST NOT poll `pass_url` directly (only through the user's configured anonymous HTTP proxy,
+  [`http-source.md`](http-source.md) §3.2), and a client MUST tell its user so before buying for
+  the anonymous key, once per holder key: §9.1 step 3 and §9.2 polls for that key need no new
+  warning. Offering it is local policy. The scope's `SUB` or `LIVE` record is then an `ANON` record
+  at its target ([`pubsub.md`](pubsub.md) §5, [`live.md`](live.md) §5.1).
 - Client stores the private holder key like a password; whoever has it uses the pass.
 
 ### 5.2 Showing a pass
@@ -374,13 +401,13 @@ Shown on a connection with a holder-key proof:
 ```protobuf
 message PassProof {
   uint64 minute = 1;          // Unix time / 60, rounded down
-  bytes  sig = 2;             // 64 B
+  repeated Signature sigs = 2;  // Protocol.md §10.7; PassProof ≤ 1 KiB
 }
 ```
 
 ```
-sig = Ed25519 signature by holder over
-      "ed3k v1 paid proof" ‖ scope(16) ‖ sender's node ID(16) ‖ receiver's node ID(16) ‖ minute(8)
+sigs = signatures by holder (`Protocol.md` §10.7) over
+       "ed3k v1 paid proof" ‖ scope(16) ‖ sender's node ID(16) ‖ receiver's node ID(16) ‖ minute(8)
 ```
 
 - Both node IDs from the authenticated connection ([`Protocol.md`](../Protocol.md) §6.2). Proof
@@ -437,11 +464,20 @@ message ShareReport {
 }
 ```
 
-- **Seller checks every proof** against `holder`, `scope`, `sender`, `receiver`, `minute`, and
-  that all sightings' `minute`s lie within 80 min *(initial)* of each other: 1 h plus twice the
-  proof tolerance of §5.2. Failing report ignored. A proof needs the private holder key, so a
-  report can't name a holder key that didn't connect. It can be true yet innocent: a user with more
-  devices than `devices`, or changed node IDs. Seller decides.
+- **Seller checks** every `ShareReport` completely (ignoring any failing report):
+  1. `pass` is a valid, non-expired `PASS_VIEWER` pass covering `scope` (valid signature under
+     publisher or an active issuer, `scope ∈ scopes`, `role == PASS_VIEWER`);
+  2. `seen` holds at least `devices + 1` and at most 64 entries, and every `Sighting.sender` is
+     16 bytes and **distinct** across `seen` (no duplicated node IDs);
+  3. every sighting's `PassProof` verifies against `pass.holder`, `scope`, `Sighting.sender`,
+     `receiver` (16 B), and `minute` (`Protocol.md` §10.7 Ed25519 rules);
+  4. every sighting's `minute` falls within `pass`'s valid time window and the seller's freshness
+     window (e.g. last 24 h *(initial)*), and all sightings' `minute`s lie within 80 min
+     *(initial)* of each other (1 h plus twice §5.2's tolerance); deduplicate sightings across
+     reports so replayed proofs cannot trigger repeated penalties.
+  A proof needs the private holder key, so a report can't name a holder key that didn't connect.
+  It can still be true yet innocent: a user with more devices than `devices`, or changed node IDs.
+  Seller decides.
 - **Seller's options** aren't ed3k: not renew (§9.2), ask the buyer, or issue a new pass to a new
   holder key. A held pass stays valid until `until`.
 - A report gives the seller node IDs of the holder key, and via the purchase the payer. A
@@ -462,11 +498,12 @@ message KeyRequest {          // type 40
   bytes      scope = 1;       // 16 B
   SignedPass pass = 2;        // absent: asks for the offer, the released keys and the answerer's pass only
   PassProof  proof = 3;       // §5.2; with `pass`
-  uint64     have = 4;        // the newest epoch whose key I hold of the season that epoch belongs to (§4.2), plus 1; 0 = none
+  uint64     have = 4;        // the newest epoch whose key I hold of season `have_seq` (§4.2), plus 1; 0 = none
   bool       want_offer = 5;  // send the offer I hold
   uint64     tips_have = 6;   // base of the newest earlier season whose tip I hold, plus 1; 0 = none
   uint64     offer_issued = 7;  // `issued` of the offer I hold; 0 = none
   bytes      private_proof = 8; // 16 B; scope of a private channel only (below)
+  uint64     have_seq = 9;    // Chain.seq of the season `have` belongs to; 0 = none
 }
 
 enum KeyRefusal {
@@ -524,8 +561,9 @@ KeyAnswer.private_proof  = H("ed3k v1 paid private answer", k ‖ requester's no
 
 - **Any key holder answers**: publisher and every viewer that got the key. Relays never hold
   keys. No special role needed; publisher need not be online between epochs.
-- Answer = key of the newest epoch that the pass covers, not above the current epoch, ≥ `have`,
-  and held or computable, of that epoch's season (§4.2). In an epoch's last 10 %, at most 10 min
+- Answer = key of the newest epoch that the pass covers, not above the current epoch, whose
+  `(season.seq, epoch)` is newer than `(have_seq, have − 1)` (or any covered key when `have` = 0 or
+  `season.seq > have_seq`), and held or computable, of that epoch's season (§4.2). In an epoch's last 10 %, at most 10 min
   *(initial)*, the next epoch counts as current, so keys spread before needed.
 - Never more than the pass covers. A node holding only later keys of the season computes the
   covered one (§4.1).
@@ -545,13 +583,20 @@ KeyAnswer.private_proof  = H("ed3k v1 paid private answer", k ‖ requester's no
   epoch of a later season not above the current epoch (counting the last-10 % lead above; seasons: §4.2), or the
   tip is released (§4.3). Then asks with `tips_have` = that season's `base`, `have` = 0, at most
   once per day *(initial)* per scope.
-- `chains` holds the `SignedChain` of each season a key in the answer belongs to. Requester
-  verifies each key against its season's anchor; drops the answer if a chain or key fails.
+- `chains` holds the `SignedChain` of each season a key in the answer belongs to (each
+  `SignedChain` ≤ 1 KiB *(initial)*, at most 258 *(initial)* chains per `KeyAnswer`). Requester
+  checks `base <= epoch < base + length` before hashing and verifies each key against its season's
+  anchor; drops the answer if a chain or key fails. Any `KeyAnswer`, `LiveState` or `TopicState`
+  frame carrying secret epoch keys (`key`, `released`, `tips`) MUST be sent **uncompressed**
+  (`Protocol.md` §5.3).
 - **No pass** or failing one → `KEY_NO_PASS` with `released`, in `tips` the released tips (§4.3)
   of every ended season with `base` ≥ `tips_have`, their `chains`, and `offer` per next point. So
   a client with only a link learns the price and gets the released back catalogue.
 - `offer` included when `want_offer` set, and when held offer's `issued` > `offer_issued`.
-- Node answers ≤ 6 *(initial)* requests with a key per holder key per hour, `KEY_BUSY` above; also limits requests per connection as for any request.
+- Node answers ≤ 6 *(initial)* requests with a key per holder key per hour (`KEY_BUSY` above),
+  and rate-limits step-1 passless `KeyRequest`s to ≤ 6 *(initial)* per host per minute (`KEY_BUSY`
+  above) to prevent unauthenticated amplification; also limits requests per connection as for any
+  request.
 - No key answer over a connection whose peer it refused as source or neighbour for a bad answer.
 
 ### 6.3 Neighbours
@@ -598,9 +643,12 @@ TOPIC_PASS = 3;
   sends that record with `LIVE_LEFT` ([`live.md`](live.md) §2.2); it carries no epoch and seals
   nothing.
 - Joiner checks that pass (§5.2); absent/failing → closes exchange. Else sends own `pass` and
-  `pass_proof` in its first `LiveState` or `TopicState`, nothing else.
-- Peer checks joiner's pass. Invalid → `refusal = LIVE_PASS` or `TOPIC_PASS`, nothing else, close. Valid → next message is the first answer of the exchange's own document, `refusal` and
-  `peers` included; exchange continues as there.
+  `pass_proof` in its first `LiveState` or `TopicState` (plus its own `offer` if its `issued` is
+  newer than the peer's, so a newly added issuer's pass is accepted cleanly), and nothing else. The
+  peer closes the exchange if step 2 does not arrive within 10 s *(initial)*.
+- Peer checks joiner's pass (first adopting a valid newer `offer` if sent). Invalid → `refusal =
+  LIVE_PASS` or `TOPIC_PASS`, nothing else, close. Valid → next message is the first answer of the
+  exchange's own document, `refusal` and `peers` included; exchange continues as there.
 - So a node shows its pass only to one that showed a valid one first; joiner's is second. Both
   are scope passes covering the current epoch, or relay passes with `until` in the future.
 - **Keys pushed.** A node learning a newer key sends it at once in `LiveState.key` or
@@ -779,12 +827,13 @@ target = H("ed3k v1 paid topic", scope ‖ day(8))[0..16)       day = Unix time 
 | Opened | once the node holds a key that covers `epoch`: `data` opens with `k_head` to a `Head` whose `seq` is the one outside and whose `root` is 32 B |
 
 Failed check = content failure of [`pubsub.md`](pubsub.md) §2.2, except `expires`, `epoch` (time
-checks) and `Opened`. Failed `epoch`: drop item, no fault of neighbour. Failed `expires` or
-`Opened` (only the set key's signer can fail these): drop item, don't forward, keep its order
-number as one held, as for an expired head ([`pubsub.md`](pubsub.md) §4.1); no fault of the
-sending neighbour. A node MAY keep its previously held item until a newer one opened, and then
-gives that one out again. Node without a key for `epoch` yet forwards the item when other checks
-hold, and gets a key (§6) before opening. A relay forwards it unopened.
+checks) and `Opened`. Failed `epoch`: drop item, no fault of neighbour. Failed `expires` → drop
+item, don't forward, keep its order number as held. Failed `Opened` when the node holds a key that
+may belong to a superseded pre-leak season: do NOT permanently lock out its `seq` — drop without
+recording `seq` as permanently failed and retry once a newer `Offer` or season key arrives (keeping
+previously held version meanwhile); no fault of the sending neighbour. Node without a key for
+`epoch` yet forwards the item when other checks hold, and gets a key (§6) before opening. A relay
+forwards it unopened.
 
 A node holding a newer, opened item continues as [`hidden-set.md`](hidden-set.md) §3 *Reading*
 from step 3: downloads sealed manifest by opened `Head`'s `root`, opens with `k_data` of
@@ -831,11 +880,11 @@ back, so any client can buy from any seller.
   useless without the private key).
 - Other scopes of the pass are checked once followed (§9.3).
 - With an issuer-signed pass, `pass_url` MUST also send the offer of the scope bought (the `scope`
-  parameter), serialised `SignedOffer` in
-  header `Ed3k-Offer` (base64): else buyer can't check the issuer (§5.2). With a publisher-signed
-  pass it MAY. For a private channel or hidden set, this header, or step 1 of a key request to a
-  pass holder (§6.1, §6.2), with `private_proof` for a private channel, is how a buyer gets its
-  first offer.
+  parameter), serialised `SignedOffer` in header `Ed3k-Offer` (standard RFC 4648 base64, header
+  value at most 8 KiB, decoded ≤ 4 KiB `SignedOffer`): else buyer can't check the issuer (§5.2).
+  With a publisher-signed pass it MAY. For a private channel or hidden set, this header, or step 1
+  of a key request to a pass holder (§6.1, §6.2), with `private_proof` for a private channel, is
+  how a buyer gets its first offer.
 
 ### 9.2 Renewal
 
@@ -880,7 +929,7 @@ ed3k:pass?p=<SignedPass, base32>[&k=<private holder key, 32 B Ed25519 private ke
 | Taking access away | at pass end, on an epoch boundary; short passes make that soon (§9.2) |
 | A neighbour, or a node that asks a pass holder for a key | learns node ID and this scope's holder key, and that they belong together. Not other scopes paid for, unless the pass names several (§5.1). Joiner or requester shows its pass only to a node that showed a valid one first (§6.1, §6.3); an answering pass holder shows its own to every asker |
 | A storing node | as for an open channel, open set or hidden set. §8.4 daily target limits who sees a set's pass holders over time |
-| The seller | learns holder key and whatever it asked at payment. Not node ID, unless a neighbour reports the holder key as shared (§5.3) |
+| The seller | learns holder key and whatever it asked at payment. Also learns node ID and IP of any answering pass holder it dials directly after finding it in public `LIVE`/`SUB` records (§5.1, §6.1, §6.3), or if a neighbour reports the holder key as shared (§5.3) |
 | The publisher | must be online to start a new epoch with content: a broadcast, or a new set version |
 
 ---

@@ -31,8 +31,8 @@ ideas were looked at and left (section 4).
 | Keyword records the storing node cannot read | GNUnet | looked at, not taken now | 4.4 |
 | Routing with a random phase | GNUnet R5N | looked at, not taken now | 4.5 |
 | An estimate of the network's size | GNUnet | looked at, not taken now | 4.6 |
-| Names | GNUnet GNS | looked at, not taken now | 4.7 |
-| Messages for nodes that are offline | RetroShare | looked at, not taken now | 4.8 |
+| Names | GNUnet GNS | taken later in `name.md` | 4.7 |
+| Messages for nodes that are offline | RetroShare | taken later in `mail.md` (via Kad buckets) | 4.8 |
 | A network of friends, anonymous transfer, an economy of trust | both | not taken | 5 |
 
 ## 2. Taken over
@@ -202,7 +202,8 @@ zones, as in GNS, without the key blinding (§10 there).
 
 RetroShare passes mail from friend to friend and keeps it until the receiver appears.
 
-In ed3k a chat message needs a connection ([`chat.md`](../extensions/chat.md)).
+In ed3k a live chat message needs a connection ([`chat.md`](../extensions/chat.md)); offline
+delivery was taken later in [`mail.md`](../extensions/mail.md) via sealed Kad buckets.
 
 | Pro | Con |
 |---|---|

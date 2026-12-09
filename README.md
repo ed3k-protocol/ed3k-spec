@@ -21,11 +21,11 @@ ed3k keeps the eD2K/Kad model — hash-identified files, a Kademlia DHT, optiona
 - **Index nodes:** an "eD2K server" is just an ordinary node with the `INDEX` capability
 - **NAT traversal:** required, not an add-on: reachability tests, relays for signalling and UDP hole punching
 - **IPv4 and IPv6:** one overlay, both first-class
-- **eD2K coexistence:** optional; a file can carry its eD2K hash as an alias, so eMule peers serve the same download. ed3k sources travel seamlessly through eMule source exchange (XS), eD2K servers and eMule Kad: the ed3k port equals the eD2K TCP port and the eD2K user hash is derived from the ed3k node ID, so any eD2K source record already says the peer speaks ed3k and where to reach it. eD2K peers are contacted directly over ed3k where supported
+- **eD2K coexistence:** optional; a file can carry its eD2K hash as an alias, so eMule peers serve the same download. A dual-protocol client shares its eD2K TCP port number for ed3k UDP and derives its eD2K user hash from its ed3k node ID, so peers learning its user hash via eMule source exchange (XS), eD2K servers or eMule Kad can recognize it as an ed3k candidate and dial it over ed3k directly (§14)
 
 ## Extensions
 
-Optional features on top of the core, each announced by a capability bit or carried in records and links. Network extensions map other networks onto the BLAKE3 identity of a file.
+Features on top of the core (optional unless noted), each announced by a capability bit or carried in records and links. Network extensions map other networks onto the BLAKE3 identity of a file.
 
 | Extension | Description |
 |---|---|
@@ -33,6 +33,7 @@ Optional features on top of the core, each announced by a capability bit or carr
 | [`usenet`](./extensions/usenet.md) | Maps Usenet posts (NZB) to file sets, so articles from news servers fill the same download. |
 | [`usenet-post`](./extensions/usenet-post.md) | Posts shared files to Usenet, so they stay reachable while no ed3k node holding them is online. On hold: do not implement. |
 | [`hoster`](./extensions/hoster.md) | Publishes links at file hosters as sources of a file. |
+| [`proxy`](./extensions/proxy.md) | Paid proxying of file-hoster links over ed3k using credits. |
 | [`http-source`](./extensions/http-source.md) | Adds plain HTTP(S) URLs as download sources. |
 | [`alias`](./extensions/alias.md) | Links other names of a file (eD2K, BitTorrent, Usenet, …) to its BLAKE3 root in Kad. |
 | [`file-set`](./extensions/file-set.md) | Groups files into signed sets such as folders, albums or releases. |

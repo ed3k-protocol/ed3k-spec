@@ -98,8 +98,9 @@ Client holding manifest with `torrent` and info dictionary checks, before using 
 
 | Check | Rule |
 |---|---|
-| Infohash | every set infohash MUST match: info dictionary's SHA-1 = `btih` if `btih` set, SHA-256 = `btmh` if `btmh` set. Neither set → fails |
-| Size | `info_size` at most 32 MiB *(initial)* |
+| Info bytes | info dictionary length equals `torrent.info_size` (≤ 32 MiB *(initial)*) and `BLAKE3(info)` equals `torrent.info` |
+| Infohash | every set infohash MUST match and correspond to the info dictionary version: SHA-1 = `btih` (20 B, required for v1/hybrid, absent for v2-only), SHA-256 = `btmh` (32 B, required for v2/hybrid, absent for v1-only). Neither set → fails |
+| Structure | `piece length > 0`, every file length ≥ 0, no symlink (`'l'` in `attr`) |
 | Count | one member per non-padding dictionary file |
 | Hybrid | hybrid torrent: version 1 list, without padding files, names the file tree's files with same paths and lengths in same order |
 | Order, size, path | member *i* has the length and path of file *i* |
@@ -279,9 +280,11 @@ magnet:?xt=urn:btih:<infohash, 40 hex>[&xs=<url-encoded ed3k:file link of the ma
 - `bt` MAY occur twice, once with 40 and once with 64 hex digits: hybrid torrent, two
   infohashes, each checked on its own. Other length, non-hex character, or two values of one
   length → link invalid (`Protocol.md` §13.2).
-- **`xs`** in a magnet link carries the `ed3k:file` link; client finding it starts as §4.1
-  (BLAKE3 judges). `xs` with invalid `ed3k:file` link ignored; magnet then treated as one without ed3k
-  link (§4.2). BitTorrent clients without ed3k ignore the parameter.
+- **`xs`** in a magnet link carries the `ed3k:file` link; client finding it fetches the manifest,
+  checks §3, AND verifies that the manifest's `torrent.btih` equals the magnet link's
+  `xt=urn:btih:` infohash before starting as §4.1 (BLAKE3 judges). `xs` with invalid `ed3k:file`
+  link or mismatched infohash is ignored; magnet then treated as one without ed3k link (§4.2).
+  BitTorrent clients without ed3k ignore the parameter.
 - Client without this extension ignores `bt`.
 
 ---

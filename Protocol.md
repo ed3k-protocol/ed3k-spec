@@ -32,7 +32,7 @@ read as in RFC 2119.
   is given; a longer output is the extended output of the same `derive_key` call, so its first
   32 bytes are the 32-byte value. `H(ctx, data)[a..b)` is a byte slice.
 - `varint` is the protobuf base-128 varint.
-- Integer fields are `uint32` or `uint64`; both varint on the wire, type states the range a
+- Integer fields are `uint32`, `uint64` or `sint64`; all varint on the wire, type states the range a
   reader accepts. A field holding a random 64-bit value is `fixed64`
   ([`docs/wire-format-comparison.md`](docs/wire-format-comparison.md) section 2.4).
 - Numbers marked *(initial)* are tuning values, collected in Appendix A; may change w/o a wire
@@ -43,9 +43,12 @@ read as in RFC 2119.
   non-`optional` field that is absent reads as its default (0, empty), as in proto3, and MUST
   NOT be given a meaning differing from its default's.
 - **Canonical serialisation.** Where a document requires it: fields in ascending field number,
-  each once, repeated fields in order, every varint shortest, default-valued fields left out
-  except a present `optional` field (written even at its default: `epoch = 0` stays), no
-  unknown fields. Elsewhere not canonical; a reader MUST accept any valid encoding.
+  each once, repeated fields in order (repeated scalar numeric fields packed, the proto3 default),
+  every varint shortest, `bool` encoded as `0` or `1` only, `uint32` varints below 2³²,
+  default-valued non-`optional` fields left out (a present `optional` field is written even at its
+  default: `epoch = 0` stays), sub-messages serialised canonically (an absent sub-message omitted;
+  a present empty sub-message written as zero-length), no unknown fields. Elsewhere not canonical;
+  a reader MUST accept any valid encoding.
 - A fixed-layout `bytes` field of a length the layout does not allow makes its message malformed
   (`Error{MALFORMED}`; `REJECTED` for a record), unless its document names another outcome. A
   field that may be absent is not a wrong length when empty.
@@ -175,10 +178,11 @@ close it: [`docs/transport-bindings.md`](docs/transport-bindings.md).
 
 - QUIC version 1 (RFC 9000/9001/9002) with TLS 1.3. ALPN `ed3k/1`. No SNI.
 - **Key exchange X25519 only.** Initiator offers group X25519 alone, with its key share;
-  responder selects it. §4.4's sizes assume this one-datagram ClientHello. *(Informative:)*
-  OpenSSL ≥ 3.5 offers X25519MLKEM768 with a key share by default, making the ClientHello two
-  Initials: set the groups (`SSL_CTX_set1_groups_list(ctx, "X25519")`). A hybrid group is a
-  later upgrade ([`docs/hybrid-key-exchange.md`](docs/hybrid-key-exchange.md)).
+  responder selects it; every node MUST accept X25519. §4.4's sizes assume this one-datagram
+  ClientHello. *(Informative:)* OpenSSL ≥ 3.5 offers X25519MLKEM768 with a key share by default,
+  making the ClientHello two Initials: set the groups (`SSL_CTX_set1_groups_list(ctx, "X25519")`).
+  A hybrid group is a later upgrade ([`docs/hybrid-key-exchange.md`](docs/hybrid-key-exchange.md)
+  §5).
 - **Host ALPNs.** A node MAY also accept connections under other ALPNs on its port, for its own
   program's use (e.g. a client reaching its user's own node). Such a connection uses this binding
   (§4.1 to §4.5: datagrams keyed by the acceptor's `obf_id`, raw keys, `NO_KEY`, `WRONG_PEER`) but
@@ -190,12 +194,16 @@ close it: [`docs/transport-bindings.md`](docs/transport-bindings.md).
 - **Mutual authentication with raw public keys** (RFC 7250), Ed25519 only. No X.509: a
   certificate adds several hundred bytes per handshake and carries nothing the key does not.
   Both sides MUST send their key; handshake w/o client key is closed with `NO_KEY`. A server MAY
-  fail such a handshake inside TLS instead (`certificate_required`); client treats both alike. Same for a
-  non-Ed25519 key.
-- Initiator knows whom it dials; after the handshake it MUST compute the peer's node ID (§6.1)
-  and compare with the expected one; mismatch → close with `WRONG_PEER`. The expected ID's first
-  12 bytes key the datagrams (§4.3): a node differing there cannot unmask them; dialler sees a
-  timeout.
+  fail such a handshake inside TLS instead (`certificate_required`); client treats both alike. Same
+  for a non-Ed25519 key. Both sides MUST apply §10.7's strict Ed25519 public-key checks (32 bytes,
+  canonical encoding, on-curve, not of small order) to the peer's raw public key, failing the
+  handshake (`bad_certificate` or `NO_KEY`) if invalid.
+- Initiator knows whom it dials; it MUST compute the peer's node ID (§6.1) from the server's raw
+  key and compare with the expected one. On mismatch it SHOULD abort inside TLS (`bad_certificate`)
+  before sending its own key (avoiding exposing its identity key to an unexpected peer), or close
+  with `WRONG_PEER` once the handshake completes. Both sides treat an aborted handshake as a failed
+  dial. The expected ID's first 12 bytes key the datagrams (§4.3): a node differing there cannot
+  unmask them; dialler sees a timeout.
 - A side closes with `NO_KEY` or `WRONG_PEER` only after its last handshake flight is out: an
   application close in an Initial or Handshake packet loses its code (RFC 9000 §10.2.3).
 - An **exchange** (T4) is one bidirectional QUIC stream. Unidirectional streams unused.
@@ -276,7 +284,8 @@ salt(8) ‖ mask( magic(4) ‖ kp(1) ‖ pad(pad_len) ‖ body )
 | 2 | `FRAGMENT` | `msg_id(1) ‖ frag(1) ‖ piece`. `piece`: slice of the QUIC datagram a `HANDSHAKE` body would hold (§4.4). `frag`: `idx` in bits 7-4, pieces counted from 0, `total` in bits 3-0; sender uses 2 to 4 pieces, receiver accepts 2 to 15 |
 | 3 | `PROBE` | `nonce(8)`; for hole punching and reachability tests (§9). A `PROBE` with a body not 8 bytes is dropped |
 
-Receiver takes `kind` as given; it decides how much is masked (below). Dropped: a `DATA` datagram
+Receiver takes `kind` as given; it decides how much is masked (below). Dropped: any datagram
+shorter than `8 + 5 + pad_len` bytes; a `FRAGMENT` with fewer than 2 body bytes; a `DATA` datagram
 whose QUIC packet has a long header; a `HANDSHAKE` whose body starts with a short-header packet.
 
 **Key and mask.**
@@ -311,9 +320,11 @@ of 1 to 32 bytes configured on all its nodes.
 
 `HANDSHAKE`, `FRAGMENT`, `PROBE`: whole datagram after the salt is masked. `DATA`: only header,
 padding and first 64 bytes of the QUIC packet (all when shorter), covering the QUIC flags byte
-and connection ID; the rest is AEAD ciphertext already. Keeps bulk-path CPU cost at a few BLAKE3
-compressions per packet (key derivation, ~130 bytes of keystream). Enough because a `DATA`
-datagram holds one packet (above); a multi-packet datagram is a `HANDSHAKE`, masked whole.
+and connection ID; the rest is AEAD ciphertext already. A QUIC stateless reset sent in `DATA`
+SHOULD be ≤ 64 bytes so its trailing 16-byte reset token stays inside the masked prefix. Keeps
+bulk-path CPU cost at a few BLAKE3 compressions per packet (key derivation, ~130 bytes of
+keystream). Enough because a `DATA` datagram holds one packet (above); a multi-packet datagram is a
+`HANDSHAKE`, masked whole.
 
 **Overhead**: 13 bytes per datagram plus padding, ~1 % of a full data packet; `FRAGMENT` 2 more,
 15 plus padding.
@@ -333,12 +344,16 @@ datagram holds one packet (above); a multi-packet datagram is a `HANDSHAKE`, mas
   - Dropped: `FRAGMENT` with `total` below 2, or `idx` not below `total`. First arriving piece
     fixes `total`; a piece of that message with another `total` is dropped. Of two pieces with
     one `idx` the first counts.
-  - Messages kept per (source address and port, `msg_id`). Receiver keeps ≤ 4 *(initial)*
-    incomplete messages per source address and port, drops one after 3 s *(initial)*; when a
-    fifth starts, oldest dropped. A message whose pieces total more than 1,500 bytes
+  - Messages kept per (source address and port, `obf_id`, `dir`, `msg_id`), so simultaneous
+    outbound and inbound flows sharing an address and port do not collide. Receiver keeps ≤ 4
+    *(initial)* incomplete messages per source address and port, drops one after 3 s *(initial)*;
+    when a fifth starts, oldest dropped. A message whose pieces total more than 1,500 bytes
     *(initial)* is dropped. All incomplete messages together hold ≤ 4 MiB *(initial)* and
     number ≤ 65,536 *(initial)*; beyond either, oldest dropped. Also bounds messages of empty
     pieces.
+  - To resist active replay probes (notably in closed networks, §4.3), a receiver MAY keep a
+    short-lived cache (e.g. 60 s) of recently seen `salt` values on `HANDSHAKE` and `FRAGMENT`
+    datagrams and drop duplicates before handing them to QUIC.
   - Anyone knowing both addresses can fill the 4 places with forged pieces, so a sender whose
     handshake got no answer after 2 *(initial)* fragmented attempts sends the next unsplit.
     Attempts counted per connection and long-header packet type, never reset: 3rd flight of a
@@ -387,17 +402,19 @@ but real keystream instead of a repeating 32-byte pad, no pre-shared password. C
 Steps tried in order; a datagram failing one goes to the next. Each step unmasks only the first
 5 bytes and checks `magic`.
 
-1. Source address and port belong to a live connection or dial in progress → unmask with that
-   connection's key: `obf_id` and `dir` the peer uses towards this node (salt enters the key per
-   datagram). Two connections can share source address and port a while after both nodes
-   dialled at once (§4.6); different keys, each tried. On match, hand to that connection, unless
-   `kind` is `PROBE`: it falls through to step 2 whatever key unmasked it (kind byte is among the
-   5 unmasked bytes; free).
-2. Else unmask with own `obf_id` and `dir = 0x00`. On match, process as new flow or `PROBE`. A
-   `PROBE` is always keyed so, also from an address with a connection (hence step 1 passes it
-   on). A packet of an existing connection whose client side changed address lands here too;
-   QUIC's connection ID migrates it, within its family: one from an address of the other family
-   is dropped (§8.3).
+1. Source address and port belong to a live **outbound** connection or dial in progress (this node
+   is the QUIC client) → unmask with that peer's `(obf_id, dir = 0x01)` (salt enters the key per
+   datagram). If several outbound flows or dials share that source address and port, try each
+   distinct `(obf_id, dir = 0x01)` key; on match, unless `kind` is `PROBE` (which falls through to
+   step 2 whatever key unmasked it; kind byte is among the 5 unmasked bytes), hand the unmasked
+   QUIC packet to QUIC to demultiplex among those outbound flows by connection ID (DCID / client
+   SCID). Accepted (server-side) connections are never matched in step 1: all accepted connections
+   share own `(obf_id, dir = 0x00)` and are demultiplexed by QUIC in step 2.
+2. Else unmask with own `obf_id` and `dir = 0x00`. On match, handle `PROBE`, or hand the unmasked
+   QUIC packet to QUIC to route by connection ID to an existing accepted connection (including
+   multiple accepted flows from the same source address and port, host ALPN connections, §4.6
+   restarts, §9.5 punch restarts, or client migrations within the same family; a packet migrating
+   from the other family is dropped, §8.3) or start a new flow.
 3. Otherwise the datagram is not ed3k. Drop it, or hand it to another protocol sharing the socket
    (§14.1).
 
@@ -454,17 +471,19 @@ A node MUST limit the new connections it accepts from one peer.
   reach tests (§9.3), verifying a contact in each family (§6.3) and bootstrap (§10.3) need one
   per family.
 - When two nodes dial each other at once in one family, two connections complete. Both keep the
-  one whose client (its opener) has the lower node ID compared as bytes, open nothing new on the
-  other, and close it with `CLOSED` once no exchange is open on it and ≥ 5 s *(initial)* passed
-  since it lost: exchanges the peer opened on it before it knew can still be on their way.
+  one whose client (its opener) has the lower node ID compared as unsigned bytes, open nothing new
+  on the other, and close it with `CLOSED` once no exchange is open on it and ≥ 5 s *(initial)*
+  passed since it lost: exchanges the peer opened on it before it knew can still be on their way.
 - **Same opener twice.** A node that lost state (restart) dials again while the peer still holds
   the old connection: two of one family with one opener, which it MUST NOT open while it holds
-  one. Peer serves the new one once authenticated (QUIC handshake done, key proven, §4.1).
-  Nothing arrived on the old one in the 5 s *(initial)* after that (no exchange opened, no data on
-  one; PINGs and ACKs don't count) → old one closed, its exchanges void; else new one closed with
-  `CLOSED`. Only the side that accepted both applies this. An opener that finds itself holding two
-  (a dial race) closes neither and keeps using the old one; the peer decides. A slot held on a
-  closed old one is taken away with it; the queue entry stays (§12.5).
+  one. Peer serves the new one once authenticated (QUIC handshake done, key proven, §4.1) and
+  probes the old connection with a QUIC PING. If the old connection receives no ACK or other QUIC
+  packet within 5 s *(initial)* (the peer dropped state on restart), the old one is closed and its
+  exchanges void; otherwise the old connection is still live (including an idle relay or queued
+  file connection) and the new one is closed with `CLOSED`. Only the side that accepted both
+  applies this. An opener that finds itself holding two connections in one family (a §8.3 dial
+  race across addresses) closes the losing duplicate with `CLOSED` at once (§8.3). A slot held on
+  a closed old one is taken away with it; the queue entry stays (§12.5).
 
 A node that sent bad blocks is banned likewise, for other times, and so is its host address
 (§12.3).
@@ -560,6 +579,8 @@ Types 1–63 keep the tag at one byte; 64 and up take two.
 - A `len` above 1 MiB is an unparseable header: connection closed with `PROTOCOL` (§4.1,
   §5.1). Once the peer half-closed, a receiver also checks before reading a body that `len` fits
   the remaining bytes; failing frame → `Error{MALFORMED}` w/o reading its body, exchange closed.
+  A node receiving repeated `Error{MALFORMED}`-causing frames on one connection (more than 8
+  *(initial)* in 1 min) SHOULD close the connection with `PROTOCOL`.
 - A responder not knowing a request type answers `Error{UNSUPPORTED}` and closes that exchange
   only.
 - **Reset.** A side giving up an exchange w/o answer resets it: `RESET_STREAM` (sending part),
@@ -583,8 +604,10 @@ Profile:
   revision of this spec (`dict/ed3k-v1.dict`, trained on a corpus of real messages; not
   published yet, Appendix B). Until then every node announces `dict = 0`
 - each body compressed on its own; no context carried between messages
-- a receiver MUST stop and answer `Error{MALFORMED}` when output exceeds 1 MiB (an initiator
-  reading an answer resets the exchange instead, §5.2)
+- a receiver MUST decompress in a bounded streaming fashion (MUST NOT pre-allocate from a frame's
+  declared `Frame_Content_Size`, and MUST reject a frame declaring `Frame_Content_Size > 1 MiB`
+  before decompressing) and MUST stop and answer `Error{MALFORMED}` when output exceeds 1 MiB (an
+  initiator reading an answer resets the exchange instead, §5.2)
 
 A sender MUST write this profile. A receiver MUST still accept a frame with content size or
 checksum, and MUST check both when present; it answers `Error{MALFORMED}` to a body not exactly
@@ -868,9 +891,12 @@ x_public  = (1 + y) / (1 − y)  mod 2²⁵⁵−19          y = the Ed25519 pub
 ```
 
 (libsodium: `crypto_sign_ed25519_sk_to_curve25519`, `crypto_sign_ed25519_pk_to_curve25519`.)
-A node MUST refuse a public key whose y is 1 or −1 before converting it (y = 1 has no inverse,
-y = −1 gives x = 0), and MUST refuse an all-zero shared secret. One key for signatures and, after
-conversion, X25519 is established practice; each use's context strings keep results apart.
+Before converting an Ed25519 public key, a node MUST validate it under §10.7's strict Ed25519
+public-key rules (32 bytes, canonical `y < 2²⁵⁵ − 19` decoded little-endian with sign bit 255
+cleared, on the Edwards curve, not of small order) and MUST refuse `y = 1` or `y = −1` (`y = 1`
+has no inverse, `y = −1` gives `x = 0`); after key agreement it MUST refuse an all-zero X25519
+shared secret. One key for signatures and, after conversion, X25519 is established practice; each
+use's context strings keep results apart.
 
 ---
 
@@ -883,8 +909,10 @@ root = BLAKE3(file contents)          32 bytes, default (unkeyed) mode
 ```
 
 A file is identified by `root`. The size travels with it in every record but is not part of the
-identity: a size in a record or from a peer is a claim until a block has been verified under it
-(§12.3). The root is what the standard `b3sum` tool prints.
+identity: a size in a record or from a peer is a claim until the file's final block (block
+`n − 1`) has been verified under it (§12.3). A file of size 0 is valid only when `root` equals
+`BLAKE3("")` (`af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262`). The root is what
+the standard `b3sum` tool prints.
 
 ### 7.2 Verification
 
@@ -905,6 +933,12 @@ A downloader fetches block chaining values with `HashRequest` (§12.4), verifies
 root, then each received block on its own. A corrupt block is detected after 256 KiB, its sender
 known exactly. Hash data is 32 bytes per block, 0.012 % of the file. A file of at
 most one block needs no hash exchange.
+
+*(Informative:)* computing a block's non-root chaining value at its global chunk counter (`256 i`,
+§12.4) and parent chaining values (with and without the `ROOT` flag) requires BLAKE3's internal
+compression function. The Rust `blake3` crate exposes this via `hazmat`, whereas the official C
+library (`blake3.h`) exposes only the streaming hasher, so C/C++ implementations need their own
+compression/parent helper for the tree.
 
 Replaces both eD2K part hashes (MD4 over 9.28 MiB) and AICH (SHA-1 tree over 180 KiB blocks,
 trusted by majority vote since the eD2K hash does not commit to it). In ed3k the root commits to
@@ -949,13 +983,16 @@ A later revision turns the MUST above into a MAY, and field 4 is then left reser
 
 ### 8.1 One overlay
 
-One keyspace, one record store per node, one node ID per node. Addresses of both families live
-in the same routing table. A node with public addresses in both families holds two positions
-(§6.3) and bridges single-stack nodes.
+One keyspace, one record store per node, one node ID per node. Each family has its own buckets
+(§10.2) and closest set (§10.4), because a dual-stack node's IPv4 and IPv6 routing IDs derive from
+independent address hashes and sit at unrelated positions in the keyspace (§6.3). Dual-stack
+publishers store to both families' closest sets, dual-stack searchers query both families' closest
+sets, and index nodes store records across both families (§11), bridging single-stack IPv4 and IPv6
+nodes.
 
-**Alternative considered:** two separate overlays as in BitTorrent (BEP 32). Every table contact
-is then dialable, but dual-stack nodes maintain and publish twice and the IPv6 overlay starts
-small. Fully separate instances per family were rejected outright.
+**Alternative considered:** one combined closest set across both families (even at a 90/10 IPv4/IPv6
+population split, a combined `R = 4` search misses the minority family ~66 % of the time, isolating
+single-stack IPv6 publishers); fully separate instances per family were rejected outright.
 
 ### 8.2 The dual-stack contract
 
@@ -975,7 +1012,8 @@ small. Fully separate instances per family were rejected outright.
    `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.168.0.0/16`, `198.18.0.0/15`,
    `192.88.99.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `224.0.0.0/4` and `240.0.0.0/4`.
    For IPv6 the address MUST be inside `2000::/3`, and outside at least `2001::/32` (Teredo),
-   `2001:2::/48`, `2001:10::/28`, `2002::/16` (6to4), `2001:db8::/32` and `3fff::/20`.
+   `2001:2::/48`, `2001:10::/28`, `2001:20::/28` (ORCHIDv2), `2001:30::/28` (DRIP), `2002::/16`
+   (6to4), `2001:db8::/32` and `3fff::/20`.
    That leaves out everything else, incl. `::/128`, `::1`, `::/8`, `fe80::/10`, `fec0::/10`,
    `fc00::/7`, `::ffff:0:0/96`, `64:ff9b::/96`, `100::/64`, `5f00::/16` and `ff00::/8`. A
    library's "global unicast" test, e.g. Go's `IsGlobalUnicast`, is too loose: it accepts
@@ -989,8 +1027,13 @@ small. Fully separate instances per family were rejected outright.
    link-local and unique-local" in a document means this list. `100.64.0.0/10` is neither
    private nor global unicast. A private address is acceptable, as a contact and as an address
    to dial, only in a named network (`net_id` not empty, §4.3; §6.3), and for a peer found in
-   the local network ([`extensions/lan-discovery.md`](extensions/lan-discovery.md) §3). On the
-   public network it is never inserted into a routing table, stored in a record or handed out.
+   the local network ([`extensions/lan-discovery.md`](extensions/lan-discovery.md) §3). Because an
+   18-byte wire endpoint carries no interface scope (`sin6_scope_id`), `fe80::/10` link-local
+   addresses MUST NOT be advertised or accepted in wire endpoints (`Peer`, `Hello.ep6`,
+   `KadAnswer`, `Punch`) even in named networks; they are used only via local-network discovery
+   ([`extensions/lan-discovery.md`](extensions/lan-discovery.md)), where the receiving socket
+   supplies the scope. On the public network a private address is never inserted into a routing
+   table, stored in a record or handed out.
 
 ### 8.3 Dialling
 
@@ -1032,7 +1075,8 @@ socket and address family:
 | `symmetric` (3) | one address has the lead (below); no endpoint has it |
 | `unknown` (0) | else: too few reports, or reports naming different addresses |
 
-Rows tried top-down; first fit wins.
+Rows tried top-down; first fit wins. Once `open`, a node stays so until **Testing again** (below)
+ends it; the 60 min in the first row bound the evidence that makes it `open`.
 
 **Which reports count.** A dialling-in node can put anything in `observed`, from many node IDs.
 A report counts only if all hold:
@@ -1060,14 +1104,21 @@ the lead); only right after a local signal do 3 sites move it (**Address moved**
 the lead by the same rule, counting reports naming it whatever their port.
 
 **Address moved.** Only after an endpoint was adopted in the family, and only within 10 min
-*(initial)* after a local signal: a local address change, end of offline, or resume from sleep
-(§10.2 **Own network down**). When then the 3 *(initial)* newest counted reports, from 3
-sites, name one endpoint other than the one adopted last (also if none is adopted now), older
-reports naming other endpoints stop counting: the new endpoint has the lead at once. Tie at the
-third report: all reports of that time count as newest. Outside that window only the lead rule
-above decides, so a few sites can't move a node's endpoint at will. A change from the endpoint
-adopted last to another, also through a time without one, is an observed endpoint change (below,
-§10.2) and an own address change (§9.5 **Address change**, §10.4 **Own address changed**).
+*(initial)* after a local network signal in that family: a local interface address change, a
+link or network change, end of offline, resume from sleep (§10.2 **Own network down**), or a port
+mapping change. When then the 3 *(initial)* newest counted reports, from 3 sites and all arrived
+after that signal, name one endpoint (or, when the node is `symmetric` and ports vary, one
+address) other than the one adopted last (also if none is adopted now), older reports naming
+other endpoints or addresses stop counting: the new endpoint (or address) has the lead at once.
+Tie at the third report: all reports of that time count as newest. Outside that window only the
+lead rule above decides, so a few sites can't move a node's endpoint at will. A change from the
+endpoint adopted last to another, also through a time without one, is an observed endpoint change
+(below, §10.2) and an own address change (§9.5 **Address change**, §10.4 **Own address changed**).
+
+**Retention while quiet.** Once an endpoint (or address) is adopted in a family, a quiet node that
+opens no new outbound connections for 60 min keeps its last adopted endpoint and routing ID until
+another endpoint takes the lead, **Address moved** fires after a local signal, or the node goes
+offline (§10.2). A `ROUTER` still refreshes its view through §10.2 maintenance connections.
 
 While no endpoint has the lead, a node adopts its own socket's address and port where no NAT can
 be in front: if address acceptable (§8.2 (7)) and operator declared node open in that family
@@ -1104,9 +1155,11 @@ earlier exchange left open.
   endpoint change; asked of peers in different sites in turn, so no single peer decides.
 - No prober asked (`ok` not set, or no answer): retry with another peer after 30 s *(initial)*,
   doubling up to 60 min *(initial)*.
-- An `open` node whose tests had a prober asked (`ok = true`) and got no `PROBE` in two
-  *(initial)* such tests in a row is no longer `open`, unless unasked connections arrived since
-  the first of the two. It then classifies itself from address reports and takes relays (§9.4).
+- An `open` node whose test had a prober asked (`ok = true`) and got no `PROBE` (and no unasked
+  connection since) asks the second test after 5 min *(initial)* of a peer in another site, rather
+  than waiting 60 min. If that second test also has `ok = true` and gets no `PROBE` (with no
+  unasked connections since the first), it is no longer `open`; it then classifies itself from
+  address reports and takes relays (§9.4).
 - An `open` node MAY skip a due test while holding unasked-connection evidence < 60 min
   *(initial)* old. A test after an address change is never skipped.
 
@@ -1123,12 +1176,16 @@ message ReachTest {
 
 1. Asker sends `ReachTest{nonce}` to peer A on a connection the asker opened in the tested family.
    `nonce`: random, asker-chosen, to recognise the `PROBE`. Asker SHOULD NOT dial a routing-table
-   contact to ask it as A (its NAT may already map that host). A connection the asker already
-   opened MAY serve as A, also to a table contact; step 5 judges the `PROBE`'s source host.
-2. A picks a `ROUTER` contact B of its routing table in that family, not the asker, that A
-   believes has no connection with the asker; forwards to B on a new exchange with `target_id`,
-   `target_ep` and the asker's `nonce`. `target_ep` MUST be the asker's observed endpoint as A
-   sees it, never asker-supplied. A request arriving with `target_id` set is never re-forwarded.
+   contact to ask it as A (its NAT may already map that host). A node starting as `unknown` SHOULD
+   run its initial `ReachTest`s before taking relays (§9.4) or running broad lookups in that family,
+   so it does not pre-contact routers that A could pick as B. A connection the asker already opened
+   MAY serve as A, also to a table contact; step 5 judges the `PROBE`'s source host.
+2. A picks a `ROUTER` contact B of its routing table in that family, not the asker; forwards to B
+   on a new exchange with `target_id`, `target_ep` and the asker's `nonce`. `target_ep` MUST be the
+   asker's observed endpoint as A sees it, never asker-supplied. A request with only one of
+   `target_id` or `target_ep` set, or with invalid `target_id` (not 16 B) or `target_ep` (not 6 B
+   or 18 B) length, is `Error{MALFORMED}`. A request arriving with `target_id` set is never
+   re-forwarded.
 3. B sends one `PROBE` datagram (§4.3) with the nonce to `target_ep`, which MUST be an acceptable
    address (§8.2 (7), and (8) in a named network), and answers A `ReachTest{ok = true}`;
    `ok = false` if it does not probe; `Error{BUSY}` with `retry_after` at its limit.
@@ -1151,8 +1208,9 @@ and could send the `PROBE` itself. So a non-`open` node becomes `open` only on t
 of a peer in another site. An `open` node stays so by §9.2.
 
 A limits these to 1 per asker address per minute *(initial)*; further → `Error{BUSY}` with
-`retry_after`. B limits to 2 per `target_ep` address per minute *(initial)*, whichever A asks:
-an asker's second test may reach the same B.
+`retry_after`. B limits to 2 per `target_ep` host address (IPv4 /32, IPv6 /64) per minute
+*(initial)*, whichever A asks (an asker's second test may reach the same B), and 4 per forwarder A
+host address per minute *(initial)*; further → `Error{BUSY}` with `retry_after`.
 
 B cannot check `target_ep` is the asker's; a false A can name any acceptable address. Accepted:
 a `PROBE` is small, never answered (§4.4), and the limit above bounds what one A causes.
@@ -1179,16 +1237,19 @@ the relay keeps the slot without traffic, ≤ idle timeout (§4.1). Slot ends wi
 repeat its request, except to tell a change of `hop` ([`extensions/hops.md`](extensions/hops.md) §2.5). `Relay{reserve = false}` returns the slot, answered `Relay{ttl = 0}`.
 
 **One slot per leaf.** A leaf connected to the relay in each family (§4.6) MAY reserve on both.
-Relay keeps one slot per leaf node ID, held by both connections: `Reserve` on the second is
-answered like the first, without checking the limits below; neither connection is told of the
+Relay keeps one slot per leaf node ID, held by both connections: `Reserve` on the second still
+checks the per-host, per-site and per-block limits below for the second connection's address (if
+over a limit → `Error{BUSY}`), without taking a second leaf slot; neither connection is told of the
 other. Slot ends when the last holding connection closes or returns it. A forwarded `Punch`
 (§9.5) goes over the connection that reserved last and is still open, and over the other when
 that fails (exchange cannot be opened, or fails within the 5 s of §9.5 step 2). A timeout is not
 retried.
 
 **Listing.** The list says how an initiator reaches the relay, not which family the punch uses
-(`Punch` carries both endpoints). A relay is listed with its own endpoint in that family, so
-nodes prefer relays having both.
+(`Punch` carries both endpoints). A leaf MUST list a relay in `relays4` (resp. `relays6`) only
+after verifying `RELAY` and `nat = 1` on a direct connection to that relay in that family — never
+from an unverified `Hello.ep4` or `Hello.ep6` reported over the other family. A relay is listed
+with its verified endpoint in that family, so nodes prefer relays verified open in both.
 
 | The node is not open in | `relays4` | `relays6` |
 |---|---|---|
@@ -1221,9 +1282,10 @@ says.
 
 **Capacity.** Leaf: reservations at ≥ 2 relays; relay: many leaves. A `ROUTER` MUST be able to
 serve at least 1 leaf and SHOULD be able to serve at least 8 *(initial)* at once, one reservation
-per leaf node ID, and MAY serve more. It holds ≤ 2 *(initial)* reservations per host address and
-4 *(initial)* per site ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §1), so cheap
-keys from one network cannot take every slot; a further one from that network → `Error{BUSY}`.
+per leaf node ID, and MAY serve more. It holds ≤ 2 *(initial)* reservations per host address,
+≤ 4 *(initial)* per site and ≤ 6 *(initial)* per block (or half its slots if larger,
+[`extensions/ip-diversity.md`](extensions/ip-diversity.md) §1), so cheap keys from one network
+cannot take every slot; a further one from that network → `Error{BUSY}`.
 A node with the `INDEX` capability MAY use wider per-host and per-site limits, as for connections
 (§4.6): behind carrier-grade NAT many clients share one address; it SHOULD serve far more than 8
 leaves. Forward limits below are per leaf, not widened. When all slots taken, answers `Error{BUSY}` and
@@ -1278,13 +1340,15 @@ initiator I                        relay R                          target T
 
 1. I dials T's endpoints first, if any (§8.3). If no handshake completed 2 s *(initial)* after the
    first direct attempt, or at once if T has no endpoint I can dial, I opens an exchange to one of
-   T's relays and sends `Punch` with a random `nonce` of its own; direct attempts go on. If that
-   relay is unreachable, silent for 7 s *(initial)*, or answers anything but `Error{BUSY}` or a
-   `Punch` for T, I asks T's next relay in the same try. Such an answer: any other `Error`
-   (`NOT_FOUND`, `UNSUPPORTED`, `DENIED`, `MALFORMED`, unknown codes included), or a `Punch` whose
-   `peer_id` is not T's or that breaks a rule of this section. An endpoint at a non-acceptable
-   address (§8.2 (7), and (8) in a named network) breaks no rule: only left out; answer declines
-   if no endpoint is left. `Error{BUSY}` ends the try: may come from R or T (step 4).
+   T's relays and sends `Punch` with a fresh random `nonce` of its own (a new `nonce` per relay
+   queried); direct attempts go on. If that relay is unreachable, silent for 7 s *(initial)*,
+   answers `Error{BUSY}` (whose `retry_after` I scopes to `(R, T)` since I cannot tell whether R or
+   T emitted it), answers a declining `Punch` (**Class and family**), or answers anything else
+   invalid (`NOT_FOUND`, `UNSUPPORTED`, `DENIED`, `MALFORMED`, unknown codes, or a `Punch` whose
+   `peer_id` is not T's or breaks a rule of this section), I asks T's next listed relay in the same
+   try. An endpoint at a non-acceptable address (§8.2 (7), and (8) in a named network) breaks no
+   rule: only left out; answer declines if no endpoint is left. A try ends without a handshake only
+   once every listed relay has been tried (or skipped due to an active `(R, T)` `retry_after`).
 2. R forwards to T on a new exchange: `peer_id` → I's ID; endpoint of the family the `Punch`
    arrived on → I's observed endpoint as R sees it (as §9.3 for `target_ep`) if I's `Punch` holds
    one there (a family I left out stays declined; the other stays as I claimed); `seen` = family
@@ -1304,14 +1368,17 @@ initiator I                        relay R                          target T
    that family, also if T left it out. I dials T with a normal QUIC handshake; retransmitted
    Initials open I's mapping. I = QUIC client, T = server. A `PROBE` with I's `nonce` reaching I
    before the answer or ≤ 5 s *(initial)* after tells I the address T's packets leave from: if
-   acceptable, I dials it at once, beside the dials to `eps(T)`. One handshake per address; an
-   attempt already dialling an answer address restarts when the answer arrives, so its Initials
-   fall into T's 5 s of `PROBE`s. `PROBE` with a nonce I did not choose: ignored (§9.3). An
-   `Error` from T is returned to I unchanged, `retry_after` included.
-5. A try failed when no handshake with T completed 8 s *(initial)* after the relay's answer, or it
-   ended at `Error{BUSY}`, or no relay of T is left to ask. I tries up to 3 times *(initial)*,
-   preferring for the next try a relay the last try did not ask. Then T is marked unreachable for 30 min
-   *(initial)*; at once after a declining answer of T (**Class and family**).
+   acceptable, I dials at most 1 *(initial)* distinct `PROBE` source endpoint per address family
+   per punch (within [`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.5 dial limits),
+   beside the dials to `eps(T)`. One handshake per address; an attempt already dialling an answer
+   address restarts when the answer arrives only if no valid QUIC packet has arrived from T on that
+   dial yet, so its Initials fall into T's 5 s of `PROBE`s without killing a progressing handshake.
+   `PROBE` with a nonce I did not choose: ignored (§9.3). An `Error` from T is returned to I
+   unchanged, `retry_after` included.
+5. A try failed when no handshake with T completed 8 s *(initial)* after the relay's answer, or no
+   listed relay of T succeeded in step 1. I tries up to 3 times *(initial)*, preferring for the
+   next try a relay the last try did not ask. Then T is marked unreachable for 30 min *(initial)*;
+   at once if every listed relay of T returned a declining answer (**Class and family**).
    **Address change.** Every 30 min mark of this section on T ends early when I's own address
    changes: its local address or the endpoint it adopted (§9.2), in either family. The failure
    may have been I's network (a phone moving between networks); old marks would lock it out.
@@ -1330,10 +1397,11 @@ all punches; beyond that none to that host. Relay limits (§9.4) bound an honest
 `Punch` = sender's class in its own hop's family (the connection it sent the `Punch` to the relay
 on); relay forwards it unchanged; receiver learns that family from `seen` (steps 2 and 4). T
 declines a family by leaving its endpoint out of its answer; no endpoint = punch declined. A
-declining answer ends the try, also if T's `PROBE`s arrived, and I does not punch T again for
-30 min *(initial)* (step 5); an already completed handshake stands. An answer whose acceptable
-endpoints are all in families I cannot dial is no decline but leaves no family to try: ends the
-try the same way.
+declining answer causes I to try T's remaining listed relays in the same try (step 1), so one
+malicious relay cannot lock out T; once every listed relay declines (or fails), the try ends (also
+if T's `PROBE`s arrived) and I does not punch T again for 30 min *(initial)* (step 5); an already
+completed handshake stands. An answer whose acceptable endpoints are all in families I cannot dial
+is no decline but leaves no family to try through that relay: treated likewise.
 
 Pairs that cannot work (`symmetric` on both sides in a family both need) are not punched. I
 doesn't know T's class before T answers, and `nat` holds for one connection's family only, so the
@@ -1391,7 +1459,7 @@ keyspace, no conversion.
    leaves them uncomposed, and a second pass would compose them into other bytes.
 2. **Split.** Word = maximal run of code points of general categories L (letter), M (mark), N
    (number). Any other code point separates.
-3. **Scripts written without spaces.** In a word, a maximal run of *unspaced* code points is
+3. **Scripts written without spaces.** In a word (so only code points step 2 kept), a maximal run of *unspaced* code points is
    replaced by its overlapping pairs: run of n ≥ 2 → n − 1 two-character words; run of 1 → that
    character. Parts before and after the run are own words. Unspaced code points:
 
@@ -1403,11 +1471,13 @@ keyspace, no conversion.
    | Khmer | U+1780–17FF |
    | Myanmar | U+1000–109F, U+A9E0–A9FF, U+AA60–AA7F |
 
-   Pairs are of code points. In Thai, Lao, Khmer, Myanmar a vowel sign or tone mark is its own
-   code point, so a pair may begin or end with one. Tibetan needs no pair rule: syllables are
-   divided by a punctuation mark (U+0F0B), so step 2 already gives one word per syllable.
-4. **Extension.** If text after the last `.` of the normalised name is 1 to 8 code points, all
-   category L or N, it is the extension. Else none; likewise for a name without `.`.
+   Pairs are of code points. In Thai, Lao, Khmer, Myanmar a vowel sign, tone mark, or digit
+   (category `Nd` inside those ranges) is its own code point kept by step 2, so a pair may begin
+   or end with one. Tibetan needs no pair rule: syllables are divided by a punctuation mark
+   (U+0F0B), so step 2 already gives one word per syllable.
+4. **Extension.** If text after the last `.` of the normalised name (after the whole of step 1, Cf
+   removal included) is 1 to 8 code points, all category L or N, it is the extension. Else none;
+   likewise for a name without `.`.
 
 **Words** of a name = distinct results of steps 1 to 3. **Keywords** = words ≥ 2 bytes in UTF-8,
 minus the words steps 2 and 3 make of the extension (a word, the pairs of an unspaced run, or
@@ -1438,15 +1508,20 @@ refuses a record under any other target (§10.7). `Query` (§10.3) matches again
   the name has no longer one (`AC/DC`). A searcher SHOULD derive the target from a keyword of
   3 bytes or more when its search text has one.
 - A name whose words are all 1 byte long has no keyword; not findable by keyword search.
-- A publisher SHOULD publish a file under at most 40 *(initial)* keywords, taken in name order.
+- A publisher SHOULD publish a file under at most 40 *(initial)* keywords, taken in name order
+  after dropping 2-byte ones when longer ones exist (§10.8).
+- **Invalid UTF-8.** Wire messages carrying invalid UTF-8 strings are rejected (`Error{MALFORMED}`,
+  or `REJECTED` for a record, §10.7). For local file names or legacy eD2K names, invalid byte
+  sequences are replaced with `U+FFFD` (which separates in step 2) before step 1.
 
 ### 10.2 Routing table
 
 Buckets of K = 10 *(initial)* verified contacts, ordered by XOR distance between routing IDs.
 Bucket i (0..127) of a family holds the contacts whose routing ID shares exactly i leading bits
-with the own routing ID of that family (§9.2 **First lookups** before one is adopted); no
-splitting. "Bucket full" (K contacts), the dialled-in share (**Contacts that dialled in**
-below) and the per-bucket limits of
+with the own routing ID of that family (before one is adopted, or for a `symmetric` leaf that
+adopts none: the routing ID of the §9.2 **First lookups** observed endpoint once received, else
+`NodeID`); no splitting. "Bucket full" (K contacts), the dialled-in share (**Contacts that
+dialled in** below) and the per-bucket limits of
 [`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.1 refer to this layout.
 Entry = one (node ID, endpoint) pair; a dual-stack node gives two entries at two positions. A
 family's buckets are by distance to the node's own routing ID of that family (§6.3); when that routing ID
@@ -1454,10 +1529,10 @@ changes with an address change, the family's entries are re-bucketed under the n
 again oldest first (time of insertion) under the bucket, dialled-in and diversity limits; one
 that no longer fits is removed, its host group then under the identity churn rule
 ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.1). A node
-enters a family's table only if it set `ROUTER` and its `Hello` on a connection of that family
-says `nat = 1`. A contact learned otherwise, from a `KadAnswer`, waits for such a `Hello`. A
-contact whose `Hello` on a later connection of that family no longer has `ROUTER` set and
-`nat = 1` is removed from that family's table.
+enters a family's table only if it set `ROUTER` and its `Hello` on an **outbound** connection of
+that family says `nat = 1`. A contact learned otherwise, from a `KadAnswer` or a dial-in
+connection, waits for such an outbound `Hello`. A contact whose `Hello` on a later connection of
+that family no longer has `ROUTER` set and `nat = 1` is removed from that family's table.
 
 Contact dropped after two failed attempts in a row: failed connection attempt, or an answer
 counting as failed attempt (§10.3, §10.4). Counted per contact. Only a `KadAnswer` counting no
@@ -1468,12 +1543,14 @@ contact at once fail together; counted each, they emptied a small table within a
 An emptied table: [`extensions/bootstrap.md`](extensions/bootstrap.md) §4.1.
 
 **Maintenance.** A bucket no lookup touched for 60 min *(initial)* gets a lookup for a random ID
-in its range. A contact unverified for 60 min *(initial)* is reconnected and sent a `KadRequest`;
-failure counts toward the two above. Only a `KadAnswer` counting no failed attempt verifies a
-table contact again and restarts its 60 min; a completed connection alone does not, nor an
-`Error`. Both run in background, spread over the hour, so a quiet
-node neither keeps dead contacts nor bursts. Insertion obeys the per-bucket and per-table limits
-of [`extensions/ip-diversity.md`](extensions/ip-diversity.md), which hold for table contacts at
+in its range. A contact unverified for 60 min *(initial)* is reconnected outbound and sent a
+`KadRequest`; failure counts toward the two above. Only a `KadAnswer` counting no failed attempt,
+on a connection this node dialled, verifies a table contact again and restarts its 60 min; a
+completed connection alone does not, nor an `Error`, nor connections the contact dialled in. Both
+run in background: once due, each refresh runs after a random 0–60 min spread (staleness bounded
+to 60–120 min), so a quiet node neither keeps dead contacts nor bursts. Insertion obeys the
+per-bucket and per-table limits of
+[`extensions/ip-diversity.md`](extensions/ip-diversity.md), which hold for table contacts at
 all times: if they ever tighten, the node rechecks the table and removes what no longer fits
 (§2.1 there).
 
@@ -1504,12 +1581,16 @@ Without this a node whose uplink fails, or that wakes with a stale table, drops 
 within the hour and must bootstrap again ([`extensions/bootstrap.md`](extensions/bootstrap.md)),
 losing its oldest contacts, the ones an attacker can't replace quickly.
 
-**Contacts that dialled in.** A contact is *dialled-in* when the node first verified it on a connection the contact opened.
-At most half a bucket, 5 of K = 10 *(initial)*, may be dialled-in; a further one is not inserted.
-A dialled-in contact is inserted with the endpoint observed on its connection, address and port, not its `Hello`
-port (§5.5), as a source record is (§10.3). Mark stays while in the table, also after the node
-connected to it itself. Opening connections to a node is the cheapest way into its table;
-contacts found by own lookups are not chosen by the other side.
+**Contacts that dialled in.** A contact is *dialled-in* when the node first learned of it from a
+connection the contact opened. Before inserting it into a routing-table bucket, the node MUST open
+an outbound connection to its observed endpoint (address and port, not its `Hello` port, §5.5) and
+verify `ROUTER` and `nat = 1` in its `Hello`, proving the contact is genuinely reachable; if an
+inbound connection from that peer already exists, the node opens this one-off outbound verification
+check regardless of §4.6's one-connection preference (closing the duplicate once verified). At most
+half a bucket, 5 of K = 10 *(initial)*, may be dialled-in; a further one is not inserted. The
+*dialled-in* mark stays while in the table, also after the outbound verification. Opening
+connections to a node is the cheapest way into its table; contacts found by own lookups are not
+chosen by the other side.
 
 ### 10.3 The one request
 
@@ -1628,12 +1709,15 @@ Rules:
   address and node ID (§6.3); drops a contact not closer to the target than the answerer, and
   every contact after a family's 16th. Closer is judged, in `nodes4` and `nodes6` alike, against
   the answerer's routing ID in the connection's family (what the answerer judged by, above;
-  requester computes it from the answerer's address on that connection), never one in the other
-  family. An answer with a contact after the 16th counts as one failed attempt for the answerer (§10.2); a correct node
-  cannot produce one, also in a family not asked for. Contacts of a family not in `want`
-  (§8.2 (3)) are dropped; the answer is not failed for them. A not-closer contact is only dropped: a node whose address just changed can
-  return one honestly. Check precedes the filters of
-  [`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.2.
+  requester computes it from the answerer's address on that connection — except for a LAN peer
+  reached over a private address on the public network, where it uses the answerer's acceptable
+  `Hello.ep4` or `Hello.ep6` in that family if any,
+  [`extensions/bootstrap.md`](extensions/bootstrap.md) §1), never one in the other family. An
+  answer with a contact after the 16th counts as one failed attempt for the answerer (§10.2); a
+  correct node cannot produce one, also in a family not asked for. Contacts of a family not in
+  `want` (§8.2 (3)) are dropped; the answer is not failed for them. A not-closer contact is only
+  dropped: a node whose address just changed can return one honestly. Check precedes the filters
+  of [`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.2.
 - **Responsibility.** A node is responsible for a target when, in the family of the connection the request
   arrived on, it knows fewer than K verified contacts of that family closer to the target than its
   own routing ID of that family; other family not considered. Then it sets `responsible`,
@@ -1670,7 +1754,8 @@ Rules:
   order, up to their per-answer limits. A `KEYWORD` search uses every `Query` field; any other
   version-1 kind uses `offset` only, ignoring the rest, unless the kind's document says otherwise.
   No state kept between pages; in-between changes can be missed or seen twice; searcher merges by
-  publisher and file. An extension paging its own records states order and count per answer.
+  publisher and file (keeping the newer record: later `expires`, tie → lower `Signed.body`). An
+  extension paging its own records states order and count per answer.
   Pages asked of one node: local policy, unless the kind's document says otherwise.
 - **Every `ROUTER` stores every record kind of version 1**, extensions' included, whether or not it
   sets the extension's capability: a kind coming into use later needs no network upgrade. Each
@@ -1706,8 +1791,8 @@ Rules:
   a global name, held like `ALIAS`. Every `ROUTER` MUST store and return both, whether or not it
   sets `NAMES` ([`extensions/name.md`](extensions/name.md) §3.2, §4.2).
 - **`MAIL`**: messages for offline nodes, sealed, fixed size, under a target shared by many
-  recipients. Unsigned; storing node checks size only, keeps records in arrival order, all of
-  a target expiring together. Every `ROUTER` MUST store and return it
+  recipients. Unsigned; storing node checks size only, keeps records in arrival order, each
+  record expiring individually after 8 days *(initial)*. Every `ROUTER` MUST store and return it
   ([`extensions/mail.md`](extensions/mail.md) §4).
 - **`PROXY`**: nodes fetching a file hoster's links for others, under the hoster's host. A
   source record (`source`, bound to the connection as below) with a signed ad in `Store.proxy`,
@@ -1759,9 +1844,12 @@ Rules:
 - **Source records are bound to the connection.** Storing node takes the source's node ID from the
   authenticated connection, and the endpoint of the connection's family as observed (address and
   port), replacing what `source` says for that family; the `Hello` port (§5.5) never enters a
-  source record. `source` with non-empty `id` → `REJECTED`. Other family's endpoint is stored as
-  claimed (§8.2 (5)); its address MUST be acceptable (§8.2 (7), and (8) in a named network), else
-  `REJECTED`. `relays4` and `relays6`: at most 2 *(initial)* compact nodes each, at acceptable
+  source record. If the observed address is not acceptable (§8.2 (7), and (8) in a named network;
+  e.g. a LAN peer on the public network), or if `source` has non-empty `id` or malformed byte
+  lengths (`ep4` not 0 or 6 B, `ep6` not 0 or 18 B, `relays4` not n × 22 B, `relays6` not
+  n × 34 B), the record is answered `REJECTED` (per record, §0). Other family's endpoint is stored
+  as claimed (§8.2 (5)); its address MUST be acceptable (§8.2 (7), and (8) in a named network),
+  else `REJECTED`. `relays4` and `relays6`: at most 2 *(initial)* compact nodes each, at acceptable
   addresses, else `REJECTED`. So a node can publish only its own node ID, and source lists cannot
   be filled with invented peers; claimed endpoint and relays are addresses a searcher dials within
   the limits of [`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.5. A dial through a
@@ -1784,7 +1872,7 @@ Rules:
 - **Keyword and note records are signed** by their publisher (§10.7). Content is still a claim;
   the signature fixes who made it.
 - Lifetimes *(initial)*: `SOURCE`, `ANON` and `FRIEND` 5 h, `GATE` 1 h, `KEYWORD`, `NOTE`, `MEMBER`, `ALIAS` and `CLAIM` 7 days, `PROXY` 24 h, `SVC` 5 h, `LIVE` 10 min, `SUB` 60 min, `HEAD`, `HIDDEN`, `PART`
-  and `NAME` up to 7 days, `MAIL` 8 days after its target's first record at that node. Republish before expiry; how long before is local policy where the kind
+  and `NAME` up to 7 days, `MAIL` 8 days per record. Republish before expiry; how long before is local policy where the kind
   names no interval.
 - **7-day switch.** `KEYWORD`, `NOTE`, `MEMBER`, `ALIAS`, `CLAIM` carry no `Peer`: an address change leaves them valid. Storing nodes accept 7 days at once; publishers sign 24 h until 2026-12-20 00:00 UTC, 7 days from then (§16). 7 days is the default and the most: a publisher MAY sign any shorter `expires`, not under 24 h, where it deems its records lose storers before they end (churn near its targets); local policy, storing nodes take any `expires` within the bound (§10.7). A publisher MAY still sign 24 h for a target whose closest known nodes include one whose `Hello.agent` shows a version that refuses 7 days. Publisher SHOULD store such a record again only a few hours before its `expires` (2 h *(initial)*). No capability bit: storing nodes accept 7 days at once, only publishers wait for the date (§16).
 - A `Store` holds at most 256 *(initial)* records, all record fields together; every record after
@@ -1797,8 +1885,11 @@ Rules:
   2-byte word only if no longer one. Sends the others in `all`, and `all`, `none`, `ext`, `exts`
   and `codec` normalised as step 1 of §10.1; a storing node compares them as bytes with the name's
   words and extension, `codec` with `FileInfo.codec` normalised so. `ext` and `exts` are sent and
-  compared without the `.`; a file type is a list of extensions in `exts`. A record whose
-  `duration` or `bitrate` is 0 (unknown) fails a `min_duration` or `min_bitrate` above 0. A node
+  compared without the `.`; a file type is a list of extensions in `exts` (when `ext` is empty and
+  `exts` is non-empty, only files whose extension is in `exts` match — not extensionless files).
+  Numeric bounds `min_size`, `max_size` (0 = no limit), `min_sources`, `min_duration` and
+  `min_bitrate` are inclusive (`min <= value <= max`). A record whose `duration` or `bitrate` is 0
+  (unknown) fails a `min_duration` or `min_bitrate` above 0. A node
   not knowing a field ignores it (§16), so a searcher MAY drop a record not matching its `Query`. A word in `all` or `none` matches a name
   when it
   equals one of the name's words; no substring match. So a term = one word as steps 1–3 give it: a
@@ -1809,14 +1900,20 @@ Rules:
   target.
 - **Source records for many targets.** A `store` of kind `SOURCE` MAY name further targets in
   `also`. Each = store of the same record under that target: responsibility and limits checked
-  per target; `results` has one entry for the request's target, then one per `also` target. Target the node isn't responsible for → `FAR`; every `also` target after its
-  256th *(initial)* → `REJECTED`. `also` not n × 16 bytes makes a request of kind `SOURCE`
-  `Error{MALFORMED}`. Other `kind`: `also` ignored, gets no entries. `nodes4`/`nodes6` refer to the
-  request's target. Per-file fields (e.g. HTTP sources): request's target only. Publisher use: §10.4.
+  per target; `results` has one entry for the request's target, then one per `also` target (a
+  duplicate target in `also`, or one equal to the request's target, is processed and answered in
+  order like any other entry). Target the node isn't responsible for → `FAR`; every `also` target
+  after its 256th *(initial)* → `REJECTED`. `also` not n × 16 bytes makes a request of kind
+  `SOURCE` `Error{MALFORMED}`. Other `kind`: `also` ignored, gets no entries. `nodes4`/`nodes6`
+  refer to the request's target. Per-file fields (e.g. HTTP sources): request's target only. When
+  renewing an already-held `SOURCE` record (for `target` or an `also` target), omitting `http`,
+  `links` or `file_names` preserves any previously stored `http`, `links` or `file_names` on that
+  record rather than clearing them (publisher use: §10.4).
 - **Names with source records.** A publisher MAY name the file in `Store.file_names`: first the
-  request's target, then one per `also` target in order; missing or empty entry = no name. Each at
+  request's target, then one per `also` target in order; missing or empty entry = no name (when
+  renewing, an absent or empty entry leaves any already-stored name unchanged). Each at
   most 255 B of UTF-8; longer, or more entries than targets → `Error{MALFORMED}`. A storing node
-  keeps a name with the record of its target (a newer record replaces it) and returns it in
+  keeps a name with the record of its target (a newer non-empty name replaces it) and returns it in
   `KadAnswer.file_names`, one per entry of `sources`; shorter list reads empty for missing entries.
   A searcher shows these names as names others give the file, a claim like `FileInfo.name`.
 - `store` answered per record in `results`, ordered by `Store` field number, within a repeated
@@ -1824,29 +1921,44 @@ Rules:
   `source` (1), `files` (2), `note` (3), `head` (5), `members` (7), `sealed` (9), `anon` (10),
   `aliases` (11), `names` (13), `mail` (15). `http` (4), `links` (12), `file_names` (14), `proxy` (16) and `service` (17) belong to the `source` record, no
   entry; nor `signer` and `also` themselves. Shorter list reads `STORED` for missing
-  entries, like an absent list; extra entries ignored. `sites` shorter than the list it counts
-  reads 0 for missing entries. Record failing a check (§10.7) or not of `kind` →
-  `REJECTED`; `Store` with no record for `kind` → `Error{MALFORMED}`; record not newer than the
-  held one (§10.7) → `OLDER`. Keyword target contents, and what a publisher does when full: §10.8.
+  entries, like an absent list; extra entries ignored; an unknown `StoreResult` enum value reads as
+  `REJECTED`. `sites` shorter than the list it counts reads 0 for missing entries. Record failing a
+  check (§10.7) or not of `kind` → `REJECTED`; `Store` with no record for `kind` →
+  `Error{MALFORMED}`; record not newer than the held one (§10.7) → `OLDER`. Keyword target
+  contents, and what a publisher does when full: §10.8.
 
 ### 10.4 Lookup
 
-1. Seed candidate set with closest contacts from the routing table.
+A dual-stack node runs a separate closest set (`R`, `M`) **per address family** it supports: a
+dual-stack publisher stores to the `R` closest IPv4 nodes **and** the `R` closest IPv6 nodes, and a
+dual-stack searcher queries both families' closest sets and merges their answers (so single-stack
+IPv4 and IPv6 nodes are never isolated by an asymmetric population split, §8.1). Within each
+family:
+
+1. Seed candidate set with closest contacts of that family from the routing table.
 2. Query the α = 3 *(initial)* closest not-yet-queried candidates, carrying the operation in
    every request.
-3. Add returned contacts to candidates. A contact becomes verified when its connection
-   completes (§6.3).
-4. Stop when both hold:
-   - the R closest verified candidates have all answered and no still-queryable candidate is
-     closer to the target than the furthest of them. R = 4 for a search, 8 for a store
-     *(initial)*. These R nodes = **closest set**, whether or not they said `responsible`; a
-     store is judged over those that did, ignoring `BUSY` and `DECLINED` ones (§10.8). Every queried responsible
-     node performs the operation, so more nodes than the closest set hold a store; it's still judged
-     over the closest set;
-   - at least M nodes answered in this lookup. M = 5 for a search, 9 for a store *(initial)*.
-     Lookup without operation uses the search M.
+3. Add returned contacts to candidates (each into its family's candidate set). A contact becomes
+   verified when its connection completes (§6.3).
+4. Stop in a family when both hold:
+   - the R closest verified `ROUTER` candidates (whose `Hello` in that family has `ROUTER` set and
+     `nat = 1`, meeting any active network-upgrade requirement, §16) have all answered and no
+     still-queryable candidate of that family is closer to the target than the furthest of them.
+     R = 4 for a search, 8 for a store *(initial)*. These R nodes = that family's **closest set**
+     (non-`ROUTER` leaves, and for known version-1 kinds nodes answering not `responsible` despite
+     being within distance, do not take closest-set slots, though their returned contacts still
+     seed candidates); a store is judged over closest-set members that answered `responsible`,
+     ignoring `BUSY` and `DECLINED` ones (§10.8). Every queried responsible node performs the
+     operation, so more nodes than the closest set hold a store; it's still judged over the closest
+     set;
+   - at least M nodes answered in that family in this lookup. M = 5 for a search, 9 for a store
+     *(initial)*. Lookup without operation uses the search M.
 
-   R and M count distinct node IDs: a dual-stack node's two entries are one node.
+   R and M count distinct node IDs per family: a dual-stack contact verified in both families can
+   hold its IPv4 position in the IPv4 closest set and its IPv6 position in the IPv6 closest set.
+
+*(Informative:)* Because answerers return only contacts closer than themselves (§10.3), finding all
+R closest nodes relies on populated nearby routing-table buckets kept fresh by §10.2 maintenance.
 
 **Minimum walk.** While the first condition holds and the second not, requester queries the
 closest not-yet-queried candidate, one at a time, though further from the target than the
@@ -1866,17 +1978,20 @@ lookup with no candidate left to query ends with fewer than M answers.
   by bucket refresh (§10.2); right after bootstrap, with sparse tables, a lookup can miss some
   of the true closest nodes (seen in one of three own-ID lookups of a 24-node test).
 - **Declined stores.** A store lookup whose closest set has fewer than 4 *(initial)* `STORED`
-  for a record, `DECLINED` among the rest, MAY send that record to up to 4 *(initial)* more
-  responsible nodes next in distance, not yet asked. They don't join the closest set.
-  - **Further nodes** = candidates past the closest set's furthest member, closest first, never
-    queried in this lookup. Nodes the walk already asked past the set (α, minimum walk) stored the
-    record too, but count neither in the verdict nor as further nodes.
-  - One round: ≤ 4 asked once; one answering not `responsible` (or `FAR` for an `also` target)
-    is ignored, not replaced.
+  for a record, `DECLINED` among the rest, MAY ensure up to 4 *(initial)* more responsible nodes
+  next in distance store that record. They don't join the closest set.
+  - **Further nodes** = responsible nodes past the closest set's furthest member, closest first.
+    Responsible nodes the walk already asked past the set (α, minimum walk) that answered `STORED`
+    for the record count first toward the up to 4 further nodes (so K = 10 nodes at ranks 9–10 are
+    not skipped); only the remaining count (if any) is sent to unqueried candidates next in
+    distance.
+  - One round: at most 4 newly asked once; one answering not `responsible` (or `FAR` for an `also`
+    target) is ignored, not replaced.
   - Diversity limits of the closest set ([`extensions/ip-diversity.md`](extensions/ip-diversity.md)
     §2.3) count over the set plus further nodes.
   - A batch (below) uses the further nodes of the lookup whose closest set it went to: request
-    target = first target of the batch still short, the rest in `also`.
+    target = first target of the batch still short, the rest in `also`. A batched target still
+    having fewer than 4 `STORED` after this round gets its own lookup (step 4 below).
 
 Queried node not answering within 5 s *(initial)*, counted from the first packet sent to it: failed for
 this lookup, counts one failed attempt (§10.2). Node answering with an `Error`: failed for this
@@ -1889,20 +2004,27 @@ Which contacts become candidates, which are queried and which R nodes form the f
 restricted by [`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.2
 and §2.3. A lookup that can't reach R nodes within those limits ends with fewer.
 
-**Storing many source records.** A node sharing many files doesn't look up every root.
+**Storing many source records.** A node sharing many files doesn't look up every root (run per
+address family for a dual-stack node):
 
-1. Sorts its targets.
-2. Looks up the target whose deadline (below) comes first, store in the request as always.
-   Lookup ends with a closest set.
-3. To each node of that set sends one more request for the same target, with the following
-   targets in `also`: those whose distance to the target is smaller than the target's distance
-   to the set's furthest node, at most 256 *(initial)*, in sorted order; left out: a target
-   stored successfully less than 2 h *(initial)* ago, and one waiting for its own lookup
-   (step 4). Next batch starts after the last of them.
-4. Target that fewer than 4 *(initial)* nodes answered `STORED` gets its own lookup, unless the
-   others answered `REJECTED` or `OLDER` (any other node would too). `DECLINED` is not such an
-   answer: one node's policy. `BUSY` is transient: no reason for own lookup; target keeps its
-   deadline (below). Otherwise go on with next target.
+1. Keeps its targets in sorted order (ascending bytes). On startup, persisted store times keep
+   their deadlines; targets without persisted timestamps take initial deadlines spread across the
+   first 4 h *(initial)* so restart does not burst.
+2. Picks the due target whose deadline comes first (breaking ties in sorted order) and looks it up,
+   store in the request as always. Lookup ends with a closest set.
+3. To each node of that set sends one more request (`want = 0`) for the same primary target, with
+   following targets in sorted order (without wrapping past the end of the sorted list) in `also`:
+   those whose distance to the primary target is smaller than the primary target's distance to the
+   set's furthest node, at most 256 *(initial)*; left out: a target stored successfully less than
+   2 h *(initial)* ago, and one waiting for its own lookup (step 4). Entry 0 of `results` (the
+   already-stored primary target) is ignored; per §10.3, omitting `http`/`links`/`file_names[0]`
+   preserves what step 2 stored. The next batch picks the next due target by step 2 (not waiting
+   for targets skipped past).
+4. A batched target that fewer than 4 *(initial)* nodes answered `STORED` (including one with 0
+   counted answers) gets its own lookup, unless the others answered `REJECTED` or `OLDER` (any
+   other node would too). `DECLINED` is not such an answer: one node's policy (a target still short
+   after **Declined stores** gets its own lookup). `BUSY` is transient: no reason for own lookup
+   from a batch; target keeps its deadline (below). Otherwise go on with next due target.
 
 - **Deadline.** Each target is stored again at most 4 h *(initial)* after its last successful
   store, so every record is renewed before its 5 h end. Store succeeded when 4 nodes answered
@@ -1910,7 +2032,8 @@ and §2.3. A lookup that can't reach R nodes within those limits ends with fewer
   answer other than `BUSY` or `DECLINED`, or with `DECLINED` from ≥ 4 *(initial)*
   distinct nodes, further nodes (**Declined stores**) included; a target held back only by `BUSY`
   has not, nor one no node answered, nor one declined by fewer (tried again after 10 min
-  *(initial)*: the closest set may not have been complete). Lookups spread evenly over the 4 h: no burst. Batching
+  *(initial)*, never in an immediate tight loop: the closest set may not have been complete).
+  Lookups spread evenly over the 4 h: no burst. Batching
   is an optimisation: a target a batch stored has been stored; no deadline is passed to wait for
   a batch.
 - A new file is stored at once, out of turn; its deadline runs from that store.
@@ -2060,9 +2183,11 @@ the day: `HIDDEN` ([`extensions/hidden-set.md`](extensions/hidden-set.md) §3).
   *required* algorithm is present. Version 1 required set: Ed25519 alone; changes by network
   upgrade (§16).
 - Unknown-algorithm signatures: ignored by verifier, kept by a storing node.
-- A `Signed` MUST NOT exceed 1 KiB *(initial)*, counted over `body` and `sigs` as §0's
-  canonical serialisation writes them after decoding, without `key`. Unknown fields, long varints
-  don't count; re-encoding doesn't change the measure. Bounds what unknown signatures add.
+- A `Signed` MUST NOT exceed 1 KiB *(initial)* both as received on the wire (excluding `key`) and
+  as §0's canonical serialisation writes `body` and `sigs` after decoding (without `key`). Storing
+  nodes strip unknown fields of `Signed` and `Signature` (while keeping unknown-algorithm
+  `Signature` entries with `alg != 0` within the 1 KiB cap), bounding storage and what unknown
+  signatures add.
 - How a key of another algorithm ties to a node identity is **not defined** in version 1; the
   spec registering an algorithm must define it. Post-quantum signatures of today's sizes (2 KB
   and more) will need the reserved batch form.
@@ -2074,7 +2199,7 @@ the day: `HIDDEN` ([`extensions/hidden-set.md`](extensions/hidden-set.md) §3).
 | Form | `body` parses as a `Record`; else record `REJECTED`. `key` ignored | same, and `key` is an index into `keys`; else record dropped |
 | Signature | valid under the connection's key, or under `signer` | valid under `keys[key]` |
 | `expires` | later than now, and at most the kind's lifetime plus 1 h *(initial)* ahead | later than now minus 1 h *(initial)* |
-| Content | `file` for `KEYWORD`, `note` for `NOTE`, and no other of `Record` fields 1–3; extension fields (4 and up, §13.1) and unknown fields allowed and ignored for these kinds | same |
+| Content | `file` for `KEYWORD`, `note` for `NOTE`, and no other of `Record` fields 2–3; extension fields (4 and up, §13.1) and unknown fields allowed and ignored for these kinds | same |
 | Size | `file.name` 1 to 255 bytes UTF-8; `file.root` 32 bytes; `file.ed2k` empty or 16 bytes (§0); `file.artist`, `file.album`, `file.title` at most 128 bytes UTF-8 each, `file.codec` at most 32; `note.rating` 0 to 5, `note.text` at most 512 *(initial)* bytes UTF-8, `note.nick` at most 64 bytes UTF-8; `Signed` at most 1 KiB *(initial)* as measured above | same |
 | Keyword | one keyword of `file.name` (§10.1) gives the request's target at its `level` | one keyword of `file.name` gives the searched target |
 | Count | one record per publisher and file under a keyword; one note per publisher and target (note carries no root: bound to `root[0..16)`, the target) | duplicates by publisher and file, or publisher and target for a note, merged |
@@ -2088,8 +2213,13 @@ publishers a keyword file, a `MEMBER` set, an `ALIAS` root and a `CLAIM` zone ke
 whichever key signed it. A record replaces the held one only when newer: `HEAD`, `HIDDEN`,
 `PART`, `GATE` and `NAME` have their own order, stated in their documents; for every other
 signed kind the later `expires` is newer. Valid record not newer than the held one → `OLDER`,
-nothing changes. Also holds for a record a third party re-stores with `signer`: an older copy
-never replaces a newer one. `Error{MALFORMED}` is for a request that doesn't parse or breaks a
+nothing changes — **with one exception**: if a direct `Store` (no `Store.signer`) presents a valid
+record matching a held record previously stored via `Store.signer` (same publisher and equal
+`expires` or bytes), the storing node credits the direct connection's site to `sites`, updates the
+kept record's site to that direct connection's site (subject to per-site limits), and answers
+`STORED`, so a third party racing ahead with `Store.signer` cannot suppress a publisher's site
+count. Also holds for a record a third party re-stores with `signer`: an older copy never replaces
+a newer one. `Error{MALFORMED}` is for a request that doesn't parse or breaks a
 §10.3 rule (§5.6); a `Signed.body` that doesn't parse fails its record only. Searcher drops a
 failing record. No unsigned keyword or note records. Storing node deletes a record at
 `expires`.
@@ -2110,21 +2240,34 @@ nodes. Version 1 bounds that:
 
 - Keyword target holds at most 100,000 *(initial)* files: the **level size**. Several
   publishers' records for one file count once.
-- Per file at most 3 *(initial)* records kept, the freshest of different publishers. Freshness
-  = time the node last stored it, renewal included; `expires` (publisher-chosen) doesn't count.
-  Least fresh = stored longest ago; of two stored in the same second, the one with lower publisher key as bytes.
+- Per file at most 3 *(initial)* records kept, of different publishers and sites. Rather than
+  evicting by store-time freshness (which lets 3 frequently renewing sites displace all honest
+  records), the 3 kept slots are chosen by a node-local unpredictable site rank:
+  `H("ed3k v1 keep", secret ‖ target ‖ file root ‖ site)` (compared as unsigned bytes, lowest 3
+  win), using the node's private 32-byte `secret` of §10.3 (rotated every 24 h; same formula with
+  set/root/zone ID for `MEMBER`, `ALIAS` and `CLAIM`). Furthermore, a new site's record whose
+  remaining lifetime (`expires − now`) is shorter than `min(victim's remaining lifetime, kind
+  lifetime / 2)` MUST NOT evict an unexpired kept record, defeating short-`expires` erasure.
 - Site of a kept record = site ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §1)
   of the address of the `Store` that last stored it, renewal included. For a `Store` with
-  `signer`: the sending node's address, not publisher's.
+  `signer`: the sending node's address, not publisher's. A signed `Store` arriving over a
+  connection with no observed address (e.g. a [`extensions/hops.md`](extensions/hops.md) §3
+  session) counts under a single reserved "addressless" site shared by all addressless sessions
+  (contributing at most 1 site to `sites` and sharing one site's quota).
 - Valid record not `OLDER` (§10.7) takes a place by these rules, in order, answered `STORED`:
-  1. Record of an already-kept publisher replaces that publisher's record, whatever site. Kept
-     record then has this `Store`'s site.
-  2. Else a record from a site holding a place replaces that site's record (the least fresh,
-     should a renewal have left two of one site).
-  3. Record from another site is added while fewer than 3 kept; else replaces the least fresh.
+  1. Record of an already-kept publisher replaces that publisher's record, whatever site (unless a
+     shorter `expires` would fail `OLDER`). Kept record then has this `Store`'s site.
+  2. Else a record from a site holding a place replaces that site's record (the highest-ranked /
+     least-preferred one, should a renewal have left two of one site), provided its remaining
+     lifetime is not shorter than `min(existing remaining lifetime, kind lifetime / 2)`.
+  3. Record from another site is added while fewer than 3 kept; else replaces the kept record with
+     the worst (highest) `H("ed3k v1 keep", ...)` rank only if the new site ranks lower AND its
+     remaining lifetime is at least `min(victim's remaining lifetime, kind lifetime / 2)`. If not
+     kept in the 3 slots, its site is still counted toward `sites` (below, unless `Store.signer` is
+     set) and answered `STORED`.
 - `Store` with `signer` never replaces another publisher's record of another site: where rule 3
   would give it such a place → `REJECTED` (not `FULL`: target not full).
-- So each site holds one place; can't keep two by renewing often.
+- So each site holds one place; can't keep two or hijack all 3 slots by renewing often.
 - File target keeps at most 64 *(initial)* notes; note of a further publisher → `FULL`, held one
   renewed. At most 4 *(initial)* of them come from one publisher host address and 8 *(initial)* from one
   publisher site ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §1); a further one
@@ -2135,7 +2278,9 @@ nodes. Version 1 bounds that:
   2,000 *(initial)* from one publisher site
   ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §1). Record for a further file of
   that key or site → `REJECTED`. A file counts for a key and a site while a kept record of it
-  has that publisher and site. Record keeping its file under the same publisher and site, or
+  has that publisher and site, and for at least `kind lifetime / 2` (12 h *(initial)* for 24 h
+  kinds) from its store time even if it expires earlier (so short-`expires` records cannot recycle
+  quota). Record keeping its file under the same publisher and site, or
   same site by rule 2, adds no file to that site; rule 2 adds one to the new publisher key; rule
   1 from another site adds one to that site. So a renewal by rule 1 from a site at its limit,
   holding no record of that file, is `REJECTED`; the kept record stays as it was, with its site,
@@ -2143,15 +2288,18 @@ nodes. Version 1 bounds that:
 - `DECLINED` = own policy (§10.3): not `FULL`, no `spill`, takes no place, counts for no limit.
 - `FULL` = target has no room. Record over a per-address or per-publisher limit → `REJECTED`:
   says nothing about the target, doesn't set `spill`, no reason for own lookup for the target
-  (§10.4).
+  (§10.4). Per-address and per-publisher-key limits are checked after `OLDER` and before target
+  limits (`FULL`), and a renewal from a host or site holding no record of that publisher counts as
+  new there ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.4).
 - While a target is full, a record for a file already held is renewed (`STORED`); one for a new
   file refused (`FULL`).
 - `BUSY` = node as a whole out of room, or sender over its request rate (§10.3). Says nothing
   about the target.
 - `load` and `spill` MUST be set, as §10.3 defines, in every answer of a responsible node to a
   request of kind `KEYWORD`, store answers and contacts-only answers included. Other kinds:
-  `load` is 0; `spill` set when the node answered `FULL` for that target within the kind's last
-  record lifetime. `sites` MAY be left at 0 for `KEYWORD` in version 1; for `MEMBER`, `ALIAS`
+  `load` is 0; `spill` set when the node answered `FULL` for that target strictly less than the
+  kind's last record lifetime ago (`now − last_full < lifetime`). `sites` MAY be left at 0 for
+  `KEYWORD` in version 1; for `MEMBER`, `ALIAS`
   and `CLAIM` it carries the count the answer is ordered by
   ([`extensions/file-set.md`](extensions/file-set.md) §6,
   [`extensions/alias.md`](extensions/alias.md) §3, [`extensions/name.md`](extensions/name.md)
@@ -2317,6 +2465,7 @@ message FileRequest {
   // field 9 belongs to the optional credit extension (§13.1)
   // field 10 belongs to the optional rooms extension (§13.1)
   // field 11 belongs to the optional hoster proxy extension (§13.1)
+  bool   done = 12;           // I no longer want this file from you: release slot w/o hold and drop queue entry (§12.5)
 }
 
 message FileStatus {
@@ -2354,15 +2503,23 @@ message SlotOffer {
 - Later `FileStatus` messages carry only changed fields: `have`, `rank`, `recheck` are
   `optional`, absent = unchanged (§0); `size`, `name`, `ed2k` sent once. When sent: limited by
   §12.5. Same for `have` in a later `FileRequest`.
-- Downloader sends a new `FileRequest` to update `have` or re-ask for sources. A later
+- Downloader sends a new `FileRequest` to update `have`, re-ask for sources, or signal completion
+  or cancellation (`done = true`, §12.5). A later
   `FileRequest` is answered only when its `want_sources` is above 0 (with a `FileStatus`
   carrying `sources` alone, at most once per 10 min *(initial)*), or when it asks for a set's
   member bitmap ([`extensions/file-set.md`](extensions/file-set.md) §4.1); any other isn't.
-- Either side ends by closing the exchange. No cancel message.
+- Either side ends by closing the exchange. No separate cancel message; a downloader that no longer
+  wants the file from this uploader SHOULD send `FileRequest{done = true}` before closing so the
+  uploader releases its slot and queue entry immediately (§12.5).
 - An `Error` on a file stream ends it: its sender closes the stream. Exceptions: `NOT_FOUND`
-  and `BUSY` in answer to a `HashRequest` (§12.4).
+  and `BUSY` in answer to a `HashRequest` (§12.4). While a `HashRequest` is unanswered on the
+  stream, an uploader closing the stream with a file-level error MUST answer the pending
+  `HashRequest` first or close with `DENIED`/`MALFORMED` (never bare `NOT_FOUND`/`BUSY`), so the
+  downloader does not confuse a stream-closing error with a non-closing hash error.
 - Sources in `FileStatus` MUST be peers uploader itself had a verified connection with for this
-  file in the last hour *(initial)*.
+  file in the last hour *(initial)*. Each `Peer` carries that source's observed endpoint in its
+  connection's family plus any acceptable claimed other-family endpoint and relays (§8.2 (7)/(8),
+  ≤ 2 relays per family); downloader validates `FileStatus.sources` with §10.3's `sources` checks.
 
 These two messages replace `OP_HELLO`'s file fields, `OP_REQUESTFILENAME`, `OP_SETREQFILEID`,
 `OP_FILESTATUS`, the three multipacket variants and their two answers, `OP_STARTUPLOADREQ`,
@@ -2405,8 +2562,11 @@ uploader answers `Error{DENIED}`, closes the file stream. Queue entry kept 30 mi
   `Block` after that `FileStatus` is a protocol fault (§12.3). With `recheck` above 0 the
   downloader doesn't answer, and the stream closes (§12.5). With `recheck` = 0 downloader
   answers with an empty `FileRequest`, and uploader ignores every `BlockRequest` until it
-  arrives: one that crossed the `FileStatus` is neither served nor an offence. With a new slot
-  ranges are counted from zero.
+  arrives: one that crossed the `FileStatus` is neither served nor an offence. To avoid an
+  already in-flight `FileRequest` (or 30-min `ping` reply) prematurely clearing that barrier, the
+  uploader MUST keep ignoring crossing `BlockRequest`s until it receives a `FileRequest` sent after
+  the `FileStatus` was acknowledged (or while any packet containing that `FileStatus` has not yet been
+  acknowledged at the transport layer). With a new slot ranges are counted from zero.
 
 ### 12.3 `Block`
 
@@ -2459,7 +2619,8 @@ Codecs and alternatives compared in
 [`docs/compression-comparison.md`](docs/compression-comparison.md) §5.
 
 **A protocol fault** is a `Block` downloader refuses without a hash: wrong length,
-undecodable bytes, an `offset` not asked for. Downloader reads no further, closes the stream,
+undecodable bytes, an `offset` not asked for, or compressed bytes answering a `BlockRequest` with
+`raw = true`. Downloader reads no further, closes the stream,
 doesn't use the node as a source of that file for 4 h *(initial)*. No `BadBlock`; fault counts
 towards no ban. Only a block of the right form whose hash fails is a **bad
 block**.
@@ -2485,16 +2646,23 @@ a bad one's sender is known exactly. Downloader discards it and asks another sou
   address behind NAT; it exists so a new key from that address gains nothing for that hour.
 - A block counts only when the chaining value it was checked against was itself verified under
   the root (§12.4). Then the fault is the block's, and its sender certain.
-- Verified values can still belong to a false size: a shorter file's tree is part of the true
-  one. So a bad block counts against its sender only once one block of the file passed under
-  that size. Before that downloader drops size and values, counts nothing, sends no `BadBlock`, uses neither the
-  block's sender nor the sources of hash values under that size as sources of that file
-  for 4 h *(initial)*.
+- Verified values can still belong to a false size: under BLAKE3, verifying an interior block
+  does not prove file size (last-block trailing length and right-subtree boundaries can differ
+  while left-subtree blocks verify legitimately). So a `size` is proven — and a bad block counts
+  against its sender — ONLY once the file's **final block (`n − 1`)** has been verified at its
+  exact chunk counter `256(n − 1)` and exact trailing length `size − 256 KiB × (n − 1)` (using the
+  `ROOT` flag directly when `n = 1`). Before `size` is proven, if a block (including block `n − 1`)
+  fails verification, downloader drops the tentative size and hash values, counts nothing, sends no
+  `BadBlock`, uses neither the block's sender nor the sources of hash values under that size as
+  sources of that file for 4 h *(initial)*, and retries with another size (preferring the link or
+  record size if not yet tried, else another remaining source's `FileStatus.size`), fetching fresh
+  hashes from non-excluded sources.
 - Counts and bans are kept across restarts, counted per node ID, and local: nothing reported to
   other nodes.
-- Non-node sources follow their extension's rules (§13.1). eD2K sources follow §14.4: a block of
-  eD2K data failing under the BLAKE3 tree marks the (`root`, `ed2k`) pair false and counts
-  against no peer.
+- Non-node sources follow their extension's rules (§13.1). eD2K sources follow §14.4: a single
+  corrupt eD2K block failing BLAKE3 does not mark the (`root`, `ed2k`) pair false; the pair is
+  marked false only when a full eD2K part passes one hash while failing the other (§14.4), and
+  counts against no peer.
 
 **Telling the sender.** Downloader tells sender once per bad block, on the file stream, before closing stream or
 connection. If the block leads to a ban, `BadBlock` is sent, then the ban closes the
@@ -2571,8 +2739,11 @@ created. `HashRequest` → `Error{MALFORMED}` when `count` is 0, `first + count`
   one is unanswered → `Error{BUSY}` (doesn't close the stream); a downloader whose request timed
   out sends no further `HashRequest` on that stream.
 - Uploader answers at most 2 n values per node ID and file within 24 h *(initial)*, all streams
-  together; `Error{BUSY}` beyond. A new stream doesn't renew the count. Values not held (as a
-  partial source may not) → `Error{NOT_FOUND}`. Neither closes the stream.
+  together; `Error{BUSY}` beyond. A new stream doesn't renew the count. Uploader MUST also enforce
+  per-host (64,000 *(initial)* values/min per IPv4 /32 or IPv6 /64), per-site (256,000 *(initial)*
+  values/min per /24 or /48), and a local global cap on hash values served across all node IDs and
+  files (`Error{BUSY}` beyond; private addresses in named networks exempt as in §4.6). Values not
+  held (as a partial source may not) → `Error{NOT_FOUND}`. Neither closes the stream.
 - A `HashAnswer` whose `cvs` or `proof` length differs from what the request calls for, or not
   leading to the root: discarded; downloader closes the stream, doesn't use the node as a
   source of that file for 4 h *(initial)*. Not a bad block; counts towards no ban.
@@ -2583,7 +2754,11 @@ An uploader's queue can hold thousands of downloaders; a connection and update s
 would cost far more than eMule's reask, so uploader sets how each waits.
 
 **One entry per downloader.** One queue entry per node ID, for one file, across all of the
-downloader's downloads. A downloader has at most one file stream open to an uploader; several
+downloader's downloads. An uploader MUST also bound total queue entries per host address (at most
+16 *(initial)* per IPv4 /32 or IPv6 /64) and per site (at most 64 *(initial)* per /24 or /48,
+[`extensions/ip-diversity.md`](extensions/ip-diversity.md) §1; private addresses in named networks
+exempt as in §4.6), answering `Error{BUSY}` beyond. A downloader has at most one file stream open
+to an uploader; several
 files wanted from one uploader are asked for in turn, within that one entry. A file stream for another file replaces the request,
 keeping the position, or the slot if granted ("Several files in one turn" below). Uploader
 closes the old stream only after answering the new one's first `FileRequest` with a
@@ -2613,10 +2788,11 @@ A value from 1 to 1,799 reads as 1,800, above 14,400 as 14,400.
 - Uploader chooses the value per downloader, shorter near the queue front. How many downloaders
   it keeps connected is local policy.
 - **The uploader closes the stream** after a `FileStatus` with `recheck` above 0, and the
-  connection if unused otherwise. Uploader selling priority first waits up to 30 s *(initial)* for
-  the receipt of a bidding entry
-  ([`extensions/credit.md`](extensions/credit.md) §4.1). A downloader cannot stay connected
-  against uploader's choice.
+  connection if unused otherwise. Exceptions: (a) an uploader selling priority first waits up to
+  30 s *(initial)* for the receipt of a bidding entry ([`extensions/credit.md`](extensions/credit.md)
+  §4.1); (b) if the downloader pipelined a `HashRequest` with its `FileRequest`, the uploader MAY
+  keep the stream open long enough to answer that one `HashRequest` (at most 30 s *(initial)*)
+  before closing. A downloader cannot stay connected against uploader's choice.
 - Downloader comes back by opening a new file stream; `brief` keeps the answer small.
 - It MAY come back earlier to report changed endpoints or relays (what uploader dials by,
   below), or ask for another file (keeps position, as in eMule); these reasons and a changed
@@ -2695,9 +2871,12 @@ kept 30 min *(initial)* for downloader to come back, then removed.
 - A slot outlives its stream only by a hold: when downloader closes or resets the stream
   holding its slot, or uploader answers the `FileRequest` on a `SlotOffer` exchange with
   `NOT_FOUND`, uploader holds the slot 30 s *(initial)* for a new file stream, then takes it
-  away. A hold isn't restarted while it runs, and the no-outstanding-range rule doesn't apply
-  during it; the turn's bytes and time go on counting. A slot whose connection is lost is taken
-  away at once.
+  away. The hold does NOT run (and the queue entry is removed immediately, sending no later
+  `SlotOffer`) if the downloader sent `FileRequest{done = true}` (or if its last `FileRequest.have`
+  already shows the complete file) and no switch occurred; uploaders predating `done` ignore field
+  12 and fall back to the `have` check and 30 s hold. A hold isn't restarted while it runs, and the no-outstanding-range rule doesn't
+  apply during it; the turn's bytes and time go on counting. A slot whose connection is lost is
+  taken away at once.
 - A downloader losing its slot stays queued. New position is local policy; the `FileStatus`
   taking the slot carries it as `rank` ≥ 1. Where none was chosen (e.g. slot taken for no
   outstanding range), `rank` = last one above 0 downloader was given, else 1.
@@ -2840,9 +3019,12 @@ characters). Holds for every link here and in the extensions.
   names are case-sensitive: `ed3k:File` is a kind and `B3` a parameter nobody knows.
 
 - Parameters in any order. Value is UTF-8, percent-encoded per RFC 3986; `+` is a plus sign, not
-  a space. Reader ignores unknown parameters. Writer writes `ep` as the template shows, with `[`,
+  a space. Invalid percent-escapes, non-UTF-8 decoded values, or a URI `#fragment` make the link
+  invalid. Reader ignores unknown parameters. Writer writes `ep` as the template shows, with `[`,
   `]` and `:` as is; reader also accepts them percent-encoded.
-- `dn` may be absent; a link without it is valid.
+- `dn` may be absent; a link without it is valid. Before using `dn` as a local file name, a client
+  MUST strip or replace path separators (`/` and `\`), control characters, and `..` traversal
+  components.
 - Link invalid when a parameter occurring once by meaning (`b3`, `sz`, `dn`, `ed2k`, `id`) is
   repeated, when `b3` or `sz` of an `ed3k:file` link is missing, or when bits of a base32 token
   beyond its length are not 0. Also invalid when:
@@ -2854,10 +3036,10 @@ characters). Holds for every link here and in the extensions.
   - `sz` not a decimal number, has a sign or leading zero (`0` itself is a size), or is above
     2⁶⁴ − 1;
   - `ed3k:node` link has no `id`, no `ep`, or two `ep` of one family;
-  - `ep` not `ip:port` or `[ip6]:port` as the template shows, has port 0, holds an IPv4-mapped
-    IPv6 address, or has an address §8.2 (7) does not accept (and (8) when the node using the
-    link is in a named network; a link names no network, so a reader not yet knowing the network
-    applies this check when it uses the link).
+  - `ep` not `ip:port` or `[ip6]:port` as the template shows, has port 0 or above 65535, holds an
+    IPv4-mapped IPv6 address, or has an address §8.2 (7) does not accept (and (8) when the node
+    using the link is in a named network; a link names no network, so a reader not yet knowing the
+    network applies this check when it uses the link).
 
   `ws`, `wh`, `hl` and `ep` are lists and may repeat. An extension adding a parameter states how
   often it may occur; e.g. `bt` at most twice, once per hash length
@@ -2938,7 +3120,8 @@ bytes, compare with `u[13]` and `u[15]`, with `u[5] = 14` and `u[14] = 111`. On 
   false hint mostly shows as an unanswered handshake (§4.1)
 
 It is a **hint**: one legacy hash in 65,536 matches by accident; a false hint costs one unanswered
-handshake. An implementation MUST fall back to eD2K when ed3k does not answer and MUST NOT drop a
+handshake (dials triggered by eD2K hints obey [`extensions/ip-diversity.md`](extensions/ip-diversity.md)
+§2.5). An implementation MUST fall back to eD2K when ed3k does not answer and MUST NOT drop a
 source for it.
 
 **Where the hint arrives before connecting**
@@ -2988,10 +3171,12 @@ LowID source: hash known, address not; the hint then says the file is worth look
 
 - A dual-protocol client learns (`root`, `ed2k`) pairs from `FileInfo` and `FileStatus`.
 - Pair trusted once data verified under both: a block under the BLAKE3 tree and the part
-  containing it under the eD2K part hash. If a part fails under one hash while its blocks pass
-  under the other, the pair is false; client drops the pair, not the peers that supplied it (may
-  have had it from a record). A block of eD2K data failing under the BLAKE3 tree marks the pair
-  false likewise and counts against no peer (§12.3).
+  containing it under the eD2K part hash. A single corrupt eD2K block failing BLAKE3 MUST NOT mark
+  the pair false (an untrusted eD2K peer may simply have sent corrupt bytes); the pair is marked
+  false only when an entire 9,728,000-byte eD2K part (or the file's final part) verifies under its
+  eD2K MD4 part hash while one of its blocks fails under the BLAKE3 tree, or passes BLAKE3 while
+  failing MD4. Client then drops the pair, not the peers that supplied it (may have had it from a
+  record), and counts against no peer (§12.3).
 - A file's sources from both networks feed one download. Availability kept internally as byte
   ranges; eD2K part bitmaps and ed3k piece bitmaps are both projections of it.
 - A peer reachable over both protocols MUST be used over ed3k only, for every file: while an ed3k
@@ -3063,7 +3248,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Keep-alive (PING) by side that wants connection kept | 20 s |
 | Towards index node: `max_idle_timeout` (both sides); client PING with relay reservation there or not `open` / otherwise, jitter | 300 s; 60 s / 240 s, ±10 % |
 | Index node, client: redial after connection ended or dial failed; open time that resets wait; further index nodes asked per search max | 30 s doubling up to 10 min; 60 s; 3 |
-| `Hello` of peer awaited on stream 0 | 30 s |
+| `Hello` of peer awaited on stream 0; `Error{MALFORMED}` frames per minute before closing `PROTOCOL` | 30 s; 8 |
 | Fragment reassembly: messages per source, timeout, one message max, all messages max (bytes / messages), attempts in fragments per packet type before unsplit one; `msg_id` not used again towards one address within | 4, 3 s, 1,500 B, 4 MiB / 65,536, 2; 3 s |
 | Full-size path probes lost before connection is closed | 3 |
 | `agent`, `nick` max **(wire)**; `retry_after` read as max, 0 read as where no section names wait | 64 B; 24 h, 60 s |
@@ -3073,12 +3258,12 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Address reports: needed for lead (of endpoint or address), counted for, lead over any other endpoint or address; newest that move the adopted endpoint (sites), window after a local signal | 3, 60 min, 2 to 1; 3, 10 min |
 | Unasked connections that show `open`: number, from hosts not sent to for, within | 2 from different sites, 60 min, 60 min |
 | Reach tests whose `PROBE`s show `open`: number, within | 2 asked of different sites, 60 min |
-| Reach tests: per asker address at A, per target address at B, further probers A tries; A's wait for each B, asker's wait for A; `PROBE` awaited after answer, without answer | 1 per minute, 2 per minute, 2; 3 s, 10 s; 5 s, 10 s |
-| Reach test: repeated every, retry after test without prober; due test MAY be skipped on evidence from unasked connections less old than | 60 min, 30 s doubling up to 60 min; 60 min |
+| Reach tests: per asker address at A, per target address at B, per forwarder A at B, further probers A tries; A's wait for each B, asker's wait for A; `PROBE` awaited after answer, without answer | 1 per minute, 2 per minute, 4 per minute, 2; 3 s, 10 s; 5 s, 10 s |
+| Reach test: repeated every, retry after test without prober; second test after first miss while `open`; due test MAY be skipped on evidence from unasked connections less old than | 60 min, 30 s doubling up to 60 min; 5 min; 60 min |
 | Reach test: tests without `PROBE` before `open` is dropped | 2 |
 | Relays per node that is not open in family, min | 2 |
 | Reservations router holds, min / recommended | 1 / 8 |
-| Reservations relay holds per host / site, max (index node MAY use wider) | 2 / 4 |
+| Reservations relay holds per host / site / block, max (index node MAY use wider) | 2 / 4 / 6 |
 | Relay that answered `BUSY`: not asked again for | 30 min |
 | Relay: `ttl` (informational) max, wait for target's `Punch` answer | the idle timeout, 5 s |
 | Punches target starts per minute: in all, towards one host address; `PROBE`s per punch (shared evenly over I's endpoints), per destination host address and minute | 30, 3; 50, 100 |
@@ -3101,9 +3286,9 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Diversity, per host / site / block: whole routing table | 1 / 10 / 20 |
 | Diversity: host group whose contact was removed is not admitted under another node ID for; removed host groups remembered for | 1 h; 1 h |
 | Diversity: `SOURCE` records per file and `LIVE` and `SUB` records per target, `ANON` records per target, `KEYWORD` and `NOTE` publishers counted per entry, per host / site | 8 / 32, 4 / 8, 1 / 1 |
-| Diversity, over all targets, per host / site: `HEAD` and `HIDDEN` records held, `GATE` records held, `NAME` records held, `MAIL` records held | 1,024 / 4,096, 64 / 256, 1,024 / 4,096, 4,096 / 16,384 |
+| Diversity, over all targets, per host / site: `HEAD` and `HIDDEN` records held, `GATE` records held, `NAME` records held, `MAIL` records held, `PROXY` records held | 1,024 / 4,096, 64 / 256, 1,024 / 4,096, 4,096 / 16,384, 64 / 256 |
 | Diversity: failed or pending dials per file and hour (source endpoints of both families, relays and gates), per host / site / block; per host and hour over all files | 2 / 4 / 8; 8 |
-| Record lifetimes: source (also anonymous) and friend, keyword, note, member and alias and claim, live, subscriber, gate, head and hidden head and part and name; 7-day kinds signed 24 h until, stored again before `expires` | 5 h, 7 days (MAY be shorter, ≥ 24 h), 7 days, 7 days, 10 min, 60 min, 1 h, up to 7 days; 2026-12-20, 2 h |
+| Record lifetimes: source (also anonymous) and friend, keyword, note, member and alias and claim, live, subscriber, gate, head and hidden head and part and name, mail; 7-day kinds signed 24 h until, stored again before `expires` | 5 h, 7 days (MAY be shorter, ≥ 24 h), 7 days, 7 days, 10 min, 60 min, 1 h, up to 7 days, 8 days per record; 2026-12-20, 2 h |
 | `ALIAS` of a deleted file ([`extensions/alias.md`](extensions/alias.md) §3): its name checked at least every; MAY end by age after | 7 days; 365 days |
 | Search answer: keyword records, notes, sources and anonymous sources together max; paging secret replaced every | 100, 100, 100; 24 h |
 | Keyword target: records kept per file, files per publisher key / per publisher site; notes per file target, in all / per publisher host / per publisher site | 3, 1,000 / 2,000; 64 / 4 / 8 |
@@ -3112,15 +3297,15 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Keyword: minimum length (protocol / suggested default), keywords published per file | 2 bytes / 3 bytes, 40 |
 | Signed record: maximum size, clock tolerance | 1 KiB, 1 h |
 | Block, piece **(wire)** | 256 KiB, 4 MiB |
-| Hash exchange: block values per request max, per node ID and file within 24 h max; answer awaited | 32,000, 2 × the blocks of the file; 30 s |
-| Outstanding block ranges | 16 |
+| Hash exchange: block values per request max, per node ID and file within 24 h max, per host / per site per minute; answer awaited | 32,000, 2 × the blocks of the file, 64,000 / 256,000; 30 s |
+| Outstanding block ranges; hung-disk read timeout (§12.2) | 16; 45 s |
 | Block compression: least saving, blocks skipped after miss | 1/8, 15 |
 | Bad block, protocol fault or failed `HashAnswer`: source not used for that file | 4 h |
 | 2 bad blocks within 24 h: ban of node ID, of host address | 24 h, 1 h |
 | Bad block within 30 days after ban ended: ban of node ID, of host address | 30 days, 1 h |
 | `BadBlock` acted on, max: per block, per peer; only for block sent within | 1 per hour, 16 per day; 10 min |
 | Queue: time to come back (`recheck`) **(wire)** | 30 min to 4 h |
-| Queue: entry kept after time to come back, or after lost connection | 30 min |
+| Queue: entry kept after time to come back, or after lost connection; entries per host / site max | 30 min; 16 / 64 |
 | Queue: ping interval, answer time | 30 min, 30 s |
 | Download rate per upload limit below 20 KiB/s (below 4 / 10 / 20 KiB/s) max | 3× / 4× / 5× |
 | Queue: `have` update to downloader with slot | 1 per 5 min |
@@ -3130,7 +3315,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Slot: data per turn, shortest turn (whichever ends later), longest turn | 16 MiB, 1 min, 1 h |
 | Slot: rate aimed at per slot; time of one turn then | 9 KiB/s to 5 MiB/s; 1–30 min |
 | Slot: held without stream (old stream closed, or `NOT_FOUND`), taken away when no range is outstanding for | 30 s, 30 s |
-| Slot: stream closed by downloader when ranges are outstanding and nothing arrives for; in a priority turn | 60 s; 5 min |
+| Slot: stream closed by downloader when ranges are outstanding and nothing arrives for; in a priority turn or hoster proxy stream | 60 s; 15 min |
 | Later `FileRequest` for sources answered max; sources per `FileStatus` max | 1 per 10 min; 50 |
 | New connections accepted per minute: per node ID, per host address | 10, 30 |
 | Open connections with peers at one host address / in one site, max | 64 / 256 |
@@ -3138,7 +3323,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Same opener twice: old connection replaced when silent after new handshake for | 5 s |
 | Simultaneous dial: connection that lost is kept, min | 5 s |
 | Source exchange freshness | 1 h |
-| Anonymous paths: hops per direction, entry hops, kept for, paths outwards, gates | 0–3, 3, 30 days, 4, 4 |
+| Anonymous paths: hops per direction, entry hops, kept for (rotated earlier after build-answer failures), paths outwards, gates | 0–3, 3, 30 days (3), 4, 4 |
 | Anonymous paths, hop: paths per neighbour, streams per path, further exchanges per path, held per stream and direction, base rate, lookups per path, dials per path / per neighbour | 8, 64, 65, 256 KiB, 16 KiB/s, 20 per minute, 4 / 16 per minute |
 | Anonymous paths: `ANON` records per target (in total / per host / per site), `GATE` lifetime and renewal, own gate's `GATE` after its endpoint moved within, session idle time, failed `GATE` lookups or gates dialled per file and hour | 64 / 4 / 8, 1 h and 45 min, 0–10 min, 10 min, 4 |
 | Anonymous paths: dials caused by a build or `HopConnect` (relay dials and punches included) whose handshake did not complete within 10 s, or still pending, per destination host (IPv4 /32, IPv6 /64) and hour; per neighbour host address: paths, dials per minute, failed dials (wrong node ID, refused punch) per hour | 8; 16, 32, 8 |
@@ -3149,11 +3334,12 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Anonymous paths: replay window for stream numbers of path and of session, PING on path link every | 1,024, 20 s |
 | Browse: entries per answer; pages and entries requester takes per directory, entries per node, max; requests per peer (burst) | 1,000; 100 and 10,000, 100,000; 1 per s (10) |
 | Chat: message ids of sender remembered for, max; senders remembered max, of them per host address; resends after lost connection max, within | 10 min, 1,024; 256, 16 (friends apart); 3, 10 min |
-| Rooms, media and history: `media_max` read as at most; history read as (hours, posts); media slots at once; media budget (bucket, refill); media requests per neighbour and minute; downloader asks again every, for | 16 MiB; 24–720, 1,000–10,000; 8; 64 MiB, 180 KiB/s; 30; 60 s, 10 min |
-| Rooms: item max (room info, `KeyDrop`); clock tolerance; moderators, admits, bans and lifts, presences per room; permanent bans; ban max; lift kept for; ban window of moderator kept after ban (when no longer in `mods`), windows per key | 8 KiB (72 KiB); 1 h; 8, 1,024, 4,096, 4,096; 4,096; 30 days; 30 days; 30 days, 64 |
+| Rooms, media and history: `media_max` read as at most; history read as (hours, posts); media slots at once (globally / per neighbour); media budget (global bucket / per neighbour per 10 min, refill); media requests per neighbour and minute; downloader asks again every, for | 16 MiB; 24–720, 1,000–10,000; 8 / 2; 64 MiB / 16 MiB, 180 KiB/s; 30; 60 s, 10 min |
+| Rooms: item max (room info, `KeyDrop`); clock tolerance; moderators, admits (active / expired retention), bans and lifts, presences per room; permanent bans; ban max; admit kept after `until`, lift kept for | 8 KiB (72 KiB); 1 h; 8, 1,024 / 4,096, 4,096, 4,096; 4,096; 30 days; 30 days, 30 days |
 | Rooms: presence renewed every, own presences at least apart, `expires` max after `issued`, `issued` remembered after `expires`, of keys max; history by default (age, posts), `since` slack, dropped post ids kept, of them max; passed on per author and minute (posts, presences), per signer and minute (admits, bans, keys); taken per neighbour and minute | 5 min, 60 s, 15 min, 1 h, 16,384; 24 h, 1,000, 1 h, 1 h, 65,536; 20, 1 (+1 `left`); 60; 600 |
-| Rooms: neighbours aimed at / kept, rooms per node, bad neighbour refused for, item awaiting its room info (time, items per room); member proof clock tolerance; `SUB` target of private room changes every, neighbour hours searched in first / last; first answers per node ID and room, per host address, in; `peers` per exchange | 3 / 2–4, 16, 24 h, 60 s, 64; 10 min; 1 h, 10 min / 10 min; 3, 64 MiB, 10 min; 32 |
+| Rooms: neighbours aimed at / kept, rooms per node, bad neighbour refused for, item awaiting its room info (time, items per room); member proof clock tolerance; `SUB` target of private room changes every, neighbour hours searched in first / last; first answers per node ID and room, per host / site / global, in; `peers` per exchange | 3 / 2–4, 16, 24 h, 60 s, 64; 10 min; 1 h, 10 min / 10 min; 3, 64 MiB / 128 MiB / 256 MiB, 10 min; 32 |
 | Rooms, listed: `listed` ahead of `issued` max; entries, size of a room list max; `RoomListQuery` answered per peer, asked again by client | 30 days; 32, 256 KiB; 1 per 10 s, 5 min |
+| Room gateway: rooms per account (`rooms_max`), posts per minute (`rate`), unused account dropped after, paged answer frames / bytes max, delegation `not_after` ahead of `issued` max / size max / held per room; puzzle workers / queue / verify rate (per account, per host); push rate / drop after consecutive failures | 16, 20, 30 days, 256 / 128 MiB, 7 days / 1 KiB / 1,024; 1–2 / 64 / 2, 8 per min; 1 per 30 s / 5 |
 | Rooms, invites: `sent` at most old when taken; open per author, in all; asked again for one member by an inviter after; declined rooms remembered | 24 h; 1, 16; 10 min; 256 |
 | Rooms and chat, edits: own post or message edited within, retracted within (room: suggested, owner's choice) | 15 min, 1 h |
 | Rooms, generations: started again after (with posts), post of older one dropped after, `KeyDrop`s held (per further 24 h of history window), wraps per `KeyDrop`; post awaiting its `KeyDrop` (time, posts per room); moderator starts new generation once current one has `KeyDrop`s, waits before a late wrap / over another's banned key, generations over banned keys per signer of the wraps; key forgotten after later generation (no post held / at latest) | 24 h, 2 min, 64 (+4), 1,032; 60 s, 64; 32, 0–30 s / 10–60 s, 1 per 10 min; 1 h / history window + 24 h |
@@ -3167,7 +3353,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Live: `start` max ahead, `end` kept, `have` update, sign of life, neighbour gone after, `peers` seen within, give up on request after, second exchange of stream reset after | 1 h, 30 min, 1 per s, 10 s, 30 s, 10 min, 4 s plus 1 s per MiB asked for, 10 s |
 | Live: join behind newest, neighbours aimed at / kept, interrupted after, leave after, `LIVE` record stored every, `window`; cut-off broadcaster continues its `seq` when it returns within; neighbours broadcaster takes min | 3 segments, 6 / 3–8, 60 s, 10 min, 5 min, 8 to 240 (0 or absent = 30); 10 min; 3 |
 | Live, rating: outcomes kept, urgent within, probe after, steady (age, outcomes, rate), core (age, outcomes, rate), requests at a time new / steady / core | 20, 3 segments, 60 s, 2 min / 5 / 80 %, 5 min / 10 / 90 %, 1 / 2 / 4 |
-| Live, rating: down (rate, outcomes), out (second down within), `LIVE_BLOCKED` for, core per site / block, sudden loss (core neighbours min, share, within, hold), returning within | 50 % / 5, 10 min, 30 min, 1 / 2, 3 / more than 1/3 / 2 min / 2 min, 30 min |
+| Live, rating: down (rate, outcomes), out (second down within), `LIVE_BLOCKED` for (on Out / on bad block), core per site / block, sudden loss (core neighbours min, share, within, hold), returning within | 50 % / 5, 10 min, 30 min / 4 h, 1 / 2, 3 / more than 1/3 / 2 min / 2 min, 30 min |
 | Live, private channel: look under previous hour during first, under next hour during last | 10 min, 10 min |
 | Publish and subscribe: `peers` seen within, bad neighbour refused for, items passed on per topic, neighbours aimed at / kept, topics pushed, second exchange of topic reset after | 1 h, 24 h, 1 per 10 s, 3 / 2–4, 16, 10 s |
 | Publish and subscribe: on-air notice `expires` after `issued` max, sent every, highest `issued` remembered after `expires`; `SUB` record stored every | 15 min, 5 min, 1 h; 30 min |
@@ -3186,12 +3372,12 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Videos on chain, shown max: title, tag, tags, comment; avatar picture max | 256 B, 64 B, 16, 8,192 B; 1 MiB |
 | Videos on chain, attachments: `media` value max, files per set, gateways per file; fetched unasked: manifest max, picture max, pictures per entry; picture refused above (side, pixels) | 512 B, 64, 3; 64 KiB, 1 MiB, 4; 16,384 px, 64 million |
 | Filter lists: list file max, sets of lists followed, list files per set, list files read in all | 4 MiB, 32, 64, 64 MiB |
-| First contact: saved contacts, fetch lists when fewer than N answered / max per first contact, list max, redirects followed, `created` max old (default, configurable; shipped list none), nodes per family, sources shipped / fetched, nodes taken per list, self-lookup after N answered (max half from one list, for max), listed nodes reachable for; nodes taken per list from one site / block; first LAN round over after first announces | 200, 10 / 1 per 6 h, 32 KiB, 3, 30 days, 200, 4 / 2, 50, 4 (30 s), 24 h; 2 / 8; 2 s |
-| Finding known node: friends, open links, request stored every / for, request place searched every, records per target (per host / site), `sealed` **(wire)**, `issued` of record or request max ahead, record stored every, lookup of friend max, sealed values opened per search max | 64, 4, 4 h / 7 days, 30 min, 32 (8 / 16), 384 B, 1 h, 4 h, 1 per 30 min, 256 |
-| Offline messages: record `sealed` **(wire)**, message part max, parts per message, bucket width default / range, bucket aim records per day, `b` change at most once per / old `b` fetched for, records per target (per host / site), records per search answer, lifetime after a target's first record at a node, sender store spread / re-store every, failed store retry after / max, profile `b` read within, recipient fetch every / days back, recipient search closest set / further nodes, parts kept for / incomplete messages held, `sent` max age / ahead, delivered ids kept, chat ids kept per sender, ack collected for, `MailFile` shared for | 1,024 B, 962 B, 64, 8 / 0–16, 64–1,024, 7 days / 16 days, 4,096 (256 / 512), 256, 8 days, 1 h / 12 h, 10 min / 3, 24 h, 30 min / 9, 8 / 4, 9 days / 4,096, 9 days / 1 h, 10 days, 4,096, 1 h, 9 days after `sent` |
-| Market: profile / listing / rating file max, listings per order together, items per order, nodes per profile, sections per order / `FULFILL` of them, section max / `ORDER` max, `ORDER` time off the vendor's clock (online) / mail's `sent`, section time ahead, store unreachable before mail after, `Delivery.file` shared at most after `FULFILL`, `MODERATED` escrow time min, `DISPUTE` time left min, moderator answer | 64 KiB / 256 KiB / 16 KiB, 512 KiB, 64, 8, 64 / 8, 56 KiB / 640 KiB, 1 h / 1 h, 1 h, 2 min, 9 days, 72 h, 48 h, 48 h |
+| First contact: saved contacts, fetch lists when fewer than N answered / max per first contact / wait after start, dial-in lookups at a time, list max, redirects followed, `created` max old (default, configurable; shipped list none), nodes per family, sources shipped / fetched, nodes taken per list, self-lookup after N answered (max half from one list, for max), listed nodes reachable for; nodes taken per list from one site / block; first LAN round over after first announces; rejoin after empty / dropped contacts kept / contacts before next rejoin and before stores start | 200, 10 / 1 per 6 h / 60 s, 16, 32 KiB, 3, 30 days, 200, 4 / 2, 50, 4 (30 s), 24 h; 2 / 8; 2 s; 5 min / 200 / 10 |
+| Finding known node: friends, open links, request stored every / for, request place searched every, records per target (per host / site), `sealed` **(wire)**, `issued` of record or request max ahead, record stored every, lookup of friend max, sealed values opened per search max | 64, 4, 4 h / 7 days, 30 min, 32 (4 / 8), 384 B, 1 h, 4 h, 1 per 30 min, 256 |
+| Offline messages: record `sealed` **(wire)**, message part max, parts per message, bucket width default / range, bucket aim records per day, `b` change at most once per / old `b` fetched for, records per target (per host / site), records per search answer, lifetime per record at a node, sender store spread / re-store every, failed store retry after / max, profile `b` read within, recipient fetch every / days back, recipient search closest set / further nodes, parts kept for / incomplete messages held, `sent` max age / ahead, delivered ids kept, chat ids kept per sender, ack collected for, `MailFile` shared for | 1,024 B, 962 B, 64, 8 / 0–16, 64–1,024, 7 days / 16 days, 4,096 (256 / 512), 256, 8 days, 1 h / 12 h, 10 min / 3, 24 h, 30 min / 9, 8 / 4, 9 days / 4,096, 9 days / 1 h, 10 days, 4,096, 1 h, 9 days after `sent` |
+| Market: profile / listing / rating file max, listings per order together, items per order, nodes per profile, sections per order / `FULFILL` of them, section max / `ORDER` max, `ORDER` time off the vendor's clock (online) / mail's `sent`, section time ahead, store unreachable before mail after, `Delivery.file` shared at most after `FULFILL`, `MODERATED` escrow time min, `DISPUTE` time left min, moderator answer, `DISPUTE_UPDATE` per order | 64 KiB / 256 KiB / 16 KiB, 512 KiB, 64, 8, 64 / 8, 56 KiB / 640 KiB, 1 h / 1 h, 1 h, 2 min, 9 days, 72 h, 48 h, 48 h, 32 |
 | Links at hosters: per `FileStatus`, per source record, per Kad answer, per member of set; results until link is dropped; streams per hoster and account | 8, 3, 16, 4; 3; 1 |
-| Hoster proxy: share of `trafficMax` sold / reserve / day cap if unlimited, account read every, `PROXY` record lifetime, records per target (per host / site), Checks per buyer node ID / per `payer`, Check answered within, commits per `FileStatus`, pieces pinned for (`keep`), cache cap (LRU), free-disk floor, rootless single-proxy download max, samples per proxy, non-resumable file max (proxy's choice) / such turns at once / hold raised within or queued reserve lost / buyer takes less in that turn than, in, own Checks of mirrors apart ≤, `ALIAS` publisher sites for an independent root / mirror, tries per piece within, wait for a hoster stream, asked again after | 50 % / 0 / 40 GiB, 10 min, 24 h, 64 (4 / 8), 10 / 10 per h, 60 s, 64, 7 days, 50 GiB, 10 GiB, 4 GiB, 1 per 64 pieces (≥ 1), 4 GiB / 1 / 5 min / 4 MiB, 5 min, 24 h, 3, 3 in 2 min, 5 min, 10 min |
+| Hoster proxy: share of `trafficMax` sold / reserve / day cap if unlimited, account read every, `PROXY` record lifetime, records per target (per host / site), Checks per buyer node ID / per `payer` (global per hoster per min), Check answered within, late-receipt streams per node ID, commits per `FileStatus`, pieces pinned for (`keep`), cache cap (LRU), free-disk floor, rootless single-proxy download max, samples per proxy, non-resumable file max (proxy's choice) / such turns at once / hold raised within or queued reserve lost / buyer takes less in that turn than, in, own Checks of mirrors apart ≤, `ALIAS` publisher sites for an independent root / mirror, tries per piece within, wait for a hoster stream / `FETCHING` piece, asked again after | 50 % / 0 / 40 GiB, 10 min, 24 h, 64 (4 / 8), 10 / 10 per h (60), 60 s, 6 per min, 64, 7 days, 50 GiB, 10 GiB, 4 GiB, 1 per 64 pieces (≥ 1), 1 GiB / 1 / 5 min / 4 MiB, 5 min, 24 h, 3, 3 in 2 min, 5 min / 2 min, 10 min |
 | Routed services: `svc` length **(wire)**, shards per name **(wire)**, candidates sought, `SVC` record lifetime (`expires` max ahead), records per target (per host / site), backend health check every, wait for payment before `UNPAID` / in a row ending the session, calls granted max, consumer PING every, call deadline max, idle served session yields after, JSON-RPC batch entries max, settle at share of hold, `info` + `offer` / `pay_url` max, `Signed` ad max | 3–64 B, 8, 16, 5 h (6 h), 64 (4 / 8), 60 s, 30 s / 2, 32, 20 s, 10 min, 60 s, 100, 75 %, 384 B / 256 B, 1 KiB |
 | Credits: tranche, priority slots max, time for payment (from `FileStatus` with `price` or `due`), bid raise (a lower bid any time), ledger read valid for | 4 MiB, 2/3, 30 s, 1 per 10 min, 10 min |
 | Credits: void bids before priority is withheld (per node ID, per `payer`), counted for, withheld for | 2, 24 h, 24 h |
@@ -3206,7 +3392,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Credits, stake token: rate (max), delay (min / max), conversion cap per address and day | 1 ED3K per credit (10), 30 days (7 / 365 days), 10,000 credits |
 | Credits, gas grant (on a mint only): amount, per day over the chain, per issuer and day | 4,000,000 wei, 10,000, 4 |
 | Credits, license: maturity age from activation / contribution / issuers (floors), stake delay, conversion cap, grace (bounds), activations per day over the chain; stake delay floor | 15 days / 512 MiB / 2 (7 days / 256 MiB / 2), 15 days, 20,000 credits, 14 days (3–30 days), 1,000; 7 days |
-| Credits, ledger: bootstrap period from deployment (max), uploader's share bounds | 180 days (3,650 days), 0–90 % |
+| Credits, ledger: bootstrap period from deployment (max), uploader's share bounds; gas sale rate / daily cap max (§6.9) | 180 days (3,650 days), 0–90 %; 10¹⁸ wei / 10¹⁸ wei |
 | Paid subscriptions: season length, horizon on online nodes, pass length max (recommended), pass `issued` ahead max, offer `issued` ahead max, proof clock tolerance, span of sighting minutes in share report, requests for missing tip per scope | about 30 days, 7 days, 7 days, 1 h, 1 h, 10 min, 80 min, 1 per day |
 | Paid subscriptions: next epoch counts as current in last, key requests answered per holder key, `devices` when 0, proofs counted over, reports per holder key and scope | 10 % of an epoch (at most 10 min), 6 per hour, 3, 1 h, 1 per day |
 | Paid subscriptions, seasons: chain steps per message max, chain `base` ahead of clock max, planned season's chain accepted before epoch before its `base` max; node whose key failed not used for | 2^20, 1 h (plus 1 epoch), 1 h; 24 h |
@@ -3226,15 +3412,18 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
   canonical torrent manifest, sealed forms of a hidden set and of a friend record, LAN announce,
   one live segment record, key puzzle, a Usenet post, the
   `canonical` of hoster links, the hash body; of paid subscriptions: scopes, a season with its
-  tip, an offer, a pass, a proof, a key exchange, sealed forms and a share report; the node list
-  tag, keys of private channels, hop session, pair key of friend records; of rooms: names,
+  tip, an offer, a pass, a proof, a key exchange, sealed forms (including explicit `optional`
+  `epoch = 0`) and a share report; the node list
+  tag and signed `NodeFile`, keys of private channels, hop session, pair key of friend records; of rooms: names,
   proofs, keys, a sealed post and an invite; of readable names: targets, a delegation, a `NAME` and a
   `CLAIM` record; of offline messages: box, bucket targets and a two-part sealed message; of the
-  market: a listing, an order with its id and frame, a chain to `FULFILL`, its `MarketAck`, a rating and a moderator rating key; of the room gateway and routed services;
-  zstd frames (§5.3); an `optional` field at its default (§0); and credit
-  signatures of a bid and a receipt, under a test domain, so vectors don't depend on the
-  public network's contract ([`extensions/credit.md`](extensions/credit.md) §7.1). Vectors of
-  the discarded Kad datagrams (§10.6) are kept for reference only.
+  market: a listing, an order with its id and frame, a chain to `FULFILL`, its `MarketAck`, a rating and a moderator rating key; of the room gateway (delegation, delegated
+  presence, delegated closed-room proof, paged `GwHello`, account puzzle), the hoster proxy
+  (`ProxyAd`, `PieceCommit`) and routed services; zstd frames (§5.3); an `optional` field at its
+  default (§0); and credit signatures of a bid, a receipt and a `SignedHold`, under a test domain
+  (chain ID 31337), so vectors don't depend on the public network's contract
+  ([`extensions/credit.md`](extensions/credit.md) §7.1). Vectors of the discarded Kad datagrams
+  (§10.6) are kept for reference only.
 - The zstd dictionary `ed3k-v1` is shipped later: needs a corpus of real messages. Until
   published, every node announces `dict = 0` and sends frames without a dictionary (§5.3).
 - Field numbers of every message are collected in `proto/ed3k.proto`; a change in a document has

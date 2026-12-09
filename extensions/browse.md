@@ -50,15 +50,18 @@ message BrowseAnswer {
 
 - Entry order: directories first, then files, each group sorted by the bytes of the name in UTF-8.
 - An answer holds as many entries as the answering node chooses, at most 1,000 *(initial)*,
-  starting at entry `offset`; `more` set when entries remain. An answer with >1,000 entries ends
-  the listing: node dropped for it.
+  starting at entry `offset`; `more` set when entries remain. Requester validates every `dirs`
+  entry (one valid component per `file-set.md` §2.2) and every `files` entry (`FileInfo` field
+  lengths and UTF-8 per `Protocol.md` §10.7). An answer with >1,000 entries, an invalid entry, or
+  `more = true` with 0 entries (`dirs` and `files` both empty) ends the listing: node dropped for
+  it.
 - Requester asks again with `offset` + entries received (`dirs` plus `files`) until an answer
   lacks `more`.
 - Per directory, a requester asks at most 100 *(initial)* pages and takes at most 10,000
   *(initial)* entries, 100,000 *(initial)* over all directories of a node; a node still answering `more` after that is dropped for this listing.
 - Each page is its own exchange; no state kept between pages. If the directory changes in
   between, entries can be missed or seen twice; requester merges directories by name, files by
-  root.
+  `(root, name)` so identical-content files under different names stay distinct.
 
 ## 3. Privacy
 

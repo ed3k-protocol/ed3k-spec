@@ -161,6 +161,7 @@ H("ed3k v1 friend request target", key ‖ r ‖ period)[0..16) = 482ed5f410de42
 | `映画.日本語` | `映画` `日本` `本語` | `映画` | the pairs of an unspaced extension are no keywords |
 | `ab.x日本` | `ab` `x` `日本` | `ab` | the extension `x日本` gives a word and a pair; neither is a keyword |
 | `น้ำ` (U+0E19 U+0E49 U+0E33) | U+0E19 U+0E49, U+0E49 U+0E4D, U+0E4D U+0E32 | all three | NFKC splits U+0E33 into U+0E4D U+0E32; a pair may begin with a mark |
+| `song.m<U+200D>p3` | `song` `mp3` | `song` | Step 1 strips `Cf` (U+200D) before Step 4 extracts extension `mp3` |
 
 Targets of the keywords above that the first table does not have:
 
@@ -192,6 +193,7 @@ Targets of the keywords above that the first table does not have:
 | U+0E19 U+0E49 | `e0b899e0b989` | `a0be856da3f5177812406bec4c03e87a` |
 | U+0E49 U+0E4D | `e0b989e0b98d` | `e101155a875aba1c1123760f7c8b0f9f` |
 | U+0E4D U+0E32 | `e0b98de0b8b2` | `ca09fb4602c9a001b290474ccb41deac` |
+| `song` | `736f6e67` | `54131643138c0268b4bfb1e72bbab2dc` |
 
 ## Signed record (§10.7)
 
@@ -430,16 +432,18 @@ The owner's pair is `(x, e)`, the hop's pair is `(y, f)`, and the hop's node key
 key.
 
 ```
-ss1   = 90f395580ca33f3c54390ac1d7210220b6a336de2c47a61ac90ff56e6be11f18      the value of §6.4 above
-ss2   = 4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742
-k     = H("ed3k v1 hop", ss1 ‖ ss2 ‖ e ‖ f ‖ node key)
-      = 9903bea8a1e5f2dfc053bf0fd268d18ed9b2b222c28a8f884c659ac77ea09620
-k_out = 8426c27cc34b7c52cdaa8e8a710d0948c2684f0dd662b6788a609dffe96a0680
-k_in  = 098de99f8d9fc72089113d45daabf5c5f61fb1d35f6fad9ebc46bccdf5c687ac
+ss1        = 90f395580ca33f3c54390ac1d7210220b6a336de2c47a61ac90ff56e6be11f18      the value of §6.4 above
+ss2        = 4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742
+k          = H("ed3k v1 hop", ss1 ‖ ss2 ‖ e ‖ f ‖ node key)
+           = 9903bea8a1e5f2dfc053bf0fd268d18ed9b2b222c28a8f884c659ac77ea09620
+k_out      = 8426c27cc34b7c52cdaa8e8a710d0948c2684f0dd662b6788a609dffe96a0680
+k_in       = 098de99f8d9fc72089113d45daabf5c5f61fb1d35f6fad9ebc46bccdf5c687ac
+k_ctrl_out = 85979609a186185cd57481c1181268f652811b2d7e9175d555f2c08014337b88
+k_ctrl_in  = 2c9117669c4b0796f1caca271548edf00468802c6be8a67ea3c3fb5ac2c74d6e
 ```
 
-Build keys and one slot (hops.md §2.2, §2.3). The record says `end` = 1, `time` = 1791849600
-(`6acd7480`), no `next`, no relays; the hop is the sample node.
+Build keys and one slot (hops.md §2.2, §2.3). The record sits in slot `1` (`aad = 01`), says
+`end` = 1, `time` = 1791849600 (`6acd7480`), no `next`, no relays; the hop is the sample node.
 
 ```
 kr ‖ ka ‖ kb = H("ed3k v1 hop build", ss1 ‖ e ‖ node key), 96 bytes
@@ -447,27 +451,30 @@ kr    = 6d5fcf561c00e429a0be36a0ba0f40df00d17b19cf1e21644ed4d9c6cc2f56c2
 ka    = 50d6849b46616d78561729b5ee72c1d70cc2726375bef4a17f32ad82945d1897
 kb    = 58af10ad87f5fb186c4bab381f0d1f63b3f8fee9bb20a62eb0af517af5ed9007
 body  = 01 ‖ 000000006acd7480 ‖ 183 zero bytes      (192 bytes)
-record = node ID ‖ e ‖ seal(kr, body)      (256 bytes)
+record = node ID ‖ e ‖ seal(kr, body, 01)      (256 bytes)
       = cf617f4479e97358c9d31741900a90ae8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a
         20995f84b86124d98d190ca460459654d862bb92df496c7c1ed66fe4b7c69254e41d4d0d03a8336bbec3703cb7ed0ead
         42e6a200182c701eb030001764634f618f27786309bae53022acebd21ac393bf247fad9cc3f6842a8bfe8bc338d4a733
         5ff7e863fe6f2356a35e425bd51bac664ecde89b4086904bf9c76f02661079b45c85753812bd3dfc3175ebb588272bfd
         a3c185fd1202f1b19114f9272366dbac9d882085073f21b920f890c63210cfcf47b0c54a4d4137c1483ff9c200d0d952
-        8c1ca2cd8d5289047f26dc01595939e9
-answer = 48 random bytes (here zero) ‖ seal(ka, 00 ‖ f ‖ 159 zero bytes)      (256 bytes)
+        0a3b15d22da654402b5331adce99cef5
+answer = 48 random bytes (here zero) ‖ seal(ka, 00 ‖ f ‖ 159 zero bytes, 01)      (256 bytes)
       = 000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
         a97240ce3578c785d362563a0b3ad0d468fc9d68f0142087d9712e94e3890bfca1892cdaf5579a60537280f27910b52f
         5337677efd0946db2862394e5eee7377b477aef9d30627a0a1d36942b14efe1286c2eb1d9ef5294b0931960cb996b51f
         16de971de56b5dc5843b480ccbc6847b4597dff73af52676e126c9a71f9d47b07305c7d428832634676338071acbc965
         ee42e16aeaee94996ce69f6df04fea9c427793ead55cdfefb9ff20faf11d5d49993c5e880f618cb31ccb9ff5a86fd1d0
-        000456cc2468f1ef60376e06f9ad782d
+        b31a459cb7788fd981bf7954c3b4f54f
 ```
 
-First 16 bytes of the build layer (ChaCha20 under `kb`, nonce `00000000` ‖ slot index, counter 0):
+First 16 bytes of the forward (`00000000`) and backward (`00000001`) build layers (ChaCha20 under
+`kb`, counter 0):
 
 ```
-slot 0 (nonce 000000000000000000000000) = 617cc5ceb043ff6ec9857d6f372a0dae
-slot 2 (nonce 000000000000000000000002) = 9a54f1077c693421e5948d6cf0f55671
+forward  slot 0 (nonce 000000000000000000000000) = 617cc5ceb043ff6ec9857d6f372a0dae
+backward slot 0 (nonce 000000010000000000000000) = e544cb615762f231079dd39b906970a8
+forward  slot 2 (nonce 000000000000000000000002) = 9a54f1077c693421e5948d6cf0f55671
+backward slot 2 (nonce 000000010000000000000002) = 63975400e4625cccae56f831a23cf09f
 ```
 
 First 16 bytes of a layer's key stream (ChaCha20, nonce `00000000` ‖ stream number, counter 0):
@@ -476,6 +483,16 @@ First 16 bytes of a layer's key stream (ChaCha20, nonce `00000000` ‖ stream nu
 k_out, stream 0 (nonce 000000000000000000000000) = b781a9ebd2b6f21b72ad91eb9016350c
 k_in,  stream 0                                  = e19180f27614e216058b93c5fd2b6c2b
 k_out, stream 5 (nonce 000000000000000000000005) = c2a45231d8cd935606c3a0e036879def
+```
+
+Authenticated last-hop control record (hops.md §2.3) for an empty `HopGate` request frame (`3a 00`,
+tag 58, length 0) on control stream 0, `seq` 0, `dir` `00` under `k_ctrl_out`:
+
+```
+nonce       = 000000000000000000000000      stream 0 ‖ seq 0
+aad         = 000000000000000000            stream 0 ‖ dir 00
+ctrl record = len(4) ‖ ChaCha20-Poly1305(k_ctrl_out, nonce, 3a00, aad)      (22 bytes)
+            = 00000012df7cd2d480a1cfbf2fe29bb272d0a1a174c8
 ```
 
 ## Hop session (hops.md §3.2 and §3.3)
@@ -566,13 +583,13 @@ signature = by the sample key, over "ed3k v1 set grant" ‖ Grant
             7d8a68dc8cec622e3db2409d9cfb18abd80ae7de66be93db7923c5c2e5548e0c
 ```
 
-**Cosignatures of the manifest**, each over `"ed3k v1 set cosig" ‖ body`:
+**Cosignatures of the manifest**, each over `"ed3k v1 set cosig" ‖ key(32) ‖ Grant.number(8) ‖ body`:
 
 ```
-signer 0  = aaa350798c2363b85390335a0bf82c577d87b9a0c9527b25e45e890d3d09b940
-            b033a163fb06793440689cda2e86f6b1bdd13c9d122977b366f11cb0c3895b03
-signer 1  = ed001dd11ee415b19bbdabcb5180598a7808394ede6cce1423541dec9d9a50bb
-            28c731724e49d6f1970af299a96e751b3099951916ef61e84c73b9948ec63204
+signer 0  = 5b18c4c8af9b4000e0202e8c418a530024aa826664e891ee1086a2974ca0e587
+            823a6730a790b4d3f554e70f15729dd4db5c11cc2cce3815b8bc4e3fa9b5c109
+signer 1  = 945e83085225ebabf48e12ef8d2b9f678efdc8a3746e6d697657bef8e8f7ee67
+            ae0cbd542fd34dd2d6564ab391a715d69bd6addca55583147fe12d2a06a5570d
 file      = "ed3kset" ‖ 01 ‖ SetFile{ body, key, grant, cosigs }      (444 bytes)
           = 6564336b736574010a430a07766563746f72731a300a20453b9482e0d4f14e084be18f10b4b16b0f61bfa2ffae0f6e48
             fc4a0e9bc3e39410101a0a73616d706c652e74787432047369643138011220d75a980182b10ab7d54bfed3c964073a0e
@@ -580,11 +597,11 @@ file      = "ed3kset" ‖ 01 ‖ SetFile{ body, key, grant, cosigs }      (444 b
             72f3daa62325af021a68f707511a1a203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c
             20021220d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a1a440801124097479f5ed38e
             fb3beddd796db271a70578d9ef9dbb4ba7844afec30b407983f87d8a68dc8cec622e3db2409d9cfb18abd80ae7de66be
-            93db7923c5c2e5548e0c2a46124408011240aaa350798c2363b85390335a0bf82c577d87b9a0c9527b25e45e890d3d09
-            b940b033a163fb06793440689cda2e86f6b1bdd13c9d122977b366f11cb0c3895b032a480801124408011240ed001dd1
-            1ee415b19bbdabcb5180598a7808394ede6cce1423541dec9d9a50bb28c731724e49d6f1970af299a96e751b30999519
-            16ef61e84c73b9948ec63204
-root      = cc00b477856526c4719b767a8293c756169349fe438121d64ba9bc472378cf8a
+            93db7923c5c2e5548e0c2a461244080112405b18c4c8af9b4000e0202e8c418a530024aa826664e891ee1086a2974ca0
+            e587823a6730a790b4d3f554e70f15729dd4db5c11cc2cce3815b8bc4e3fa9b5c1092a480801124408011240945e8308
+            5225ebabf48e12ef8d2b9f678efdc8a3746e6d697657bef8e8f7ee67ae0cbd542fd34dd2d6564ab391a715d69bd6addc
+            a55583147fe12d2a06a5570d
+root      = a80531673365774930793ff75c00db1c6d63db429100c74f81a8ee4a962312fa
 ```
 
 `signer` = 0 is the default value and is left out of the first `CoSig`.
@@ -593,15 +610,15 @@ root      = cc00b477856526c4719b767a8293c756169349fe438121d64ba9bc472378cf8a
 
 ```
 Head      = { id = "sid1", seq = 1, root = the root above, size = 444 }
-          = 0a047369643110011a20cc00b477856526c4719b767a8293c756169349fe438121d64ba9bc472378cf8a20bc03      (45 bytes)
+          = 0a047369643110011a20a80531673365774930793ff75c00db1c6d63db429100c74f81a8ee4a962312fa20bc03      (45 bytes)
 target    = db35cab4ac16050fa47f13fbcc4fe600                     (`HEAD`, above)
 signed    = "ed3k v1 joint head" ‖ target ‖ Grant.number(8) ‖ Head      (87 bytes)
           = 6564336b207631206a6f696e742068656164db35cab4ac16050fa47f13fbcc4fe60000000000000000010a0473696431
-            10011a20cc00b477856526c4719b767a8293c756169349fe438121d64ba9bc472378cf8a20bc03
-signer 0  = 4a4e9b0c443aa2f03e1daed4208c68f73d94e92d2576ec7eb5203050da29db22
-            5436554507b59457a0ccb3435d7c9f27b0d8ff98f014c295e910b161d90dd00b
-signer 1  = 7c0c91a92a83ac987efe487611e2ab36d48a4b44b383cb454a745121ce4536c3
-            4d40ae67b167a7f22bf54c0c8787000d1405ec002c3a12f1c7a84f3e6e5f7f0e
+            10011a20a80531673365774930793ff75c00db1c6d63db429100c74f81a8ee4a962312fa20bc03
+signer 0  = ea212f46078aaa85ff739ba5c103c46792fead1d0711d2e161e67525bad3755e
+            70ca121de7b7bcd5b801eb59d9ab6fcaaeb2e7d0fd68bedebfd2d26dbd3b6b01
+signer 1  = 320c99101c980817915256b1a4213aff11cfaa1cb02bf8f65af8d3b7c3fe3613
+            ac2787b77d0f947bbcb092bc0f81d006b170a0557c84168a970b9e2ca92f6001
 ```
 
 ## Canonical manifest of a torrent (torrent.md §2)
@@ -704,16 +721,16 @@ A sealed head. The root and size of the sample file stand in for those of a seal
 ```
 Head      = { id = "sid1", seq = 1, root, size = 16 }
           = 0a047369643110011a20453b9482e0d4f14e084be18f10b4b16b0f61bfa2ffae0f6e48fc4a0e9bc3e3942010      (44 bytes)
-nonce     = H("ed3k v1 hidden head nonce", k_head ‖ seq(8) ‖ root)[0..12) = 52c0689ff3ae35d6a8fb0a90
+nonce     = H("ed3k v1 hidden head nonce", k_head ‖ Head)[0..12) = b81b93758f089f47e99ae423
 data      = nonce ‖ ChaCha20(k_head, nonce, Head)      (56 bytes)
-          = 52c0689ff3ae35d6a8fb0a902955e9cae8e7f47c8bd1f233a460ebb988ca1783e5d9e4e1f16c52a418dbf47e9acb7988
-            a9e2ac06a8157ff6
+          = b81b93758f089f47e99ae423ecda105d0268efe788885c6d2cffd65f54435648df77ac45a168e87e5d641e021cd5e5d3
+            22373dfff756c292
 Record    = { expires = 1791936000, sealed = { seq = 1, data } }
-body      = 08808cbbd6063a3c0801123852c0689ff3ae35d6a8fb0a902955e9cae8e7f47c8bd1f233a460ebb988ca1783e5d9e4e1
-            f16c52a418dbf47e9acb7988a9e2ac06a8157ff6      (68 bytes)
+body      = 08808cbbd6063a3c08011238b81b93758f089f47e99ae423ecda105d0268efe788885c6d2cffd65f54435648df77ac45
+            a168e87e5d641e021cd5e5d322373dfff756c292      (68 bytes)
 signed    = "ed3k v1 record" ‖ 08 (HIDDEN) ‖ base ‖ body      (99 bytes; base = 08299d3a4b291d676e0ecd0d39db534a, above)
-signature = 41749de6cbfbfa18b605ad7415fbbbc053f00ab1425d76e708304ccefc41c2f0
-            e4ccf1b5de2bd1efd0b5efdda27fcb17b5d8c08b135dc2f87bfc1d9a98909104
+signature = fb249f4f0b79d42d17b83e2700ca1c6bf86a8c50e7a4406575e933520ec68beb
+            164e76ae78fb6448adc00697a01c162796f00e72877c197e88f06aa789f6ff0a
 ```
 
 ## Friend records (friend.md §1, §3 and §4)
@@ -812,6 +829,18 @@ signature   = 7061b642997bc4e26f71b1b4af9f3c06d0012b3da81134ee5f7c8cf6c001344e
 
 ```
 net_tag("ed3k test") = H("ed3k v1 nodes net", net_id)[0..16) = 81f17b149485f8a972430b537f981072
+
+NodeList  = { created = 1791849600, nodes4 = sample node at 124.31.75.21 port 4672, net_tag }
+          = 0880e9b5d6061216cf617f4479e97358c9d31741900a90ae7c1f4b1512402a1081f17b149485f8a972430b537f981072
+            (48 bytes)
+signed    = "ed3k v1 nodes" ‖ NodeList      (61 bytes)
+signature = 2016f812ea867cc7933f6eabd71524a720f1a4e0ad9729d69306037c6296ed7d
+            1007dc5f79e8948738d80a796c6aec19904b0d10a5670c277ae310d64722910b
+file      = "ed3knod" ‖ 01 ‖ NodeFile{ body, key, sigs }      (162 bytes)
+          = 6564336b6e6f64010a300880e9b5d6061216cf617f4479e97358c9d31741900a90ae7c1f4b1512402a1081f17b149485
+            f8a972430b537f9810721220d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a1a440801
+            12402016f812ea867cc7933f6eabd71524a720f1a4e0ad9729d69306037c6296ed7d1007dc5f79e8948738d80a796c6a
+            ec19904b0d10a5670c277ae310d64722910b
 ```
 
 ## Kad datagrams (kad-datagram.md §2 and §3; discarded, reference only)
@@ -859,6 +888,15 @@ ANSWER, dir 0x01, salt 8182838485868788, pad_len 0
   sealed      = 016ddf8db465ccb0fa584dcad8f0b8d2bc668b7d372abf6c2b65c96a4e65582421902b741024c948c1ca4779
   datagram    = 8182838485868788678444984e63c893590fafd126f868b901fc951534744cb84905a3c01b60b5879e469b77a0ef1e91
                 b2020e975b5bc19d0d9d9297c1fb
+
+ANSWER (with key puzzle, nf bit 6), dir 0x01, salt 9192939495969798, pad_len 0
+  plaintext   = nf 41 ‖ puzzle (000002b30000000000000532) ‖ tag 08 ‖ KadAnswer      (40 bytes)
+  nonce       = 91929394959697980a0b0c0d
+  aad         = 33 ‖ txid ‖ req_hash      (13 bytes)
+  sealed      = 8a39f045c07b35124c3d365738cae08ea46bb13bb2bcaeb86f8ac7ba0a61e767a7924e5a812ad313f99f38b3f101b0df
+                249db7602fc0fcac
+  datagram    = 9192939495969798f10e6ff326a7d4e4a941f726573655b2234a315b6c13e15da4a8ec1db040b83ec3930148608ffb4d
+                48eccf8e775111870e78b72c6f0475e436e350ea2a2fcaaf39cd
 ```
 
 ## Key puzzle (key-puzzle.md §2 and §3)
@@ -1062,17 +1100,21 @@ K(285) of B = ba0da070a31acc60f6df85dd1fadbd8f4428d912b5342ac2dafde76eace6493d
 ```
 
 ```
-Chain A     = { scope = scope(1), base = 270, length = 30, anchor A }
+Chain A     = { scope = scope(1), base = 270, length = 30, anchor A, seq = 1 }
             = 0a1006d88de43163c009c0f83944f914165d108e02181e2220d0689bc9fdd0d15b21341c745fc3148a9d3ad9e6b73179
-              26a01db95685181159
-              (57 bytes)
-signed      = "ed3k v1 paid season" ‖ Chain A      (76 bytes)
-signature   = d02f2741234346b3d8b824575a3fde31e23d78ece715b072634fa7b05f1e8961
-              436b2f37c58fb663fa833bf622d466a748afeb89153a155fbc0f29f782ca8d05
-SignedChain = 0a390a1006d88de43163c009c0f83944f914165d108e02181e2220d0689bc9fdd0d15b21341c745fc3148a9d3ad9e6b7
-              317926a01db95685181159124408011240d02f2741234346b3d8b824575a3fde31e23d78ece715b072634fa7b05f1e89
-              61436b2f37c58fb663fa833bf622d466a748afeb89153a155fbc0f29f782ca8d05
-              (129 bytes)
+              26a01db956851811592801
+              (59 bytes)
+signed      = "ed3k v1 paid season" ‖ Chain A      (78 bytes)
+signature   = ee28b1f678952d0d90fed89930c39c2759d9209cc32f2c7be991ba6e62653fa4
+              8756c5d3c5b4bf4940cd0b230a84da6cef69fea7569d4aaf559ad55dcc602007
+SignedChain = 0a3b0a1006d88de43163c009c0f83944f914165d108e02181e2220d0689bc9fdd0d15b21341c745fc3148a9d3ad9e6b7
+              317926a01db956851811592801124408011240ee28b1f678952d0d90fed89930c39c2759d9209cc32f2c7be991ba6e62
+              653fa48756c5d3c5b4bf4940cd0b230a84da6cef69fea7569d4aaf559ad55dcc602007
+              (131 bytes)
+Chain B     = { scope = scope(1), base = 285, length = 30, anchor B, seq = 2, prev_anchor = anchor A }
+            = 0a1006d88de43163c009c0f83944f914165d109d02181e22203dbead082063053e50c9e005229f09af64a441f30791d7
+              eff5b677926e480ffa28023220d0689bc9fdd0d15b21341c745fc3148a9d3ad9e6b7317926a01db95685181159
+              (93 bytes)
 ```
 
 **Offer** (§3). `price` "4.99 EUR / month", `pay_url` `https://example.com/pay`,
@@ -1080,16 +1122,17 @@ SignedChain = 0a390a1006d88de43163c009c0f83944f914165d108e02181e2220d0689bc9fdd0
 `devices` 1, `issued` the sample time, `chain` the SignedChain of B, the current season.
 
 ```
-Offer       = 0a1006d88de43163c009c0f83944f914165d1080e9b5d6061880f2d6ca062080a3052a81010a390a1006d88de43163c0
+Offer       = 0a1006d88de43163c009c0f83944f914165d1080e9b5d6061880f2d6ca062080a3052aa5010a5d0a1006d88de43163c0
               09c0f83944f914165d109d02181e22203dbead082063053e50c9e005229f09af64a441f30791d7eff5b677926e480ffa
-              124408011240e415ac06cbc585d3fca4dea649a985e4b9933efe04c1c67cd1ff0cefcc5362a3a35067ab704d0126c6a6
-              802a982273363ccfb904771d972f4d68534545ccf2023a10342e393920455552202f206d6f6e7468421768747470733a
-              2f2f6578616d706c652e636f6d2f7061794a1868747470733a2f2f6578616d706c652e636f6d2f70617373621a687474
-              70733a2f2f6578616d706c652e636f6d2f7265706f72746801
-              (265 bytes)
-signature   = 53525dd0516bc334472f7953fc119924ab63978f039a5927e83c8b1b600e122b
-              17becc3f94b842a7053b9c52e0b1a7a3fc33134be26add44dc370946f086400e
-SignedOffer = 338 bytes
+              28023220d0689bc9fdd0d15b21341c745fc3148a9d3ad9e6b7317926a01db95685181159124408011240438b5373e023
+              8ec20f4ed7e77b6884134802ae3bc712aa5049d63da6278b3c7cc9e94eb36c86aee196a909f43ae4d70c0cb745c40c15
+              19ca3a72fcbf5ca498063a10342e393920455552202f206d6f6e7468421768747470733a2f2f6578616d706c652e636f
+              6d2f7061794a1868747470733a2f2f6578616d706c652e636f6d2f70617373621a68747470733a2f2f6578616d706c65
+              2e636f6d2f7265706f72746801
+              (301 bytes)
+signature   = cff1d159f999fd8e3f19ffe7beaf2c7e63d565c34cf839cf0d0e67aacb7b9cea
+              b35d4a00e4f95b9685c406973686f464835d2c4c911ade49267eb6bcf1b6df0f
+SignedOffer = 374 bytes
 ```
 
 **Pass** (§5) for `scope(1)`, signed by the publisher, `until` = 1794441600 (30 days later):
@@ -1115,9 +1158,9 @@ viewer node = 017da93e9fc9e3079a462d8b461dfc9b
 signed      = "ed3k v1 paid proof" ‖ scope(1) ‖ viewer node ‖ cf617f4479e97358c9d31741900a90ae ‖ 0000000001c7b0e0      (74 bytes)
 signature   = 5c9bb5632cc0e1b5329d03e95e3c0a25f86b6319b1135b10fb1ddec574afa586
               9e20cd368822c3f6b2ad34a7bd744bcb1073f01b8ebc543477c6b582d9edc203
-PassProof   = 08e0e19e0e12405c9bb5632cc0e1b5329d03e95e3c0a25f86b6319b1135b10fb1ddec574afa5869e20cd368822c3f6b2
-              ad34a7bd744bcb1073f01b8ebc543477c6b582d9edc203
-              (71 bytes)
+PassProof   = 08e0e19e0e1244080112405c9bb5632cc0e1b5329d03e95e3c0a25f86b6319b1135b10fb1ddec574afa5869e20cd3688
+              22c3f6b2ad34a7bd744bcb1073f01b8ebc543477c6b582d9edc203
+              (75 bytes)
 ```
 
 **Key exchange** (§6.1). The request is step 2, after the answerer showed its pass: it shows
@@ -1125,23 +1168,24 @@ the pass, holds no key and asks for the offer. The answer gives `K(285)` of seas
 ended season A, and both `SignedChain`s:
 
 ```
-KeyRequest  = 266 bytes
-KeyAnswer   = 0a25089d021220ba0da070a31acc60f6df85dd1fadbd8f4428d912b5342ac2dafde76eace6493d1ad2020a89020a1006
-              d88de43163c009c0f83944f914165d1080e9b5d6061880f2d6ca062080a3052a81010a390a1006d88de43163c009c0f8
-              3944f914165d109d02181e22203dbead082063053e50c9e005229f09af64a441f30791d7eff5b677926e480ffa124408
-              011240e415ac06cbc585d3fca4dea649a985e4b9933efe04c1c67cd1ff0cefcc5362a3a35067ab704d0126c6a6802a98
-              2273363ccfb904771d972f4d68534545ccf2023a10342e393920455552202f206d6f6e7468421768747470733a2f2f65
-              78616d706c652e636f6d2f7061794a1868747470733a2f2f6578616d706c652e636f6d2f70617373621a68747470733a
-              2f2f6578616d706c652e636f6d2f7265706f7274680112440801124053525dd0516bc334472f7953fc119924ab63978f
-              039a5927e83c8b1b600e122b17becc3f94b842a7053b9c52e0b1a7a3fc33134be26add44dc370946f086400e2a25089c
-              021220918086d9660c03e91a36023d365c8674261e7a8c8b7c8c754b4627b691f72b873281010a390a1006d88de43163
-              c009c0f83944f914165d109d02181e22203dbead082063053e50c9e005229f09af64a441f30791d7eff5b677926e480f
-              fa124408011240e415ac06cbc585d3fca4dea649a985e4b9933efe04c1c67cd1ff0cefcc5362a3a35067ab704d0126c6
-              a6802a982273363ccfb904771d972f4d68534545ccf2023281010a390a1006d88de43163c009c0f83944f914165d108e
-              02181e2220d0689bc9fdd0d15b21341c745fc3148a9d3ad9e6b7317926a01db95685181159124408011240d02f274123
-              4346b3d8b824575a3fde31e23d78ece715b072634fa7b05f1e8961436b2f37c58fb663fa833bf622d466a748afeb8915
-              3a155fbc0f29f782ca8d05
-              (683 bytes)
+KeyRequest  = 270 bytes
+KeyAnswer   = 0a25089d021220ba0da070a31acc60f6df85dd1fadbd8f4428d912b5342ac2dafde76eace6493d1af6020aad020a1006
+              d88de43163c009c0f83944f914165d1080e9b5d6061880f2d6ca062080a3052aa5010a5d0a1006d88de43163c009c0f8
+              3944f914165d109d02181e22203dbead082063053e50c9e005229f09af64a441f30791d7eff5b677926e480ffa280232
+              20d0689bc9fdd0d15b21341c745fc3148a9d3ad9e6b7317926a01db95685181159124408011240438b5373e0238ec20f
+              4ed7e77b6884134802ae3bc712aa5049d63da6278b3c7cc9e94eb36c86aee196a909f43ae4d70c0cb745c40c1519ca3a
+              72fcbf5ca498063a10342e393920455552202f206d6f6e7468421768747470733a2f2f6578616d706c652e636f6d2f70
+              61794a1868747470733a2f2f6578616d706c652e636f6d2f70617373621a68747470733a2f2f6578616d706c652e636f
+              6d2f7265706f72746801124408011240cff1d159f999fd8e3f19ffe7beaf2c7e63d565c34cf839cf0d0e67aacb7b9cea
+              b35d4a00e4f95b9685c406973686f464835d2c4c911ade49267eb6bcf1b6df0f2a25089c021220918086d9660c03e91a
+              36023d365c8674261e7a8c8b7c8c754b4627b691f72b8732a5010a5d0a1006d88de43163c009c0f83944f914165d109d
+              02181e22203dbead082063053e50c9e005229f09af64a441f30791d7eff5b677926e480ffa28023220d0689bc9fdd0d1
+              5b21341c745fc3148a9d3ad9e6b7317926a01db95685181159124408011240438b5373e0238ec20f4ed7e77b68841348
+              02ae3bc712aa5049d63da6278b3c7cc9e94eb36c86aee196a909f43ae4d70c0cb745c40c1519ca3a72fcbf5ca4980632
+              83010a3b0a1006d88de43163c009c0f83944f914165d108e02181e2220d0689bc9fdd0d15b21341c745fc3148a9d3ad9
+              e6b7317926a01db956851811592801124408011240ee28b1f678952d0d90fed89930c39c2759d9209cc32f2c7be991ba
+              6e62653fa48756c5d3c5b4bf4940cd0b230a84da6cef69fea7569d4aaf559ad55dcc602007
+              (757 bytes)
 ```
 
 **Sealed segment** (§7.1). The sample file, sealed with the sample nonce under `K(285)` of B:
@@ -1201,12 +1245,12 @@ ShareReport = 0a1006d88de43163c009c0f83944f914165d12aa010a400a1006d88de43163c009
               55ac4f98b95041a13cd11f81113da1ac477d4265a8beea51377df0188083d4d7062880e9b5d6061220d75a980182b10a
               b7d54bfed3c964073a0ee172f3daa62325af021a68f707511a1a4408011240ecef872796b6535d1695d0297bd1223c5b
               c85b18a06a455585b0c0e2cd8bb8cddb5003cd5dfcaf73ca2da724c6edb8b182e933a1811dc21f7ad4d0bd430c7d021a
-              10cf617f4479e97358c9d31741900a90ae225b0a10017da93e9fc9e3079a462d8b461dfc9b124708e0e19e0e12405c9b
-              b5632cc0e1b5329d03e95e3c0a25f86b6319b1135b10fb1ddec574afa5869e20cd368822c3f6b2ad34a7bd744bcb1073
-              f01b8ebc543477c6b582d9edc203225b0a102c2d2e2f28292a2b2425262720212223124708e3e19e0e1240dec38650be
-              6528859ad8069bb343f0ccb2e601af761a22f22188ac1732a33f771ac3d6df40bb3eed37533240946078131db4c38308
-              80788103142e66992a9100
-              (395 bytes)
+              10cf617f4479e97358c9d31741900a90ae225f0a10017da93e9fc9e3079a462d8b461dfc9b124b08e0e19e0e12440801
+              12405c9bb5632cc0e1b5329d03e95e3c0a25f86b6319b1135b10fb1ddec574afa5869e20cd368822c3f6b2ad34a7bd74
+              4bcb1073f01b8ebc543477c6b582d9edc203225f0a102c2d2e2f28292a2b2425262720212223124b08e3e19e0e124408
+              011240dec38650be6528859ad8069bb343f0ccb2e601af761a22f22188ac1732a33f771ac3d6df40bb3eed3753324094
+              6078131db4c3830880788103142e66992a9100
+              (403 bytes)
 ```
 
 ## Private channels (live.md §10, subscription.md §6.1 and §7)
@@ -1277,17 +1321,17 @@ SignedPass  = 170 bytes
 signed      = "ed3k v1 paid proof" ‖ scope(1) ‖ cf617f4479e97358c9d31741900a90ae ‖ 017da93e9fc9e3079a462d8b461dfc9b ‖ 0000000001c7b0e0      (74 bytes)
 signature   = 1a307bdb5dff116d5d688ab5b55c368c58c1712e587997dafe2bd5f7c4c44e14
               0fbcdef1e307bfebaabbe22dc88d940839b7341d0dbac2bf40076f2b1c376b06
-PassProof   = 08e0e19e0e12401a307bdb5dff116d5d688ab5b55c368c58c1712e587997dafe2bd5f7c4c44e140fbcdef1e307bfebaa
-              bbe22dc88d940839b7341d0dbac2bf40076f2b1c376b06
-              (71 bytes)
+PassProof   = 08e0e19e0e1244080112401a307bdb5dff116d5d688ab5b55c368c58c1712e587997dafe2bd5f7c4c44e140fbcdef1e3
+              07bfebaabbe22dc88d940839b7341d0dbac2bf40076f2b1c376b06
+              (75 bytes)
 KeyAnswer   = { refusal = KEY_NO_PASS, pass, pass_proof, private_proof }
             = 20013aaa010a400a1006d88de43163c009c0f83944f914165d12202fb9f0ee9c5a71d7338a67edf9546a60dc3eccb559
               e8da2426fa9f4db6afaf2e188083d4d7062880e9b5d6061220d75a980182b10ab7d54bfed3c964073a0ee172f3daa623
               25af021a68f707511a1a440801124046dbb39a04ca8a2509cdee9fa3f9aa0c501a42bdb98582399432a4b85de12670d4
-              4df70df52a6c35b2f9b0f9fae03b5c27eb2a1f930084e0f1b0bebdad92aa06424708e0e19e0e12401a307bdb5dff116d
-              5d688ab5b55c368c58c1712e587997dafe2bd5f7c4c44e140fbcdef1e307bfebaabbe22dc88d940839b7341d0dbac2bf
-              40076f2b1c376b064a106aae22f04b9b9e987e0318b3a8f8282a
-              (266 bytes)
+              4df70df52a6c35b2f9b0f9fae03b5c27eb2a1f930084e0f1b0bebdad92aa06424b08e0e19e0e1244080112401a307bdb
+              5dff116d5d688ab5b55c368c58c1712e587997dafe2bd5f7c4c44e140fbcdef1e307bfebaabbe22dc88d940839b7341d
+              0dbac2bf40076f2b1c376b064a106aae22f04b9b9e987e0318b3a8f8282a
+              (270 bytes)
 ```
 
 ## Rooms (room.md §1.2, §2, §3 and §4)
@@ -1325,9 +1369,9 @@ RoomState.proof = H("ed3k v1 room answer", k ‖ joiner ‖ peer)[0..16) = 695cd
 signed      = "ed3k v1 room proof" ‖ room ‖ joiner ‖ peer ‖ 0000000001c7b0e0      (74 bytes)
 signature   = cf8a50f90dcc21af08f96d9a3ea7ae7ff628f05d7fbe85e7ba4c167160967146
               98be25ee36c6c13b31b48ebb7590011d833a6fb3552ba16eaf92810a66db6b0f
-RoomProof   = 08e0e19e0e1240cf8a50f90dcc21af08f96d9a3ea7ae7ff628f05d7fbe85e7ba4c16716096714698be25ee36c6c13b31
-              b48ebb7590011d833a6fb3552ba16eaf92810a66db6b0f
-              (71 bytes)
+RoomProof   = 08e0e19e0e124408011240cf8a50f90dcc21af08f96d9a3ea7ae7ff628f05d7fbe85e7ba4c16716096714698be25ee36
+              c6c13b31b48ebb7590011d833a6fb3552ba16eaf92810a66db6b0f
+              (75 bytes)
 ```
 
 **Generation 1** (room.md §3.2). `g` is 32 bytes, byte *i* = `0x6b XOR i`. The moderator's
@@ -1336,38 +1380,42 @@ second key converted (Protocol.md §6.4):
 
 ```
 g           = 6b6a69686f6e6d6c63626160676665647b7a79787f7e7d7c7372717077767574
-key_id      = H("ed3k v1 room key id", k ‖ g)[0..8) = ffed21bf5081085b
+key_id      = H("ed3k v1 room key id", k ‖ g)[0..16) = ffed21bf5081085b4774ad9db873d492
 k_post      = H("ed3k v1 room generation", k ‖ g) = cfa0e7848bd39539f75281840668b6aa7210cbacd62eeeb2859e5993b321084d
 x member    = 25c704c594b88afc00a76b69d1ed2b984d7e22550f3ed0802d04fbcd07d38d47
 X25519      = X25519(x, x member) = a7d9a07bbadd1d7eca0e1b1bb7fb003f80ad4195bca2af0cad2eb93898538d36
 kw          = H("ed3k v1 room wrap", X25519 ‖ e ‖ member key ‖ 0000000000000001) = c46a57f293af1a975d7512c82498ebbeaf00cbc3b1d80e1dfec512e140c047c8
 wrap        = ChaCha20-Poly1305(kw, 000000000000000000000000, g) = 4a87ae909a215c5dbac2cc5d1b145f3e8005ed4f72c7dff8da82167f8a660350147896e5d08b03eaa8289c0729a90ae4
 KeyDrop     = { gen = 1, key_id, issued = time, e, wraps = member ID ‖ wrap }
-            = 08011208ffed21bf5081085b1880e9b5d60622208520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98e
-              aa9b4e6a2a40017da93e9fc9e3079a462d8b461dfc9b4a87ae909a215c5dbac2cc5d1b145f3e8005ed4f72c7dff8da82
-              167f8a660350147896e5d08b03eaa8289c0729a90ae4
-              (118 bytes)
+            = 08011210ffed21bf5081085b4774ad9db873d4921880e9b5d60622208520f0098930a754748b7ddcb43ef75a0dbf3a0d
+              26381af4eba4a98eaa9b4e6a2a40017da93e9fc9e3079a462d8b461dfc9b4a87ae909a215c5dbac2cc5d1b145f3e8005
+              ed4f72c7dff8da82167f8a660350147896e5d08b03eaa8289c0729a90ae4
+              (126 bytes)
 ```
 
 **A sealed post** (room.md §2.5, §3). The text is the 10 ASCII bytes `hello room`, sealed with
-the sample nonce. A member signs the item with its member key:
+the sample nonce under per-post `k_msg = H("ed3k v1 room post key", k_post ‖ member key ‖ nonce)`.
+A member signs the item with its member key:
 
 ```
 RoomText    = 0a0a68656c6c6f20726f6f6d
-sealed      = 000102030405060708090a0b48a7a68735c996d7bd7546d6      closed room, under k_post
-sealed      = 000102030405060708090a0b2fb60c631a623f8d9780857d      private room, under k_data
+k_msg       = 42076c84406764ef476b03839252e923ea3ec960b2a1af4366f281609f748404      closed room, from k_post
+sealed      = 000102030405060708090a0b3ef2173add53aeccd87821fb      closed room, under k_msg
+k_msg       = f9d979aeb3640e7da2090ff8276355d751e09a862acf82c8510506ac02bbabbf      private room, from k_data
+sealed      = 000102030405060708090a0b8f888df9af3f121d8bc1626d      private room, under k_msg
 RoomPost    = { sent = time, sealed, gen = 1, key_id }
-            = 0880e9b5d6061a18000102030405060708090a0b48a7a68735c996d7bd7546d620012a08ffed21bf5081085b
-RoomBody    = { post } = 46 bytes
-signed      = "ed3k v1 room item" ‖ room ‖ RoomBody      (79 bytes)
-signature   = 01ece4c92da6c177f9c35104cc081fc559b82e97263b258a1331dd2f6fd8fb6f
-              eab359c18aa60de18a826e63897dd3593c1039ade317acee288b0c1b05448202
-RoomItem    = 0a2e2a2c0880e9b5d6061a18000102030405060708090a0b48a7a68735c996d7bd7546d620012a08ffed21bf5081085b
-              12203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c1a440801124001ece4c92da6c177
-              f9c35104cc081fc559b82e97263b258a1331dd2f6fd8fb6feab359c18aa60de18a826e63897dd3593c1039ade317acee
-              288b0c1b05448202
-              (152 bytes)
-post id     = H("ed3k v1 room post", room ‖ member key ‖ RoomBody)[0..16) = 58c09ebe9c7c2fa33adac5347b9d9384
+            = 0880e9b5d6061a18000102030405060708090a0b3ef2173add53aeccd87821fb20012a10ffed21bf5081085b4774ad9d
+              b873d492
+RoomBody    = { post } = 54 bytes
+signed      = "ed3k v1 room item" ‖ room ‖ RoomBody      (87 bytes)
+signature   = 50bbf69b9d112a4dcc7deba993b52832088f580f853c06a40c18b5471781b409
+              25541bf3053a77bc9e2af021946bb4a0649878da566f57ae703636066db4ec01
+RoomItem    = 0a362a340880e9b5d6061a18000102030405060708090a0b3ef2173add53aeccd87821fb20012a10ffed21bf5081085b
+              4774ad9db873d49212203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c1a4408011240
+              50bbf69b9d112a4dcc7deba993b52832088f580f853c06a40c18b5471781b40925541bf3053a77bc9e2af021946bb4a0
+              649878da566f57ae703636066db4ec01
+              (160 bytes)
+post id     = H("ed3k v1 room post", room ‖ member key ‖ RoomBody)[0..16) = 6dbd95626cac38667bc6939e4983d691
 ```
 
 **A private chat invite** (room.md §2.7), in the public room above, to the second key as member key; the
@@ -1787,21 +1835,34 @@ GwDelegation = 0a10d867a3bb17dd844da2d0a0a09594560f12203d4017c3e843895a92b70aa74
 ```
 
 **Delegated presence** (gateway.md §3.2). `Presence { issued = time, expires = time + 15 min,
-nick "phone" }`, signed by the gateway's key; `key` is the member key:
+nick "phone", member = member key }`, signed by the gateway's key; `key` is the member key:
 
 ```
-RoomBody     = 22130880e9b5d6061084f0b5d6061a0570686f6e65
-signed       = "ed3k v1 room item" ‖ room ‖ RoomBody      (54 bytes)
-signature    = a8517a4b3b74397408eae005dcb8e8f678090b68f2eb288458ebafcf4e66ed33
-               3aa4bca1078fc244e883d29eb8c0105663d4a884804cac15c7feacda57b08000
-RoomItem     = 0a1522130880e9b5d6061084f0b5d6061a0570686f6e6512203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec496
-               8cc0cd55f12af4660c1a4408011240a8517a4b3b74397408eae005dcb8e8f678090b68f2eb288458ebafcf4e66ed333a
-               a4bca1078fc244e883d29eb8c0105663d4a884804cac15c7feacda57b0800022a8010a10d867a3bb17dd844da2d0a0a0
-               9594560f12203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c1a20d75a980182b10ab7
-               d54bfed3c964073a0ee172f3daa62325af021a68f707511a2080e9b5d6062880dedad6063244080112405df5830f7062
-               ebe04f554b993d84421eeaaf24449ca7d69d7677ad96f38acf7e58fb24935b8239064f00dda5d594a90af7bfdc615424
-               89ab90687378df92c303
-               (298 bytes)
+RoomBody     = 22350880e9b5d6061084f0b5d6061a0570686f6e653a203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0
+               cd55f12af4660c
+signed       = "ed3k v1 room item" ‖ room ‖ RoomBody      (88 bytes)
+signature    = b5063fe2133e5588717908df400d709973ce0827ed5dd66c9b4a614676a36a61
+               1f5c135d6b36748148e32a5c46081e1682dcb9acd6635fa45767ba77563e4e0d
+RoomItem     = 0a3722350880e9b5d6061084f0b5d6061a0570686f6e653a203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec496
+               8cc0cd55f12af4660c12203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c1a44080112
+               40b5063fe2133e5588717908df400d709973ce0827ed5dd66c9b4a614676a36a611f5c135d6b36748148e32a5c46081e
+               1682dcb9acd6635fa45767ba77563e4e0d22a8010a10d867a3bb17dd844da2d0a0a09594560f12203d4017c3e843895a
+               92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c1a20d75a980182b10ab7d54bfed3c964073a0ee172f3daa6
+               2325af021a68f707511a2080e9b5d6062880dedad6063244080112405df5830f7062ebe04f554b993d84421eeaaf2444
+               9ca7d69d7677ad96f38acf7e58fb24935b8239064f00dda5d594a90af7bfdc61542489ab90687378df92c303
+               (332 bytes)
+```
+
+**Delegated closed-room proof** (gateway.md §3.2), sent by the gateway (`cf617f4479e97358c9d31741900a90ae`) to the
+peer of the second key (`017da93e9fc9e3079a462d8b461dfc9b`) on behalf of `member key`, at minute 29864160:
+
+```
+signed       = "ed3k v1 room delegated proof" ‖ room ‖ member key ‖ gateway node ID ‖ peer node ID ‖ 0000000001c7b0e0      (116 bytes)
+signature    = 6b991f2d7d440cfb59e9ae7b3cc805d992a39f1fa5bfa338e94a72d78abacbd7
+               ae5ba5861c616c5901f50a5809a4a5e26bfb2ac0010c8afe0540c2b3685e5e07
+RoomProof    = 08e0e19e0e1244080112406b991f2d7d440cfb59e9ae7b3cc805d992a39f1fa5bfa338e94a72d78abacbd7ae5ba5861c
+               616c5901f50a5809a4a5e26bfb2ac0010c8afe0540c2b3685e5e07
+               (75 bytes)
 ```
 
 **Account puzzle** (gateway.md §1.1), at 13 bits:
@@ -1815,11 +1876,51 @@ nonce 00000000000019a9: out = 0003a31a626f17e8c399b2edae10837f27f01984b79b1d0c74
 ```
 
 The second nonce is the lowest one, counted as a big-endian number from 1, that gives 13 zero
-bits. The first `GwRequest` with it, `{ seq = 1, hello { nonce, epoch } }`, as a frame; type 64
-takes a two-byte tag (Protocol.md §5.1):
+bits. The first `GwRequest` with it, `{ seq = 1, hello { nonce, epoch, paged = true } }`, as a
+frame; type 64 takes a two-byte tag (Protocol.md §5.1):
 
 ```
-frame        = 8001100801120c09a91900000000000010b305
+frame        = 8001120801120e09a91900000000000010b3052801
+```
+
+## Hoster proxy (proxy.md §4, §6.2 and §9)
+
+The proxy is the node of the sample key (`d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a`). Sample day is `20739` (`00005103`), `expires`
+`1791936000`.
+
+**Proxy ad** (proxy.md §9) for `example.com`: `floor` = 3,000,000 µ/MiB, `max_size` = 1 GiB,
+`quota` = 10 GiB, `resumable` = true:
+
+```
+target      = H("ed3k v1 proxy", "example.com")[0..16) = 5237c9f9b9485e7fe17dbc339f4841fe
+ProxyAd     = 0a0b6578616d706c652e636f6d10c08db7011880808080042080808080282801
+              (32 bytes)
+Record      = { expires = 1791936000, proxy = ProxyAd }
+            = 08808cbbd60672200a0b6578616d706c652e636f6d10c08db7011880808080042080808080282801
+              (40 bytes)
+signed      = "ed3k v1 record" ‖ 11 (PROXY) ‖ target ‖ Record      (71 bytes)
+signature   = b9c5229c319c0d3e7c06ce7ebd3c101abe2e850d61e273c53886f8f4f117e713
+              5ad4fe1468aeb5514b88c84e7a5d51017ee134a3663752776aa07f885ae09703
+Signed      = 0a2808808cbbd60672200a0b6578616d706c652e636f6d10c08db70118808080800420808080802828011a4408011240
+              b9c5229c319c0d3e7c06ce7ebd3c101abe2e850d61e273c53886f8f4f117e7135ad4fe1468aeb5514b88c84e7a5d5101
+              7ee134a3663752776aa07f885ae09703
+              (112 bytes)
+```
+
+**Piece commitment** (proxy.md §6.2) for the 16-byte sample file at `https://example.com/file.bin`
+(`canonical` = `example.com/file.bin`), piece `index` = 0, `day` = 20739. For a file of one block
+or less, `cv` and `blocks` are both the file's root; `index` = 0 is default and omitted:
+
+```
+link id     = H("ed3k v1 url", "example.com/file.bin") = ff7144678641361e3f5d3b272ee5d9676d87801bde909c057a5f72c1f2512b41
+signed      = "ed3k v1 proxy commit" ‖ link id ‖ 0000000000000010 ‖ 00000000 ‖ 00005103 ‖ cv      (100 bytes)
+signature   = bcd2c9ed4853f6bc88fe1cf065d375d53a067c77470db4a6762cc2931b6aa98e
+              1634e1df2e03e7de945f6147b083734f0d1c43011d8f9af6f545a2549d97b602
+PieceCommit = { index = 0, cv = root, blocks = root, sigs, day = 20739 }
+            = 1220453b9482e0d4f14e084be18f10b4b16b0f61bfa2ffae0f6e48fc4a0e9bc3e3941a20453b9482e0d4f14e084be18f
+              10b4b16b0f61bfa2ffae0f6e48fc4a0e9bc3e394224408011240bcd2c9ed4853f6bc88fe1cf065d375d53a067c77470d
+              b4a6762cc2931b6aa98e1634e1df2e03e7de945f6147b083734f0d1c43011d8f9af6f545a2549d97b6022883a201
+              (142 bytes)
 ```
 ## Routed services (service.md §1, §4.4, §4.5, §5.1)
 

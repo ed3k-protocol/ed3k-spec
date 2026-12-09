@@ -33,7 +33,7 @@ places; where this note differs from it, the code was followed.
 | Transport | uTP over UDP, own obfuscation, own channel encryption | QUIC with TLS 1.3, obfuscation layer (§4) |
 | Node ID | SHA-256 of an EC key, folded to 128 bits; not bound to the address | BLAKE3 of an Ed25519 key; routing ID bound to the address (§6.3) |
 | Kad messages | a stream and a handshake per queried node | one request/answer exchange per node (§10.3) |
-| Record kinds | free: a path and a payload, handled by scripts | fixed: 13 kinds in version 1 (§10.3), each with the checks of the document that defines it |
+| Record kinds | free: a path and a payload, handled by scripts | fixed: 17 kinds in version 1 (§10.3), each with the checks of the document that defines it |
 | Peers find each other | by identity and a rendezvous area in the DHT; data runs through relay nodes | by address; relays carry signalling only (§9.4) |
 | File hash | SHA-256 tree, 256 KB leaves, top 12 levels kept | BLAKE3 tree, 256 KiB blocks, all levels (§7) |
 | Multi-file | cross hash over a set, list fetched from peers or the DHT | manifest file (extension) |
@@ -231,7 +231,7 @@ and completing a file without a hash.
 | Responsible for a target | within the distance of the 20th closest node known after a self lookup | fewer than K verified contacts closer (§10.3) |
 | Lookup parallelism | 2 | 3 |
 | Cost per queried node | uTP stream and key exchange; a cached key is reused later | QUIC handshake (§10.5) |
-| Record lifetime | asked by the publisher, at most 90 days; in effect 90 days for most records | 5 h and 24 h, in the signed record (§10.3) |
+| Record lifetime | asked by the publisher, at most 90 days; in effect 90 days for most records | 10 min to 7 days by kind (5 h sources, 24 h–7 days signed records, 8 days `MAIL`; §10.3) |
 | Records per target | 1,000, shared by all kinds; refused when full | per kind; keyword targets as in §10.8 |
 | Store answer | expiry per record, and a load figure | result per record, `load`, `spill` |
 | Who may replace a record | the same key; other keys add a row | the same publisher (§10.7) |
@@ -265,7 +265,7 @@ and completing a file without a hash.
 | Symmetric NAT | inferred when peers see different ports | the same |
 | Port mapping (UPnP, PCP) | not found | first step (§9.1) |
 | Helper for an unreachable node | 1 random node per protocol; not checked to be reachable itself | 2 relays, `ROUTER` nodes with `RELAY` set (§9.4) |
-| Helper capacity | 10 | at least 8 (§9.4) |
+| Helper capacity | 10 | at least 1, recommended 8 (§9.4) |
 | Forward limit | none; forwards for anyone | 30 per minute per leaf, 3 per initiator (§9.4) |
 | Who dials after the punch | decided by comparing two keys | fixed: the initiator (§9.5) |
 
@@ -273,7 +273,7 @@ and completing a file without a hash.
   datagram to any address. ed3k closed that in §9.3.
 - NeoKad's own code notes that a helper that talked to the tested node shortly before can
   still pass its NAT, so unreachable nodes test as open in a small network. ed3k counts a test
-  only when it comes "from a node it had never sent to" (§9.2).
+  only when it comes from a host the node sent nothing to in the last 60 min (§9.2, §9.3).
 - The signalling for hole punching exists in NeoKad, but the step that turns a punched path
   into a usable connection has no caller *(by reading)*. Its numbers are therefore not evidence
   for or against a design.

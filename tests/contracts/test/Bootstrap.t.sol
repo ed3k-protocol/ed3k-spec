@@ -87,4 +87,15 @@ contract BootstrapTest is Base {
         pay(alicePk, carol, uint64(10 * UNIT));
         assertEq(L.balanceOf(carol), 0);
     }
+
+    function test_burnForStakeBlockedDuringBootstrap() public {
+        fund(alice, 100);
+        vm.prank(alice);
+        vm.expectRevert(CreditLedger.StakeOff.selector);
+        L.burnForStake(10 * UNIT, alice);
+        vm.warp(T0 + 180 days);
+        vm.prank(alice);
+        uint256 id = L.burnForStake(10 * UNIT, alice);
+        assertEq(id, 1);
+    }
 }

@@ -76,8 +76,8 @@ chain, and two messages with the same number show that something is wrong: the k
 on two devices, or someone else has it. Clients stop following such a feed.
 
 [`file-set.md`](../extensions/file-set.md) §8 weighed a pointer to the previous version as "a
-history, not a way forward". A storing node already refuses a second head with the same `seq`
-and another root (§5.2 there).
+history, not a way forward". On the same `seq` and another root, a storing node keeps the lower
+root (§5.2 there) so nodes converge rather than freezing on first arrival.
 
 | Pro | Con |
 |---|---|

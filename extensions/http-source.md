@@ -72,9 +72,10 @@ message SealedChunk {         // not `Sealed`, the record of hidden-set.md
 | Link | `wh=<url>` in `ed3k:file` (`Protocol.md` §13.2) | hash body of the file (§3.1) |
 | Link | `ed3k:cache` | a cache server and its upload key (§4.1) |
 
-Fields sent on a file stream only to peers that set `HTTP`. Storing node keeps and returns
-`Store.http` whether or not it sets the bit, checking limits only, as for every extension record
-(`Protocol.md` §10.3). Nodes without the extension ignore the fields elsewhere (`Protocol.md`
+Fields sent on a file stream only to peers that set `HTTP`, except `FileRequest.http_results`
+which is also sent to peers that set `LINKS` ([`hoster.md`](hoster.md) §2). Storing node keeps and
+returns `Store.http` whether or not it sets the bit, checking limits only, as for every extension
+record (`Protocol.md` §10.3). Nodes without the extension ignore the fields elsewhere (`Protocol.md`
 §16); nothing else changes for them.
 
 ### 2.1 In the file stream
@@ -105,10 +106,14 @@ message HttpResult {
 ```
 
   Codes and numbers = HTTP Cache's. Codes 8 to 10: file-hoster links extension
-  ([`hoster.md`](hoster.md) §2). After 3 *(initial)* results of 5, 6 or 7 from downloaders in 3
-  different sites ([`ip-diversity.md`](ip-diversity.md) §1), uploader stops handing out that
-  source. `bytes` reported with `OK` only: on failure it would tell the URL's namer how much
-  exists.
+  ([`hoster.md`](hoster.md) §2). Uploader accepts `HttpResult` entries only for `url_id`s it
+  actually offered on that file stream (at most 16 *(initial)* per `FileRequest`; excess ignored)
+  and ignores failure votes from addressless connections ([`hops.md`](hops.md) §3). After 3
+  *(initial)* results of `SIZE_MISMATCH` (6) or `CORRUPT` (7) within 24 h *(initial)* from
+  downloaders in 3 different sites ([`ip-diversity.md`](ip-diversity.md) §1), uploader stops
+  handing out that source (`HTTP_FAILED` is transient and does not blackhole a source; an `OK`
+  result or 24 h expiry clears prior failure votes). `bytes` reported with `OK` only: on failure
+  it would tell the URL's namer how much exists.
 
 ### 2.2 In Kad
 
@@ -139,9 +144,14 @@ Kad record.
 - Plain source SHOULD support `Range`. One answering 200 to a range request is read from body
   start, or not used.
 - Sealed chunk read as in HTTP Cache: SHA-256 of whole ciphertext checked against `digest`,
-  padding checked, plaintext then to BLAKE3 verification. CBC allows resuming at any multiple of
-  16 bytes, preceding block as chaining value.
-- Response refused when its length or `Content-Range` disagrees with the description.
+  PKCS#7 padding checked (pad length 1 to 16, every padding byte equal to that length), plaintext
+  then to BLAKE3 verification. CBC allows resuming at any multiple of 16 bytes, preceding block as
+  chaining value.
+- Response refused when its length or `Content-Range` disagrees with the description; on chunked or
+  unknown-length responses, downloader aborts immediately (`SIZE_MISMATCH`) if received bytes
+  exceed the expected range or file length.
+- Timeouts *(initial)*: 15 s to connect, 30 s for response headers, and 30 s with no body bytes
+  received (`HTTP_FAILED`), preventing slow-drip servers from pinning fetch slots indefinitely.
 - Requests carry `Accept-Encoding: identity`; response with `Content-Encoding` other than
   `identity` refused (`HTTP_FAILED`).
 - ≤ 3 redirects followed *(initial)*; every target passes §5 checks.
@@ -228,8 +238,12 @@ change:
 - The user MAY name a proxy for the anonymous key's HTTP: then every request for such a file
   (data, hash body, each redirect) goes through that proxy only. Never directly, never through
   the node key's proxy; proxy gone or unreachable → request fails, nothing falls back.
-- Names resolved through the proxy too (proxy-side or DNS over HTTPS through it); the local
-  resolver never sees them.
+- Names resolved through the proxy too (DNS over HTTPS or DNS through the proxy), NEVER via the
+  local resolver; the client MUST still run §5's global-unicast check locally on the resolved
+  address and connect through a SOCKS5 or HTTP `CONNECT` proxy using that validated literal IP
+  (with original `Host` and TLS SNI). Plain HTTP proxies that do not support `CONNECT` cannot
+  enforce §5's connect-IP check safely and MUST NOT be used unless the proxy itself enforces
+  non-private destination blocking.
 - Off by default; the user turns it on. The client SHOULD say what it gives: the proxy's operator
   sees the address and every file fetched; the HTTP server sees the proxy. Not hidden like a
   path (§2 of [`hops.md`](hops.md)): one operator, who can log.
@@ -295,8 +309,8 @@ ed3k:cache?url=<url-encoded base URL>&key=<upload key>[&dn=<url-encoded name>][&
 | `kid` | key name, for display |
 
 - **The link is the credential**: whoever holds it can upload under that key. A client MUST ask
-  the user before applying it, and MUST NOT write the key to a log or show it in an error
-  message.
+  the user before applying it, SHOULD warn if `url` uses cleartext `http` (exposing `key` on the
+  path), and MUST NOT write the key to a log or show it in an error message.
 - Link longer than 4,096 bytes, or `url`/`key` breaking the rules above, or `url` or `key` repeated →
   refused whole. Unknown parameters ignored.
 - Same three things as HTTP Cache's own eD2K link (name, base URL, secret), so a server can show
@@ -316,7 +330,7 @@ A source is a URL someone else chose. Fetch only when all hold:
 
 | Check | Rule |
 |---|---|
-| Scheme | `http` or `https`, with host; no user name or password in the URL |
+| Scheme | `http` or `https`, with host; no user name or password, no ASCII control characters, no IPv6 zone ID; port absent or 1–65535 and not a WHATWG restricted bad port |
 | Target address | global unicast, for first URL and every redirect (below) |
 | Range | `offset` and `length` inside the file, covering bytes still wanted. `offset` is below file size, so a size-0 file's source never passes |
 | Sealed | `length` 1 to 16 MiB (hoster link: to 4 GiB); `alg` known; key 32 B, IV 16 B, digest 32 B; `expires` set, ≥ 120 s *(initial)* ahead (hoster link: also 0) |
@@ -336,24 +350,26 @@ A source is a URL someone else chose. Fetch only when all hold:
   inner address via such a prefix is refused like the inner address.
 - **The one exception is a named network** (`net_id` not empty, `Protocol.md` §4.3): private
   ranges of `Protocol.md` §8.2 allowed too. Never in the public network.
-- **Through a proxy**: node resolves and checks itself, passes the literal to the proxy, original
-  name in `Host` and, for `https`, as TLS server name (SNI) and in the certificate check.
-  Follows redirects itself so every target is checked alike. Node unable to resolve itself, or whose
-  proxy takes names only → source not used.
+- **Through a proxy**: node resolves (locally for normal keys, or via DoH/DNS-through-proxy for
+  anonymous keys per §3.2) and checks the resolved address itself, then connects through a SOCKS5
+  or HTTP `CONNECT` proxy to the validated literal IP, sending the original name in `Host` and,
+  for `https`, as TLS server name (SNI) and in the certificate check. Follows redirects itself so
+  every target is checked alike. Node unable to validate the connect IP (e.g. a name-only or
+  plain-forwarding HTTP proxy without `CONNECT`) → source not used.
 
 **What is reported.** A peer that named a URL MUST NOT learn from the result how a name resolves
 at the downloader. So the result (§2.1) depends on the check:
 
 | Failed | `HttpResult.code` |
 |---|---|
-| Scheme, or URL form: no host, user name or password, longer than 1,024 bytes | `BAD_SOURCE` |
+| Scheme, or URL form: no host, user name or password, bad port, zone ID, control chars, longer than 1,024 bytes | `BAD_SOURCE` |
 | Range: `offset` and `length` not inside the file, `offset` = file size, or size-0 file | `BAD_SOURCE` |
 | Range: inside the file, but not wanted | `NOT_WANTED` |
 | Sealed: size, `alg`, key/IV/digest lengths, `expires` | `BAD_SOURCE` |
 | Target address, first URL or redirect, literal or resolved | `HTTP_FAILED` |
 | Scheme or form of a redirect target | `HTTP_FAILED` |
-| Load | `BUSY` |
-| Fetch limits: failed or pending fetches per file, per namer or per host | `BUSY` |
+| Local concurrent-fetch load | `BUSY` |
+| IP-based fetch limits: failed or pending fetches per file, per namer or per host | `HTTP_FAILED` |
 
 `BAD_SOURCE` = what every node decides alike from the description alone; says nothing of the
 downloader's network. Refused address reported like an unreachable server.
@@ -373,7 +389,9 @@ Node IDs cost nothing, so per-namer counts alone don't bound a host's load.
 
 - **Who named the URL**: sending peer, by node ID. Kad-answer source: pair (target, answering
   node).
-- **Pending**: from request until response header arrives; then failure or nothing.
+- **Pending**: from request until at least 1 block verifies (or the fetch finishes cleanly); then
+  failure or nothing. Keeping a fetch pending past response headers prevents slow-drip servers
+  from bypassing fetch limits.
 - Redirected fetch counts at every chain address, first included; each checked against these
   limits before its request, pending from it, literal or resolved. A chain
   ended by a later address (refused by these limits or the address check) is a failure at every

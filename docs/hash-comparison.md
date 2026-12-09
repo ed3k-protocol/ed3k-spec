@@ -78,7 +78,7 @@ Bao calls the block size `chunk_log`: a block is 2^`chunk_log` chunks of 1 KiB. 
 | Largest block in memory (also after decompression) | 256 KiB | 1 MiB |
 | File needs no hash exchange | ≤ 256 KiB | ≤ 1 MiB |
 | Blocks per 4 MiB piece | 16 | 4 |
-| `GetBlocks` entries for the same range | 4× | 1× |
+| `BlockRequest` entries for the same range | 4× | 1× |
 
 **256 KiB is kept.**
 

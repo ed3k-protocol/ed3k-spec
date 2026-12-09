@@ -259,7 +259,9 @@ to browse.
 **Proposal:** a signed record, kind TBD, listing up to N room links and index node endpoints a
 key recommends, renewed like any signed record (§10.7) and followable via
 [`pubsub`](../extensions/pubsub.md). A client merges the lists of keys it trusts; nothing is
-trusted by default. Not a separate network: just a set whose members are links.
+trusted by default. Not a separate network: just a set whose members are links. *(Update: listed
+rooms and `RoomListQuery`/`RoomList` were added in [`room.md`](../extensions/room.md) §2.9; an
+index-node directory remains open.)*
 
 #### 5.2.5 Index node forgets a client's records with their lifetime
 

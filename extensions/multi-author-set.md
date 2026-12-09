@@ -77,7 +77,7 @@ refused, head `REJECTED`.
 ```protobuf
 // in SetFile (file-set.md §1):
 SignedGrant grant = 4;
-repeated CoSig cosigs = 5;    // each over "ed3k v1 set cosig" ‖ body: not the sole-author string "ed3k v1 set manifest" of file-set.md §2.4, so a cosig is no signature of a set of one's own
+repeated CoSig cosigs = 5;    // each over "ed3k v1 set cosig" ‖ key(32) ‖ Grant.number(8, big-endian) ‖ body: bound to owner key and grant number, and not the sole-author string "ed3k v1 set manifest" of file-set.md §2.4, so a cosig cannot be transplanted across sets or replayed under another grant
 ```
 
 - `SetFile.key` = owner key, as before. `SetFile.sigs` empty: a signed manifest has exactly one
@@ -121,9 +121,12 @@ later one to outrank that grant's heads.
 
 - Once a storing node holds a joint head, an owner-key-only head no longer replaces it. To
   write alone again, owner signs a grant naming its own key.
-- A removed co-owner can still show an old head with the old grant to a storing node that never saw
-  the new one, as with any old head (`file-set.md` §5.2); the order above makes searchers
-  prefer the newer grant.
+- A removed co-owner can still re-sign `Record.expires` on an old head carrying its old grant and
+  store it at a node that has not seen a newer grant (unlike an owner-signed head, whose `expires`
+  cannot be extended without the owner key); the order above ensures that once the owner publishes
+  a head under a higher `Grant.number`, storing nodes answer the old grant `OLDER` and searchers
+  prefer the newer grant. An owner removing a co-owner MUST therefore publish and keep renewing a
+  head under a higher `Grant.number`.
 - With 8 keys and 4 signatures the record is about 900 bytes, inside the 1 KiB of `Protocol.md` §10.7.
   Hence in a joint head `Head.name` is empty (§1.1) and `id` at most 16 bytes; else storing node →
   `REJECTED`.
@@ -163,15 +166,19 @@ message Mount {
   like a refused inner manifest (`file-set.md` §2.5).
 - Reader follows set (`key`, `id`) like any changing set, by its own head. A newer version
   replaces the outer manifest's one when valid and within limits; otherwise the previous stays.
-- **Limits measured on manifests the reader opened,** not claims: files listed by the mounted
-  version and inner sets below, and their `size` sum, count against `max_files` and `max_size`. Every `files` entry counts, `set` members included,
-  with its `size`, as for the total of `file-set.md` §2.5. `set_files` and `set_size` are for display
-  (`file-set.md` §2.5), unused here. A mount below counts with the version the reader
-  shows: the one its outer manifest names until a newer is taken. Newer mount version taken
-  only once every manifest below it is fetched or refused (a refused one counts nothing), and
-  only if it and every mount above stay within limits; else previous kept. A manifest below
-  not fetched yet holds the newer version back; one the reader holds, verified, counts as fetched; `file-set.md` §2.5 "nothing counted until it
-  is" is for display only here.
+- **Limits measured on manifests the reader opened,** not claims: `files` and `dirs` entries
+  (`len(files) + len(dirs)`) listed by the mounted version and inner sets below, and their `size`
+  sum (computed with overflow-checked `uint64` arithmetic; an overflow exceeds `max_size` and
+  fails), count against `max_files` and `max_size`. Every `files` entry (`set` members included,
+  with its `size`) and every `dirs` entry counts, as for the total of `file-set.md` §2.5.
+  `set_files` and `set_size` are for display (`file-set.md` §2.5), unused here. A mount whose
+  `(key, id)` already appears among its ancestor sets (a mount cycle) MUST be refused. A mount
+  below counts with the version the reader shows: the one its outer manifest names until a newer is
+  taken. Newer mount version taken only once every manifest below it is fetched or refused (a
+  refused one counts nothing), and only if it and every mount above stay within limits; else
+  previous kept. A manifest below not fetched yet holds the newer version back; one the reader
+  holds, verified, counts as fetched; `file-set.md` §2.5 "nothing counted until it is" is for
+  display only here.
 - **The outer signature covers the mount, not what will be in it:** this key may fill this
   directory, up to these limits.
 - Mounted set may have co-owners (§1) and own mounts; `file-set.md` §2.5 depth and total
@@ -225,11 +232,16 @@ message Change {
 ```
 
 - Rules are part of the manifest: signed by the owner or co-owners, changed by a new version.
+  `open` is valid only in a top-level signed manifest (never in an unsigned manifest or any inner
+  set, mounted or not; readers refuse or ignore `open` elsewhere).
 - At most 8 *(initial)* issuers and 4,096 *(initial)* changes. Reader refuses a manifest with
   more, or an `Issuer.key` not 32 bytes, or a `Change.author` not 16 bytes.
-- **Caps**: a part ≤ 64 MiB and 256 files *(initial)* whatever the rules say, its manifest
-  ≤ 64 KiB.
-- `max_size`, `max_files` of `Open` and `Issuer` lower the caps; 0 = caps alone.
+- **Caps**: a part ≤ 64 MiB (checked with overflow-safe `uint64` sums) and ≤ 256 `files` + `dirs`
+  entries (`len(files) + len(dirs)`) *(initial)* whatever the rules say, its manifest ≤ 64 KiB, and
+  every path `<Open.dir>/<author node ID>/<part dirs>` MUST stay within `file-set.md` §2.5's
+  32-component directory depth limit.
+- `max_size`, `max_files` of `Open` and `Issuer` lower the caps (`max_files` counting
+  `len(files) + len(dirs)`); 0 = caps alone.
 - `dir` MUST NOT be empty; follows path rules of `file-set.md` §2.2 and MUST NOT hold own
   members or directories: no member's directory and no `dirs` entry is `dir` or below it, no
   member's path is `dir` or a directory above it. Reader refuses a manifest breaking this.
@@ -250,7 +262,9 @@ message Cert {
 }
 ```
 
-- A certificate is not tied to a set; good wherever the issuer is accepted.
+- A certificate is not tied to a set; good wherever the issuer is accepted. Readers apply a 1 h
+  *(initial)* clock-skew tolerance to `Cert.expires` (accepted if `expires == 0` or
+  `expires > now − 1 h`).
 - Set without issuers: no certificate needed, open to all, limits the only brake.
 
 ### 3.3 The part

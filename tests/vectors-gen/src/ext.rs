@@ -16,7 +16,7 @@ pub(crate) fn conv(seed: &[u8]) -> ([u8; 32], Vec<u8>) {
 
 pub fn run(pk1: &[u8], seed1: &[u8], pk2: &[u8], seed2: &[u8], node_id: &[u8], sample: &[u8]) {
     println!("\n==== markdown of the second batch ====");
-    net_tag();
+    node_list(pk1, seed1, node_id);
     kad(pk1, seed1, pk2, seed2, node_id, sample);
     puzzle(pk1);
     usenet(sample);
@@ -25,9 +25,21 @@ pub fn run(pk1: &[u8], seed1: &[u8], pk2: &[u8], seed2: &[u8], node_id: &[u8], s
     hash_body();
 }
 
-fn net_tag() {
+fn node_list(pk1: &[u8], seed1: &[u8], node_id: &[u8]) {
+    let sk1 = SigningKey::from_bytes(seed1.try_into().unwrap());
+    let sign = |m: &[u8]| { let s = sk1.sign(m); sk1.verifying_key().verify_strict(m, &s).unwrap(); s.to_bytes().to_vec() };
     let net_id = &h("ed3k v1 net", b"ed3k test")[..16];
-    println!("\n## Node list (bootstrap.md §2)\n\n```\nnet_tag(\"ed3k test\") = H(\"ed3k v1 nodes net\", net_id)[0..16) = {}\n```", hx(&h("ed3k v1 nodes net", net_id)[..16]));
+    let ntag = h("ed3k v1 nodes net", net_id)[..16].to_vec();
+    let t: u64 = 1791849600;
+    let compact4 = cat(&[node_id, &[124, 31, 75, 21, 0x12, 0x40]]);
+    let nlist = cat(&[&fv(1, t), &fb(2, &compact4), &fb(5, &ntag)]);
+    let npre = cat(&[b"ed3k v1 nodes", &nlist]);
+    let nsig = sign(&npre);
+    let nfile_msg = cat(&[&fb(1, &nlist), &fb(2, pk1), &fm(3, &sigmsg(&nsig))]);
+    let nfile = cat(&[b"ed3knod", &[1u8], &nfile_msg]);
+    if let Some(d) = std::env::args().nth(2) { std::fs::write(format!("{d}/nodefile.bin"), &nfile_msg).unwrap(); }
+    println!("\n## Node list (bootstrap.md §2)\n\n```\nnet_tag(\"ed3k test\") = H(\"ed3k v1 nodes net\", net_id)[0..16) = {}\n\nNodeList  = {{ created = 1791849600, nodes4 = sample node at 124.31.75.21 port 4672, net_tag }}\n          = {}\n            ({} bytes)\nsigned    = \"ed3k v1 nodes\" ‖ NodeList      ({} bytes)\nsignature = {}\n            {}\nfile      = \"ed3knod\" ‖ 01 ‖ NodeFile{{ body, key, sigs }}      ({} bytes)\n          = {}\n```",
+        hx(&ntag), w(&hx(&nlist), 12), nlist.len(), npre.len(), hx(&nsig[..32]), hx(&nsig[32..]), nfile.len(), w(&hx(&nfile), 12));
 }
 
 fn kad(pk1: &[u8], seed1: &[u8], pk2: &[u8], seed2: &[u8], node_id: &[u8], sample: &[u8]) {
@@ -61,6 +73,12 @@ fn kad(pk1: &[u8], seed1: &[u8], pk2: &[u8], seed2: &[u8], node_id: &[u8], sampl
     let plain_a = cat(&[&[1u8], &[4 << 1], &ans_body]);
     let ct_a = seal(k_ans, &cat(&[&salt_a, &txid]), &cat(&[&[51u8], &txid, &req_hash]), &plain_a);
     let ans = dg(1, &salt_a, &[], 51, &ct_a);
+    // authenticated ANSWER carrying a 12-byte key-puzzle solution (nf bit 6 set, kad-datagram.md §2.4-§2.5)
+    let puz_bytes = cat(&[&((20739u64 * 86400 / 2_592_000) as u32).to_be_bytes(), &PUZZLE_NONCE.to_be_bytes()]);
+    let salt_ap = unhex("9192939495969798");
+    let plain_ap = cat(&[&[0x41u8], &puz_bytes, &[4 << 1], &ans_body]);
+    let ct_ap = seal(k_ans, &cat(&[&salt_ap, &txid]), &cat(&[&[51u8], &txid, &req_hash]), &plain_ap);
+    let ans_p = dg(1, &salt_ap, &[], 51, &ct_ap);
     if let Some(d) = std::env::args().nth(2) { std::fs::write(format!("{d}/kadreq.bin"), &req_body).unwrap(); std::fs::write(format!("{d}/kadans.bin"), &ans_body).unwrap(); }
     println!("\n## Kad datagrams (kad-datagram.md §2 and §3; discarded, reference only)\n
 The responder has the sample key. The requester has the second key and sends from
@@ -102,10 +120,18 @@ ANSWER, dir 0x01, salt 8182838485868788, pad_len 0
   aad         = 33 ‖ txid ‖ req_hash      (13 bytes)
   sealed      = {}
   datagram    = {}
+
+ANSWER (with key puzzle, nf bit 6), dir 0x01, salt 9192939495969798, pad_len 0
+  plaintext   = nf 41 ‖ puzzle ({}) ‖ tag 08 ‖ KadAnswer      ({} bytes)
+  nonce       = 91929394959697980a0b0c0d
+  aad         = 33 ‖ txid ‖ req_hash      (13 bytes)
+  sealed      = {}
+  datagram    = {}
 ```",
         hx(&xi_pub), hx(&xi_priv), hx(&ss), hx(k_req), hx(k_ans), hx(&cookie), w(&hx(&init), 16), w(&hx(&chal), 16),
         hx(&req_body), plain_q.len(), w(&hx(&ct_q), 16), payload_q.len(), hx(&req_hash), w(&hx(&req), 16),
-        hx(&ans_body), plain_a.len(), w(&hx(&ct_a), 16), w(&hx(&ans), 16));
+        hx(&ans_body), plain_a.len(), w(&hx(&ct_a), 16), w(&hx(&ans), 16),
+        hx(&puz_bytes), plain_ap.len(), w(&hx(&ct_ap), 16), w(&hx(&ans_p), 16));
 }
 
 fn argon(pwd: &[u8]) -> [u8; 32] {

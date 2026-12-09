@@ -37,14 +37,17 @@ Switching on the rules below changes nothing on the wire.
 
 One **entry** per file (root) and target, holding:
 
-- up to 3 *(initial)* signed records of different publishers, kept by the rule of §10.8, one
-  place per site. Kept record's site = site of the address of the `Store` that last stored it,
-  renewal included.
+- up to 3 *(initial)* signed records of different publishers and sites, kept by the stable
+  secret-hashed site-rank rule and short-`expires` eviction protection of `Protocol.md` §10.8 (plus
+  its `lifetime / 2` quota retention window). Kept record's site = site of the address of the
+  `Store` that last stored it, renewal included.
   - Record of an already-kept publisher takes that publisher's place, whatever its site; kept
     record then has this `Store`'s site.
-  - Else record from a site holding a place takes that site's record's place (least fresh one,
-    should a renewal have left two of one site).
-  - Record from another site: added while fewer than 3 kept, else replaces least fresh kept.
+  - Else record from a site holding a place takes that site's record's place (worst-ranked one,
+    should a renewal have left two of one site), subject to the short-`expires` rule.
+  - Record from another site: added while fewer than 3 kept, else replaces the worst-ranked kept
+    record only if the new site ranks lower AND satisfies the short-`expires` rule; otherwise still
+    counted in `sites` and answered `STORED`.
   - A `Store` with `signer` never takes the place of another publisher's record of another
     site; answered `REJECTED`.
 - **sites** of publishers that stored the file, and on admission those of its candidates (§2.2
@@ -65,7 +68,8 @@ Record for file F arrives under target T. Rows tried in order; first match decid
 
 | Situation | Action | Result |
 |---|---|---|
-| F held under T with a record from same publisher not older than this one (§10.7) | nothing | `OLDER` |
+| F held under T with a record from same publisher not older than this one (§10.7; unless direct `Store` corroborates a held `Store.signer` copy) | nothing | `OLDER` |
+| Publisher key or site over its per-target limit (1,000 / 2,000 files, counting kept entries and candidate offers combined, [`ip-diversity.md`](ip-diversity.md) §2.4) | nothing | `REJECTED` |
 | F held under T, not leaving | renew entry, add site | `STORED` |
 | F held but **leaving** (§2.3 of this document) | add site to candidates | `FULL` |
 | F not held, node has no room at all | nothing | `BUSY` |
@@ -73,8 +77,11 @@ Record for file F arrives under target T. Rows tried in order; first match decid
 | F not held, T full, F doesn't outrank weakest | add site to candidates | `FULL` |
 | F not held, T full, F outranks weakest | create entry with candidate's sites; weakest becomes leaving | `STORED` |
 
+- Per-key (1,000) and per-site (2,000) limits apply across **kept entries and candidate offers
+  combined** (checked immediately after `OLDER` and before target-full / candidate admission, per
+  [`ip-diversity.md`](ip-diversity.md) §2.4), so one site cannot fill all `S/4` candidate slots.
 - `Store` with `signer` refused by §2.1 of this document is answered `REJECTED` where a record
-  would take a place (row 2). Leaving entry takes none, so row 3 answers `FULL` also to such a
+  would take a place (row 3). Leaving entry takes none, so row 4 answers `FULL` also to such a
   `Store`, which adds no candidate site.
 - **Candidates.** For refused files, node keeps offering sites for one record lifetime. At most
   S/4 *(initial)* files per target; when full, forget the file with fewest sites; tie → oldest
@@ -119,28 +126,32 @@ outranking.
 ## 3. Publisher
 
 Publisher remembers one level L per (file, keyword), starting at 0. Outcome of a store at one
-level is taken over storing nodes that answered `responsible`, ignoring `BUSY`, `REJECTED` and `DECLINED`:
+level is taken over closest-set storing nodes (§10.4) that answered `responsible`, ignoring `BUSY`
+and `DECLINED` (keeping `REJECTED` in the denominator so a minority `FULL` cannot outvote
+`REJECTED`s):
 
-- **placed:** at least half, and at least one, answered `STORED` or `OLDER` (both = node holds
-  the file)
-- **full:** otherwise, if any answer counted
-- **declined:** none counted, ≥ 4 *(initial)* distinct nodes answered `DECLINED` or `REJECTED`
-  (further nodes of §10.4 **Declined stores** included): L unchanged, stored again at next
-  refresh (§10.8 **Publisher**)
-- **neither:** none counted otherwise (no node answered, only `BUSY`, or fewer declining or
-  rejecting): L unchanged, stored again after 10 min *(initial)* (§10.8 **Publisher**)
+- **placed:** at least half of the remaining responsible closest-set nodes answered `STORED` or
+  `OLDER` (both = node holds the file), with at least 1 answering
+- **full:** more than half answered `FULL` (with at least 1 answering)
+- **declined:** none answered `STORED`, `OLDER` or `FULL`, ≥ 4 *(initial)* distinct nodes
+  answered `DECLINED` or `REJECTED` (further nodes of §10.4 **Declined stores** included): L
+  unchanged, stored again at next refresh (§10.8 **Publisher**)
+- **stay:** otherwise (including 0 remaining answers, only `BUSY`, or fewer than 4 declining or
+  rejecting): L unchanged
 
 A refresh:
 
 1. If L > 0, store at level L − 1 first. If placed, set L to L − 1 and stop.
-2. Store at level L. If placed, stop.
+2. Store at level L. If placed, stop. If stay, keep L and stop (if 0 nodes answered at all, retry
+   after 10 min *(initial)* as in §10.4; if held back by `REJECTED`, retry at next refresh).
 3. If full, set L to L + 1 and repeat step 2, up to level 15.
 4. If level 15 is full, give up until the next refresh.
 
 All responsible nodes answered `REJECTED` → publisher stays at L (**declined** above, or
-**neither** when fewer than 4).
+**stay** when fewer than 4).
 `REJECTED` is a per-address/per-publisher limit (§10.8), not a full level: moving down on it
-would give a fresh quota on every level.
+would give a fresh quota on every level, and an empty answer set (all `BUSY`/`DECLINED`) must not
+cascade a file down to level 15.
 
 - Step 1 is how a file rises: nodes one level up count sites offering it, admit it once it
   outranks their weakest file. A file rises at most one level per refresh, i.e. per week once
@@ -157,9 +168,13 @@ would give a fresh quota on every level.
    with `spill`. Stop at level 15. How many results wanted is local policy.
 
 - Searcher MAY remember how deep a keyword went and query those levels in parallel next time.
-- Results merged by root across nodes and levels. Popularity = lower median of non-zero `sites`
-  values reported for the file within one level, 0 when all 0; file at several levels takes the
-  highest per-level value; storing nodes' claim, not a signed fact.
+- Results merged by root across nodes and levels. Within a level, popularity = lower median of
+  `sites` across all ranking-participating closest-set nodes (counting a node that answered
+  `more = false` without the file as `0`, and requiring at least 2 closest-set nodes reporting
+  `sites > 1` before adopting a value above 1, so a single malicious storing node cannot assign
+  `sites = 255`); 0 when all 0. For a file appearing at several levels, take the value from the
+  shallowest level where it has a quorum (not the maximum across levels); storing nodes' claim, not
+  a signed fact.
 - False `spill` costs one lookup, so following it on one node's word is acceptable; level limit
   bounds the total.
 

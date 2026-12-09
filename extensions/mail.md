@@ -110,14 +110,18 @@ can't reseal a signed message to a third key and pass it off as sent there.
 1. Drops `sealed` not 1,024 B, failing tag, `len` above 962, `MailPart` not parsing.
 2. Drops part with `msg` not 16 B, `count` 0 or above 64, `index` ≥ `count`, `head` on
    `index` ≠ 0 or missing on 0.
-3. Collects parts by `msg` for up to 9 days *(initial)*, at most 4,096 *(initial)* incomplete messages,
-   oldest dropped first; first part with a (`msg`, `index`)
-   wins, later copies ignored. Part whose `count` differs from the first part kept for that
-   `msg` → part dropped.
+3. **Verify part 0 immediately.** When part 0 (`index == 0`) arrives, immediately verify `head`:
+   `from` is 32 B, `sigs` verifies under `from` per `Protocol.md` §10.7 **Signatures**, `type` ≤
+   64 B, `reply` ≤ 16, `sent` is neither more than 9 days old nor more than 1 h *(initial)* ahead,
+   and `from` passes local sender policy; drop part 0 immediately on any failure. Collects parts
+   of verified part-0 messages by `msg` for up to 9 days *(initial)*, at most 4,096 *(initial)*
+   incomplete messages and at most 32 MiB *(initial)* total buffered bytes (oldest dropped first);
+   first part with a (`msg`, `index`) wins, later copies ignored; part whose `count` differs from
+   the kept part 0 → dropped. Parts with `index > 0` arriving before part 0 are held in a separate
+   short-TTL orphan buffer (24 h *(initial)*, at most 1,024 parts / 1 MiB, oldest dropped first)
+   so unauthenticated `index > 0` floods can never evict verified in-progress messages.
 4. All `count` parts present → payload = `data` in `index` order. Drops message when length ≠
-   `size`, hash fails, `from` not 32 B, `sigs` not valid under `from` per `Protocol.md` §10.7
-   **Signatures**, `type` above 64 B, `reply` above 16, `sent` more than 9 days old (the fetch
-   window, §5 here) or 1 h *(initial)* ahead.
+   `size` or BLAKE3 hash of payload ≠ `head.hash`.
 5. Shows / hands on each (`from`, `msg`) once. Remembers delivered (`from`, `msg`) 10 days:
    longer than the `sent` window plus clock allowance, so a late copy is never shown twice.
 
@@ -157,7 +161,9 @@ message MailAck {
 }
 ```
 
-Recipient answers every delivered message whose head has `reply`: by mail to `from` with that
+Recipient answers every accepted, delivered message (passing step 5 and local sender policy;
+blocked or policy-refused senders MUST NOT be acknowledged, preventing presence oracles and
+8-node Kad store amplification) whose head has `reply`: by mail to `from` with that
 `b`, collecting ids for up to 1 h *(initial)*; or not at all when it reaches the sender online
 first and the app protocol acknowledges there (`ChatAck`, `MarketAck`). An ack is never acked. Sender takes a
 `MailAck` only from the key it mailed to (its `MailHead.from` = that message's `to`); other ids ignored.
@@ -173,7 +179,7 @@ Payload above 64 parts' room → sender seals it as hidden-set sealed data
 ```protobuf
 message MailFile {
   bytes  root = 1;            // 32 B root of the sealed file
-  uint64 size = 2;            // size of the sealed file, nonce included; at most 2^38 + 12 (hidden-set.md §4.2)
+  uint64 size = 2;            // size of the sealed file, nonce included; 12 to 2^38 + 12 (hidden-set.md §4.2)
   bytes  key = 3;             // 32 B key it is sealed with
   string type = 4;            // payload type of the opened file, as MailHead.type, or `blob`; not `file` or `ack`: message dropped
   string name = 5;            // optional, at most 255 B
@@ -183,10 +189,13 @@ message MailFile {
 Sender shares the sealed file as a sealed member ([`hidden-set.md`](hidden-set.md) §4.3):
 `SOURCE` records for its root only (`Protocol.md` §10.3), no `KEYWORD` or `MEMBER`, not in
 `Browse`, named on the wire by its root; until acked or 9 days after `sent` (in a `Market`:
-[`market.md`](market.md) §4.3); `from` may be a key no one can dial. Recipient downloads the
-root as any file, opens it, handles it as a payload of `type`. Needs the sender online while
-the recipient downloads. A `blob` is offered to the user to save, name sanitised as a download's.
-Recipient MUST NOT share the sealed file nor the opened copy: its
+[`market.md`](market.md) §4.3); `from` may be a key no one can dial. Recipient downloads the root as any file, opens it, handles it as a payload of `type` (rejecting
+`size < 12`, and enforcing each parsed payload type's size cap — e.g. `chat`/`market` — before
+downloading). Downloading directly from `SOURCE` exposes the recipient's IP address and node ID to
+the sender; a recipient hiding its address (such as a [`market.md`](market.md) hidden store or
+buyer) MUST fetch `MailFile` over a [`hops.md`](hops.md) path under its anonymous key. Needs the
+sender online while the recipient downloads. A `blob` is offered to the user to save, name
+sanitised as a download's. Recipient MUST NOT share the sealed file nor the opened copy: its
 `SOURCE` record beside the sender's at the root's target would link the two nodes.
 
 ## 4. Storing node
@@ -215,15 +224,17 @@ Every `ROUTER` stores, checks and returns `MAIL` (`Protocol.md` §10.3). Unsigne
   targets (a target is any 16 bytes, a node can't tell a real bucket), `REJECTED` beyond; then
   4,096 *(initial)* records per target, `FULL` after (`spill` set, `Protocol.md` §10.8). A
   `Store` of 256 records (`Protocol.md` §10.3) = 256 KiB.
-- **Lifetime:** a storing node can't read `period` from the target. Records of a target live
-  until 8 days *(initial)* after the first record of that target arrived at this node, then all
-  expire together; nothing leaves earlier, except by declining (`Protocol.md` §10.3) or the
-  node losing its store. A target held again after that starts a new 8 days and a new
-  `mail_epoch`.
-- **Order:** records in order of arrival at this node. `mail_epoch` new (random, ≠ 0) whenever
-  the node starts holding a target with no records, so a reader sees when an order was lost.
-  Records kept over a restart (`Protocol.md` §10.3 **Restart**) keep their order and `mail_epoch`;
-  order not kept → new `mail_epoch`.
+- **Lifetime:** a storing node can't read `period` from the target. Each `MAIL` record lives for
+  8 days *(initial)* after **its own arrival time** at this node (never shortened by an earlier
+  record stored under the same target, preventing 1-KiB pre-seeding wipes).
+- **Order and `mail_epoch`:** records are kept in arrival order. `mail_epoch` is a random non-zero
+  64-bit value chosen when a target starts holding records and MUST be rotated to a new random
+  non-zero value whenever any held record is removed or omitted from the sequence — including
+  individual head-record expiry pruning, policy declining (`Protocol.md` §10.3), or a restart that
+  did not persist `(mail_epoch, arrival_order, expiry)` together — so recipients holding an
+  `offset > 0` reset to `offset = 0` and never silently skip new mail. A storing node SHOULD batch
+  pruning of expired head records (e.g. hourly) so `mail_epoch` does not rotate on every single
+  second.
 - **Search:** of a `Query` only `offset` read. Answer: up to 256 *(initial)* records from
   `offset` on in arrival order, `more` when further ones remain; `mail_epoch` always set.
   Deviates from the paging order of `Protocol.md` §10.3, as this document may.

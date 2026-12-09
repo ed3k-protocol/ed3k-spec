@@ -28,6 +28,7 @@ mod room;
 mod mail;
 mod market;
 mod gateway;
+mod proxy;
 mod service;
 mod zstd;
 
@@ -42,6 +43,7 @@ fn vint(mut v: u64, o: &mut Vec<u8>) { loop { let b = (v & 0x7f) as u8; v >>= 7;
 fn fb(f: u32, d: &[u8]) -> Vec<u8> { let mut o = vec![]; if d.is_empty() { return o } vint(((f << 3) | 2) as u64, &mut o); vint(d.len() as u64, &mut o); o.extend(d); o }
 fn fm(f: u32, d: &[u8]) -> Vec<u8> { let mut o = vec![]; vint(((f << 3) | 2) as u64, &mut o); vint(d.len() as u64, &mut o); o.extend(d); o }
 fn fv(f: u32, v: u64) -> Vec<u8> { let mut o = vec![]; if v == 0 { return o } vint((f << 3) as u64, &mut o); vint(v, &mut o); o }
+fn fv_opt(f: u32, v: u64) -> Vec<u8> { let mut o = vec![]; vint((f << 3) as u64, &mut o); vint(v, &mut o); o }
 fn sigmsg(sig: &[u8]) -> Vec<u8> { cat(&[&fv(1, 1), &fb(2, sig)]) }
 
 fn crc32c(d: &[u8]) -> u32 { let mut c = !0u32; for &b in d { c ^= b as u32; for _ in 0..8 { c = if c & 1 != 0 { (c >> 1) ^ 0x82F63B78 } else { c >> 1 } } } !c }
@@ -51,6 +53,7 @@ fn x25519(k: &[u8], u: &[u8]) -> [u8; 32] { MontgomeryPoint(u.try_into().unwrap(
 fn x25519_base(k: &[u8]) -> [u8; 32] { MontgomeryPoint::mul_base_clamped(k.try_into().unwrap()).0 }
 fn chacha(key: &[u8; 32], nonce: &[u8], data: &[u8]) -> Vec<u8> { let mut o = data.to_vec(); chacha20::ChaCha20::new(key.into(), nonce.into()).apply_keystream(&mut o); o }
 fn aead(key: &[u8; 32], nonce: &[u8], plain: &[u8]) -> Vec<u8> { ChaCha20Poly1305::new(key.into()).encrypt(nonce.into(), plain).unwrap() }
+fn aead_aad(key: &[u8; 32], nonce: &[u8], aad: &[u8], plain: &[u8]) -> Vec<u8> { ChaCha20Poly1305::new(key.into()).encrypt(nonce.into(), chacha20poly1305::aead::Payload { msg: plain, aad }).unwrap() }
 
 const BLK: usize = 262144;
 fn pattern(n: usize) -> Vec<u8> { (0..n).map(|i| ((i / 256) % 251) as u8).collect() }
@@ -160,7 +163,7 @@ fn main() {
     wrap("Grant", &grant);
     let gsig = sign(&sk1, &cat(&[b"ed3k v1 set grant", &grant])); println!("grant sig {}", hx(&gsig));
     let sgrant = cat(&[&fb(1, &grant), &fb(2, &pk1), &fm(3, &sigmsg(&gsig))]);
-    let cpre = cat(&[b"ed3k v1 set cosig", &body]);
+    let cpre = cat(&[b"ed3k v1 set cosig", &pk1, &1u64.to_be_bytes(), &body]);
     let (c0, c1) = (sign(&sk1, &cpre), sign(&sk2, &cpre)); println!("cosig 0 {}\ncosig 1 {}", hx(&c0), hx(&c1));
     let cos = |s: u64, sig: &[u8]| cat(&[&fv(1, s), &fm(2, &sigmsg(sig))]);
     let joint = cat(&[&head8, &fb(1, &body), &fb(2, &pk1), &fm(4, &sgrant), &fm(5, &cos(0, &c0)), &fm(5, &cos(1, &c1))]);
@@ -194,10 +197,10 @@ fn main() {
     println!("k {}\nk_head {}\nk_data {}", hx(&k), hx(&k_head), hx(&k_data));
     let base = h("ed3k v1 hidden head", &pk1)[..16].to_vec(); assert_eq!(hx(&base), "08299d3a4b291d676e0ecd0d39db534a");
     let hhead = cat(&[&fb(1, b"sid1"), &fv(2, 1), &fb(3, &root), &fv(4, 16)]);
-    // hidden-set.md §2: the head nonce is derived from k_head, seq and root
-    let nonce = h("ed3k v1 hidden head nonce", &cat(&[&k_head, &1u64.to_be_bytes(), &root]))[..12].to_vec();
-    println!("head nonce {}", hx(&nonce));
-    let sealed = cat(&[&nonce, &chacha(&k_head, &nonce, &hhead)]);
+    // hidden-set.md §2: the head nonce is derived from k_head and canonical Head bytes
+    let hnonce = h("ed3k v1 hidden head nonce", &cat(&[&k_head, &hhead]))[..12].to_vec();
+    println!("head nonce {}", hx(&hnonce));
+    let sealed = cat(&[&hnonce, &chacha(&k_head, &hnonce, &hhead)]);
     wrap("Head", &hhead); wrap("data", &sealed);
     let rbody = cat(&[&fv(1, exp), &fm(7, &cat(&[&fv(1, 1), &fb(2, &sealed)]))]);
     wrap("Record body", &rbody);
@@ -205,6 +208,7 @@ fn main() {
     println!("signed {} B, signature {}", rpre.len(), hx(&sign(&sk1, &rpre)));
 
     println!("\n== friend");
+    let nonce: Vec<u8> = (0..12u8).collect();
     let kf = h("ed3k v1 friend", &cat(&[&secret, &pk1])); let k_rec = h("ed3k v1 friend record", &kf);
     assert_eq!(hx(&k_rec), "2bcb004f2be3afb67b17062739acc35606912f4bc2eef1a2337dd3ea99ad16ce");
     let ep4 = [124u8, 31, 75, 21, 0x12, 0x40];
@@ -249,18 +253,31 @@ fn main() {
     blake3::Hasher::new_derive_key("ed3k v1 hop build").update(&cat(&[&ss1, &e, &pk1])).finalize_xof().fill(&mut kb3);
     let (kr, ka, kb): ([u8; 32], [u8; 32], [u8; 32]) = (kb3[..32].try_into().unwrap(), kb3[32..64].try_into().unwrap(), kb3[64..].try_into().unwrap());
     println!("kr {}\nka {}\nkb {}", hx(&kr), hx(&ka), hx(&kb));
-    // record: end = 1, time = t0, no next, no relays
+    // record in slot 1: end = 1, time = t0, no next, no relays; AAD = slot_index(1) = 0x01
     let mut body = vec![0u8; 192]; body[0] = 1; body[1..9].copy_from_slice(&t0.to_be_bytes());
-    let rec = cat(&[&node_id[..16], &e, &aead(&kr, &[0u8; 12], &body)]); assert_eq!(rec.len(), 256);
-    println!("record body {}", hx(&body[..9])); wrap("record", &rec);
+    let rec = cat(&[&node_id[..16], &e, &aead_aad(&kr, &[0u8; 12], &[1u8], &body)]); assert_eq!(rec.len(), 256);
+    println!("record body {}", hx(&body[..9])); wrap("record (slot 1)", &rec);
     let mut ab = vec![0u8; 192]; ab[1..33].copy_from_slice(&f);
-    let ans = cat(&[&[0u8; 48][..], &aead(&ka, &[0u8; 12], &ab)]); assert_eq!(ans.len(), 256);
-    wrap("answer (random part zero)", &ans);
-    for si in [0u64, 2] { let n = cat(&[&[0u8; 4], &si.to_be_bytes()]); println!("build layer slot {si}: {}", hx(&chacha(&kb, &n, &[0u8; 16]))); }
+    let ans = cat(&[&[0u8; 48][..], &aead_aad(&ka, &[0u8; 12], &[1u8], &ab)]); assert_eq!(ans.len(), 256);
+    wrap("answer (slot 1, random part zero)", &ans);
+    for si in [0u64, 2] {
+        let nf = cat(&[&[0u8; 4], &si.to_be_bytes()]);
+        let nb = cat(&[&1u32.to_be_bytes(), &si.to_be_bytes()]);
+        println!("build layer fwd slot {si}: {}", hx(&chacha(&kb, &nf, &[0u8; 16])));
+        println!("build layer bwd slot {si}: {}", hx(&chacha(&kb, &nb, &[0u8; 16])));
+    }
     let kh = h("ed3k v1 hop", &cat(&[&ss1, &ss2, &e, &f, &pk1]));
     let (ko, ki) = (h("ed3k v1 hop out", &kh), h("ed3k v1 hop in", &kh));
-    println!("ss1 {}\nss2 {}\nk {}\nk_out {}\nk_in {}", hx(&ss1), hx(&ss2), hx(&kh), hx(&ko), hx(&ki));
+    let (kco, kci) = (h("ed3k v1 hop ctrl out", &kh), h("ed3k v1 hop ctrl in", &kh));
+    println!("ss1 {}\nss2 {}\nk {}\nk_out {}\nk_in {}\nk_ctrl_out {}\nk_ctrl_in {}", hx(&ss1), hx(&ss2), hx(&kh), hx(&ko), hx(&ki), hx(&kco), hx(&kci));
     for (key, sn) in [(&ko, 0u64), (&ki, 0), (&ko, 5)] { let n = cat(&[&[0u8; 4], &sn.to_be_bytes()]); println!("keystream stream {sn}: {}", hx(&chacha(key, &n, &[0u8; 16]))); }
+    // last-hop control record (hops.md §2.3): HopGate{} frame (tag 58 = 0x3a, len 0 = 0x00) on stream 0, seq 0, dir 0x00
+    let gate_frame = [58u8, 0u8];
+    let ctrl_nonce = [0u8; 12]; // stream 0 (8 B) ‖ seq 0 (4 B)
+    let ctrl_aad = [0u8; 9];    // stream 0 (8 B) ‖ dir 0x00 (1 B)
+    let ctrl_ct = aead_aad(&kco, &ctrl_nonce, &ctrl_aad, &gate_frame);
+    let ctrl_rec = cat(&[&(ctrl_ct.len() as u32).to_be_bytes(), &ctrl_ct]);
+    wrap("ctrl record (HopGate req, stream 0, seq 0)", &ctrl_rec);
 
     println!("\n== live");
     let stream = h("ed3k v1 live", &cat(&[&pk1, b"sid1"]))[..16].to_vec(); assert_eq!(hx(&stream), "d6c1deaa5cf816f5f5430d7dd6c0e59a");
@@ -279,6 +296,7 @@ fn main() {
     mail::run(&pk1, &seed1, &pk2, &seed2);
     market::run(&pk1, &seed1, &pk2, &seed2);
     gateway::run(&pk1, &seed1, &pk2, &seed2);
+    proxy::run(&pk1, &seed1, sample, &dir);
     service::run(&pk1, &seed1, &pk2, &seed2);
     zstd::run(sample);
 }

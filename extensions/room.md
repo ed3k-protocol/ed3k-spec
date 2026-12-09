@@ -140,9 +140,11 @@ message RoomBody {            // exactly one field is set
   `RoomItem` breaking this for `info`, `presence` or `post` fails signature check (every node
   checks it alike). An `admit`, `ban` or `key_drop` whose signer is no moderator is dropped
   without fault (§4.4), since the deciding room info may differ.
-- **Fields.** Content check fails on: `member` ≠ 32 B, `key_id` ≠ 8 B, `e` ≠ 32 B, `reply_to`
-  present and ≠ 16 B, `seq` or `KeyDrop.gen` of 0, `title`, `about` or `nick` over its limit. In a
-  sealed post a bad `reply_to` is found only when it opens, and §3 applies.
+- **Fields.** Content check fails on: `Admit.member` or `Ban.member` ≠ 32 B (`Presence.member` is
+  gateway-only and MUST be absent on direct presences, [`gateway.md`](gateway.md) §3.2),
+  `key_id` ≠ 16 B, `e` ≠ 32 B, `reply_to` present and ≠ 16 B, `seq` or `KeyDrop.gen` of 0, `title`,
+  `about` or `nick` over its limit. In a sealed post a bad `reply_to` is found only when it opens,
+  and §3 applies.
 
 ### 2.1 Room info
 
@@ -217,9 +219,12 @@ Admit lets a member key into a closed room, or lets it post in a moderated one.
   then be shown again: admit without end ends only with a ban.
 - Moderator is admitted by room info listing it; needs no admit.
 - In a public or private room not `moderated`, admits are kept and passed on and change nothing.
-- Node holds admits of ≤ 1,024 *(initial)* keys per room, not counting banned keys, keys whose
-  admit is over, or admits whose signer doesn't count (§2.1). It drops and doesn't pass on a further one; a moderator wanting more members removes
-  some first.
+- Node holds active admits of ≤ 1,024 *(initial)* keys per room, not counting banned keys, keys
+  whose admit is over, or admits whose signer doesn't count (§2.1). When over 1,024 active keys,
+  nodes deterministically keep the 1,024 with latest `issued` (tie → lower `member` key as bytes)
+  so neighbours converge rather than splitting on arrival order; expired/banned admits kept for
+  the 30-day retention window are separately capped at 4,096 *(initial)* (oldest-expired dropped
+  first). A moderator wanting more active members removes some first.
 - Admit ends with `until` or a ban; no other revocation. A room wanting to recheck members uses
   ending admits and renews them.
 - Member whose admit ends without a ban no longer posts but still holds the current
@@ -236,21 +241,21 @@ message Ban {
 }
 ```
 
-- **A member is banned** while node holds a ban for its key with `until` in the future, or
-  while room info lists its member ID in `banned`. Of several bans of one key the latest `issued`
-  counts, so a later ban with `until` ≤ its `issued` lifts an earlier one; on equal `issued`,
-  lower `body` as bytes. A lift doesn't lift a `RoomInfo.banned` ban.
+- **A member is banned** while node holds a valid ban for its key with `until` in the future from
+  a signer that counts (§2.1), or while room info lists its member ID in `banned`. Node keeps the
+  ban/lift with latest `issued` **per `(member, signer)`** (as `Admit` §2.2; tie → lower `body`
+  as bytes), so removing a moderator cleanly reverts to other active signers' latest ban/lift.
+  Among signers that count, the latest `issued` decides (tie → lower `body`), so a later ban with
+  `until` ≤ its `issued` lifts an earlier one; a lift doesn't lift a `RoomInfo.banned` ban.
 - Ban lasts ≤ 30 days *(initial)*. Moderator wanting longer re-signs; owner bans for good in
   room info. Node drops a ban whose `until` is more than 30 days after its `issued`, as content
   failure.
 - **A moderator does not ban a moderator.** Ban of a key in `mods` counts only if signed by room
-  key. A banned key is no moderator while the ban lasts, whatever `mods` says. Admits, bans,
-  `KeyDrop`s it signed with `issued` within the ban don't count, also after the ban ends. Node
-  remembers such a ban window while key is in `mods`, else 30 days *(initial)* after ban ends;
-  ≤ 64 *(initial)* windows per key, oldest forgotten first. An item signed in a forgotten window
-  counts again: moderator could have signed it after the ban too. A `RoomInfo.banned` listing
-  leaves no window: owner that unlists a moderator and wants its items of that time void drops
-  it from `mods` (§2.1).
+  key. A banned key is no moderator while the ban lasts, whatever `mods` says. Once the ban
+  expires or is lifted, nodes do NOT keep local non-gossiped ban windows (which would diverge
+  between old members and new joiners): an owner wanting a rogue moderator's past admits, bans or
+  `KeyDrop`s permanently invalidated removes that moderator from `RoomInfo.mods` (§2.1), which
+  every member sees and enforces identically.
 - Node keeps a ban until its `until`, a lift until 30 days *(initial)* after its `issued`; an
   older ban arriving after that is over by then.
 - **What a ban does.** Node drops every post of that key, including held ones and ones sent
@@ -290,6 +295,7 @@ message Presence {
   may not have reached every node yet.
 - `nick` is a claim; two members can pick the same (§6).
 - `invites` off by default, set only when the user allows it. A node predating it reads it off.
+- `Presence` field 7 (`member`) is used only by delegated presences ([`gateway.md`](gateway.md) §3.2) and MUST be empty on direct presences.
 
 ### 2.5 Post
 
@@ -297,9 +303,9 @@ message Presence {
 message RoomPost {
   uint64   sent = 1;          // Unix time in seconds, by the author's clock
   RoomText text = 2;          // public room
-  bytes    sealed = 3;        // private and closed room: nonce(12) ‖ ChaCha20(k_post, nonce, serialised RoomText) (§3)
+  bytes    sealed = 3;        // private and closed room: nonce(12) ‖ ChaCha20(k_msg, nonce, serialised RoomText) (§3)
   uint64   gen = 4;           // closed room: the generation of k_post; 0 otherwise
-  bytes    key_id = 5;        // closed room: 8 B, the key_id of that generation (§3.2)
+  bytes    key_id = 5;        // closed room: 16 B, the key_id of that generation (§3.2)
 }
 
 message RoomText {
@@ -470,10 +476,12 @@ are room neighbours. Sealing covers the rest: a removed node still holding secre
 on disk.
 
 ```
-sealed = nonce(12) ‖ ChaCha20(k_post, nonce, serialised RoomText)      RFC 8439 cipher, counter from 0
+k_msg  = H("ed3k v1 room post key", k_post ‖ member key(32) ‖ nonce(12))        member key = RoomItem.key
+sealed = nonce(12) ‖ ChaCha20(k_msg, nonce, serialised RoomText)               RFC 8439 cipher, counter from 0
 ```
 
-- `nonce` random per post.
+- `nonce` random per post; deriving `k_msg` from `(k_post, member key, nonce)` prevents
+  multi-writer keystream reuse across members sharing `k_post`.
 - No authentication tag: author's signature fixes every byte of `sealed`, and node checks it
   without the key, as a private-channel node verifies a block it can't read
   ([`live.md`](live.md) §10.2).
@@ -498,7 +506,7 @@ separately. New key = new **generation**.
 ```protobuf
 message KeyDrop {
   uint64 gen = 1;             // 1 or higher
-  bytes  key_id = 2;          // 8 B
+  bytes  key_id = 2;          // 16 B
   uint64 issued = 3;
   bytes  e = 4;               // 32 B X25519 public value, new for every KeyDrop
   bytes  wraps = 5;           // n × 64 B: member ID(16) ‖ wrap(48); at most 1,032 (initial), ascending by member ID, each once
@@ -507,7 +515,7 @@ message KeyDrop {
 
 ```
 g        = 32 random bytes, drawn by the moderator for the generation
-key_id   = H("ed3k v1 room key id", k ‖ g)[0..8)
+key_id   = H("ed3k v1 room key id", k ‖ g)[0..16)
 k_post   = H("ed3k v1 room generation", k ‖ g)
 
 x        = the member key converted to X25519 (Protocol.md §6.4)
@@ -623,7 +631,7 @@ message RoomState {           // type 43
 
 message RoomProof {
   uint64 minute = 1;          // Unix time / 60, rounded down
-  bytes  sig = 2;             // 64 B
+  repeated Signature sigs = 2;  // Protocol.md §10.7; RoomProof ≤ 1 KiB
 }
 
 enum RoomRefusal {
@@ -674,12 +682,14 @@ RoomState.proof  = H("ed3k v1 room answer", k ‖ joiner's node ID ‖ peer's no
 - **Order of checks** for `RoomJoin`: `Error{UNSUPPORTED}` without the capability;
   `Error{MALFORMED}` for `room` ≠ 16 bytes, `proof` neither empty nor 16 bytes, or relays over the
   limits above; `ROOM_LEFT` for a room it's not in or failing proof; then `ROOM_BLOCKED` for a
-  node it refuses (§4.4); then `Error{BUSY}` (below); in a closed room the admit (§4.2); then `ROOM_FULL`.
-- **First answers are rated**, as they can be large: ≤ 3 *(initial)* per node ID and room, and ≤ 64 MiB *(initial)* over all
-  rooms per host address (IPv4 /32, IPv6 /64), in any 10 min. Its whole size counts when it begins, so many opened at once
-  don't all pass. One begun below both goes out whole (the longest history
-  alone is more than 64 MiB). Beyond → `Error{BUSY}` with `retry_after`; joiner
-  tries another peer, no fault.
+  node it refuses (§4.4); in a closed room the admit (§4.2); then `ROOM_FULL`; then `Error{BUSY}`
+  (below), so unauthenticated or rejected joins never consume another peer's first-answer budget.
+- **First answers are rated**, as they can be large: ≤ 3 *(initial)* per node ID and room, ≤ 64
+  MiB *(initial)* per host address (IPv4 /32, IPv6 /64), ≤ 128 MiB *(initial)* per site (/24, /48,
+  [`ip-diversity.md`](ip-diversity.md) §1), and ≤ 256 MiB *(initial)* globally over all rooms and
+  peers, in any 10 min. Its whole size counts when it begins, so many opened at once don't all
+  pass. One begun below all limits goes out whole (the longest history alone can exceed 64 MiB).
+  Beyond any limit → `Error{BUSY}` with `retry_after`; joiner tries another peer, no fault.
 
 ### 4.2 Closed room: admitted members only
 
@@ -687,9 +697,10 @@ Closed-room node shows its member key only to a node that showed a valid admit f
 pass holder ([`subscription.md`](subscription.md) §6.3). Peer's first, joiner's second.
 
 ```
-RoomProof.sig = Ed25519 signature by the member key over
-                "ed3k v1 room proof" ‖ room(16) ‖ sender's node ID(16) ‖ receiver's node ID(16) ‖ minute(8)
+RoomProof.sigs = signatures by the member key (`Protocol.md` §10.7) over
+                 "ed3k v1 room proof" ‖ room(16) ‖ sender's node ID(16) ‖ receiver's node ID(16) ‖ minute(8)
 ```
+(Delegated closed-room proofs use the `gateway.md` §3.2 preimage binding `delegation.member`.)
 
 1. Joiner sends `RoomJoin` with its secret proof.
 2. Peer's first `RoomState` carries `proof`, its `member` and `member_proof`, and in `items` the
@@ -699,10 +710,11 @@ RoomProof.sig = Ed25519 signature by the member key over
 3. Joiner checks room info (valid under room key, `closed` set), peer's admit or its place in
    `mods`, that the key isn't banned by what joiner holds, and proof; closes exchange if
    any fails. Else sends one `RoomState` with its own `member`, `member_proof` and, in `items`,
-   its admit if it holds one, nothing else.
-4. Peer checks the same, with the admit shown or one it holds for that key. Answers
-   `ROOM_MEMBER`, or `ROOM_BLOCKED` for a banned key, and closes; or sends its first answer per
-   §4.1.
+   its admit if it holds one — plus a newer `RoomInfo` if joiner holds a higher `seq` than the
+   peer sent — and nothing else.
+4. Peer checks the same, adopting a valid newer `RoomInfo` if sent, with the admit shown or one it
+   holds for that key. Answers `ROOM_MEMBER`, or `ROOM_BLOCKED` for a banned key, and closes; or
+   sends its first answer per §4.1.
 
 - **A newcomer** need only send its member key to a moderator (§1.1). Moderator's admit reaches the
   room as an item; a peer holding it takes the newcomer at step 4, and its first answer gives
@@ -716,7 +728,11 @@ RoomProof.sig = Ed25519 signature by the member key over
   since.
 - **While exchange lasts.** Node closes exchange of a neighbour whose key it learns is
   banned, whose admit is over, or that is no longer a moderator and has no admit. Answers a
-  `RoomJoin` of that node ID with `ROOM_BLOCKED` while a ban lasts.
+  `RoomJoin` of that node ID with `ROOM_BLOCKED` while a ban lasts — **except** when the neighbour
+  authenticated via `RoomState.delegation` ([`gateway.md`](gateway.md) §3.2): banning
+  `delegation.member` MUST close that exchange and refuse that member key at step 4 without adding
+  the shared gateway's node ID to step-1 `ROOM_BLOCKED`, so honest accounts sharing the gateway
+  are not cut off.
 - Node holding secret but no admit learns from a peer ≤ one member key and that member's
   admit; no post, presence, peer or key.
 - Node holding no admitted member key, or whose own admit is over, isn't in room: answers
@@ -744,13 +760,19 @@ RoomProof.sig = Ed25519 signature by the member key over
   author's clock may be that far off the joiner's. A first answer not fitting one frame (with
   its other items or history) goes in several `RoomState`s, each ≤ 1 MiB; last sets `synced`.
   Once `synced` arrived, joiner sends peer the non-post items first answer didn't show,
-  and posts of the same window (`sent` ≥ `since` minus 1 h) it didn't show: its **catch-up**, in
-  as many `RoomState`s as needed, last with `synced`; an empty `RoomState` with `synced` if
-  nothing to send. Thereafter both sides only push (§4.1).
+  and posts of the same window (`sent` ≥ `since` minus 1 h, none when `since` = 0) it didn't show:
+  its **catch-up**, in as many `RoomState`s as needed, last with `synced`; an empty `RoomState`
+  with `synced` if nothing to send. The responder drops any catch-up post whose `sent` is below
+  `since` minus 1 h (or any catch-up post when `since` = 0) and accepts at most `keep_posts`
+  catch-up posts, so a joiner sending `since = 1` cannot dump old posts to flush room history.
+  Thereafter both sides only push (§4.1).
 - `since` = joiner's own clock, not a `sent`: last time it had a neighbour of room, or 0 when
-  it holds no post of room, also after a restart that kept none. A returning joiner thus
-  gets what it missed plus the hour before, whatever authors' clocks, and sends back only that
-  hour, not its whole history. Node with `since` 0 gets the whole history, sends no post.
+  it holds no post of room, also after a restart that kept none. On rejoin or after a partition,
+  the joiner keeps its `since` at the pre-rejoin time until it has completed `synced` with at
+  least 2 neighbours (or its only reachable neighbour), rather than advancing `since` on the first
+  neighbour alone, preventing silent history loss from a single lagging neighbour. A returning
+  joiner thus gets what it missed plus the hour before, whatever authors' clocks, and sends back
+  only that hour, not its whole history. Node with `since` 0 gets the whole history, sends no post.
 - Node MAY keep its history across a restart, with the admits, bans and `KeyDrop`s it holds
   and its `since`; kept items pass §4.4 checks again when taken back, posts past the history window dropped.
 - History posts pass §2.5 and §4.4 checks like any other, except the rate.
@@ -782,12 +804,14 @@ private room form (§2.5) is a rule. Then:
   with many. Node takes ≤ 600 *(initial)* items per neighbour and minute, not counting first
   answer and joiner's catch-up (§4.3); drops the rest without fault. Fault rule above applies
   here too: > 1,000 items in 10 s.
-- **First answer and catch-up.** No rate of this section applies to items of a first answer or
-  joiner's catch-up (§4.3), up to as many of each kind as a node holds (§2.2 to §4.3): 1,024
-  admits of one moderator come in one answer. Further items are rated. Node passes on what it
-  took from them within author and signer rates above; keeps the rest without passing on.
-  Neighbour rate bounds what node takes, not what it passes on. Room info has no rate and is
-  always passed on.
+- **First answer, catch-up, and outbound pacing.** No rate of this section applies to items of a
+  first answer or joiner's catch-up (§4.3), up to as many of each kind as a node holds (§2.2 to
+  §4.3): 1,024 admits of one moderator come in one answer. Further items are rated. A node MUST NOT
+  live-push old history items received during first-answer/catch-up to already-synced neighbours
+  (only new live items and RoomInfo/governance updates are pushed), and MUST pace all outbound
+  live pushes per neighbour strictly below 600 items per minute (and ≤ 100 items per 10 s) so
+  honest nodes never trip a neighbour's `> 1,000 items in 10 s` fault. Room info has no rate and
+  is always passed on.
 - **Waiting for room info.** Node holding no room info, or one with lower `seq` than a
   neighbour's `RoomJoin.info_seq` named, keeps an admit, ban or `KeyDrop` with non-moderator
   signer for 60 s *(initial)* without passing on, and rechecks it when room info arrives; ≤ 64
@@ -826,11 +850,12 @@ file stream of [`Protocol.md`](../Protocol.md) §12, on the connection of the ro
 - **Media slot.** A served request gets `FileStatus` with `rank` = 0 at once: a slot beside the
   regular ones and the short slots of [`name.md`](name.md) §6.4, with its rules. Belongs to that
   file, ends with its stream without the hold of [`Protocol.md`](../Protocol.md) §12.5, counts
-  in no queue entry or 30 min budget. ≤ 8 *(initial)* media slots at once; beyond →
-  `Error{BUSY}` with `retry_after`.
+  in no queue entry or 30 min budget. ≤ 8 *(initial)* media slots at once globally and ≤ 2
+  *(initial)* per neighbour; beyond either → `Error{BUSY}` with `retry_after`.
 - **Media budget.** Uploader takes a served file's `size` from a bucket of bytes holding at most
-  64 MiB *(initial)*, refilled at 180 KiB/s *(initial)*, over all rooms. A request whose `size`
-  the bucket doesn't hold → `Error{BUSY}`, `retry_after` = time until it does. So any hour
+  64 MiB *(initial)* globally (at most 16 MiB *(initial)* drawn by any one neighbour within 10 min,
+  so one neighbour cannot starve all rooms), refilled at 180 KiB/s *(initial)*, over all rooms. A
+  request whose `size` the bucket doesn't hold → `Error{BUSY}`, `retry_after` = time until it does. So any hour
   carries ≤ 64 MiB + 633 MiB: ≤ 200 KiB/s on average, with bursts. At the 16 MiB cap that is
   43 full-size files an hour. Per neighbour ≤ 30 *(initial)* media requests a minute, `BUSY`
   beyond. Media slots count towards the upload rate the node allows, like any slot.

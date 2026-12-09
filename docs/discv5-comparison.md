@@ -31,9 +31,10 @@ discv5 asks for nodes at given distances and checks each returned record against
 that returns others is banned for 1 h.
 
 ed3k told the answering node to return closer contacts but did not tell the requester to check.
-§10.3 now does: a contact that is not closer than the answering node is dropped, as is every
-contact after the 16th, and the answer counts as a failed attempt. The check is exact, because
-a contact's routing ID follows from its address and node ID, so a correct node never fails it.
+§10.3 now does: a contact that is not closer than the answering node is dropped (a node whose
+address just changed can return one honestly), as is every contact after the 16th, and an answer
+with a contact after the 16th counts as a failed attempt. The check is exact, because a contact's
+routing ID follows from its address and node ID, so a correct node never sends more than 16.
 ed3k does not ban for it; two failures remove the contact from the table.
 
 ### 2.2 Whose address reports count

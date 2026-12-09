@@ -116,7 +116,8 @@ hop furthest from owner is the **last hop**.
 - A last hop MAY refuse a `HopConnect` whose `node` is in its own site, with `Error{DENIED}`; a
   hop, a build record whose `next` is, with `status` `DENIED` (§2.2).
 - **Entry hops.** Owner picks 3 *(initial)* `ROUTER` hops and uses one of them as first hop of every path,
-  for 30 days *(initial)*. With a new first hop per path an owner would sooner or later pick a
+  for 30 days *(initial)*, dropping and replacing an entry hop earlier if it produces repeated
+  build-answer or unused-slot verification failures (≥ 3 *(initial)*, §2.2). With a new first hop per path an owner would sooner or later pick a
   hostile first and last hop at once. Tor does this for the same reason.
 - **Friends as entry hops.** User MAY pin friends ([`friend.md`](friend.md)) as entry hops. A
   pinned friend fills an entry place before a random one while the `Hello` of a connection owner
@@ -162,22 +163,32 @@ random and fills unused slots with random bytes. Record and answer: §2.3.
 
 1. Owner opens an exchange to first hop and sends `HopCreate` with the build. Exchange stays
    open: it is the path's **control stream** on this link, stream number 0 (§2.4).
-2. A hop finds its record, the slot starting with its node ID, and opens it (§2.3). It overwrites its own slot with random bytes and runs its build layer over the other
-   two (§2.3).
+2. A hop finds its record, the slot starting with its node ID, and opens it with `aad = slot index`
+   (§2.3). If the record says *pass on*, it overwrites its own slot with random bytes and runs its
+   forward build layer over the other two (§2.3). Last hop (*end*) does not forward and does not
+   run the forward build layer.
 3. Record says *pass on*: hop connects to `next` as to any node, through a punch where the record
    names relays (§3.1), opens an exchange and sends `HopCreate` with a `path` of its own and the
    build. Record says *end*: hop is last hop.
-4. **On the way back.** A hop writes its answer into its own slot (§2.3) and sends the build back
-   in `HopCreated`. Last hop does so after step 2, holding it back a random 0 to 1 s *(initial)*
-   so the wait tells a hop little about the rest of path (§6); any other hop when next hop's
-   `HopCreated` arrives or that link failed. A failed next link goes into the answer as `status`;
-   the hop answers all the same.
-5. Owner opens every answer (§2.3), from first hop on, up to the first with `status` not 0: hops
-   after it wrote none. All `status` 0 = path built. Else no path: owner closes
-   control stream, replaces the hop the failed link leads to, and builds anew. An answer that
-   doesn't open: that hop isn't the node owner chose, or a hop before it changed the slot; owner
-   closes path and builds anew with other hops after the first. Owner knows its first hop by
-   connection key (`Protocol.md` §4.1), and opens its answer all the same.
+4. **On the way back.** When `next` failed (`status` ≠ 0), the hop MUST overwrite the other two
+   slots with fresh random bytes (so an unreached downstream record is never returned in plaintext
+   to an earlier hop); otherwise (`end` = 1, or `next` answered `HopCreated`), it runs its backward
+   build layer over the other two slots (§2.3). In both cases it writes its answer into its own
+   slot (with `aad = slot index`, §2.3) and sends the build back in `HopCreated`. Last hop does so
+   after step 2, holding it back a random 0 to 1 s *(initial)* so the wait tells a hop little about
+   the rest of path (§6); any other hop when next hop's `HopCreated` arrives or that link failed. A
+   failed next link goes into the answer as `status`; the hop answers all the same.
+5. Owner opens every answer (§2.3), from first hop on, peeling the backward build layers of hops
+   1 to j−1 from hop j's slot before opening hop j's answer, up to the first with `status` not 0:
+   hops after it wrote none. When all `status` are 0, owner MUST also verify every unused slot (on
+   a 1- or 2-hop path) against its initial random bytes transformed by every non-last hop's forward
+   layer and every hop's backward layer; any mismatch counts as a failed answer (detecting an
+   earlier hop probing or swapping unused slots). All `status` 0 and unused slots verified = path
+   built. Else no path: owner closes control stream, replaces the hop the failed link leads to, and
+   builds anew. An answer that doesn't open, or an unused-slot mismatch: that hop isn't the node
+   owner chose, or an earlier hop tampered with the build; owner closes path, counts a build failure
+   against the entry hop (§2.1), and builds anew with other hops after the first. Owner knows its
+   first hop by connection key (`Protocol.md` §4.1), and opens its answer all the same.
 
 - **A hop refusing the build** answers `Error` instead of `HopCreated`, which ends the exchange:
   `BUSY` above a limit (§5); `MALFORMED` for a `path` not 8 B or in use on that connection,
@@ -225,14 +236,16 @@ ss2          = X25519(x, f)                                     the hop computes
 k            = H("ed3k v1 hop", ss1 ‖ ss2 ‖ e ‖ f ‖ node key of the hop)      32 bytes
 k_out        = H("ed3k v1 hop out", k)                          for bytes that move away from the owner
 k_in         = H("ed3k v1 hop in", k)                           for bytes that move towards the owner
+k_ctrl_out   = H("ed3k v1 hop ctrl out", k)                     last-hop AEAD control frames, owner → last hop
+k_ctrl_in    = H("ed3k v1 hop ctrl in", k)                      last-hop AEAD control frames, last hop → owner
 ```
 
-**A slot**, 256 B:
+**A slot**, 256 B (at index `s` ∈ `{0, 1, 2}`):
 
 ```
-record (owner → hop)   to(16) ‖ e(32) ‖ seal(kr, body(192))                  to = the hop's node ID
-answer (hop → owner)   random(48) ‖ seal(ka, status(1) ‖ f(32) ‖ zero(159))
-seal(k, m)             = ChaCha20-Poly1305(k, nonce 0, m, empty AAD)          as §3.2: RFC 8439, 16-byte tag
+record (owner → hop)   to(16) ‖ e(32) ‖ seal(kr, body(192), s)               to = the hop's node ID
+answer (hop → owner)   random(48) ‖ seal(ka, status(1) ‖ f(32) ‖ zero(159), s)
+seal(k, m, s)          = ChaCha20-Poly1305(k, nonce 0, m, aad = s(1))        RFC 8439, 16-byte tag; s is 1 byte (0x00, 0x01 or 0x02)
 ```
 
 | Body bytes | Field | |
@@ -246,15 +259,20 @@ seal(k, m)             = ChaCha20-Poly1305(k, nonce 0, m, empty AAD)          as
 A record breaks this when `end` is neither 0 nor 1, a length is not 0, 22 or 34, `end` = 0 has
 no `next`, `end` = 1 has a `next` or a relay, or a padding byte isn't 0 (§2.2: `MALFORMED`).
 
-**Build layer.** A hop runs over each slot but its own
+**Build layer.** A hop runs over each slot other than its own:
 
 ```
-ChaCha20(key = kb, nonce = 0x00000000 ‖ slot index(8, big-endian), counter from 0)      slot index 0 to 2
+forward  (HopCreate,  non-last hops):  ChaCha20(key = kb, nonce = 0x00000000 ‖ slot index(8, big-endian), counter from 0)
+backward (HopCreated, status = 0):     ChaCha20(key = kb, nonce = 0x00000001 ‖ slot index(8, big-endian), counter from 0)
 ```
 
-Owner runs the build layers of hops 1 to j−1 over hop j's slot before sending, so hop j finds its
-record as sealed. On the way back no hop touches a slot but its own; owner reads every answer as
-written.
+where `slot index` is 0 to 2. Owner runs the forward build layers of hops 1 to j−1 over hop j's
+slot before sending, so hop j finds its record as sealed. On the way back, every hop with `status`
+= 0 (last hop included) encrypts the other two slots with its backward build layer (when `status` ≠
+0, it overwrites the other two slots with fresh random bytes instead, §2.2 step 4), so neither an
+unreached record nor another hop's answer is visible in plaintext to earlier hops. Owner peels the
+backward build layers of hops 1 to j−1 from hop j's slot before opening hop j's answer, and checks
+unused slots per §2.2 step 5.
 
 - Hop's node key in `kr ‖ ka ‖ kb` and `k` is the Ed25519 key as sent in the handshake (32 B), not
   the converted one; the converted key is used for `ss1` alone.
@@ -283,9 +301,29 @@ first byte of the status frame of `HopConnect`, or of the `HopLookupAnswer`.
 - Away from owner: owner applies the last hop's layer first and the first hop's last; each hop
   removes its own.
 - Towards owner: each hop adds its own; owner removes all.
-- **There is no tag on a layer.** The next hop can't notice a hop changing bytes; it's noticed at
-  the end: a session checks every record (§3.3). Record and answer of a build are sealed. A last
-  hop reading an unparseable frame closes path.
+- **There is no tag on a stream layer.** The next hop can't notice a hop changing bytes; it's
+  noticed at the end: a session checks every record (§3.3), build records/answers are sealed per
+  slot above, and every control frame exchanged with the last hop is AEAD-authenticated below.
+- **Last-hop control frames.** Inside the path's stream layers, every control frame between owner
+  and last hop — `HopGate` requests/answers and `Error`s on control stream 0 after `HopCreated`;
+  the opening `HopConnect` or `HopLookup` frame on an owner-opened stream; and the last hop's reply
+  frame (`HopOk` or `Error` on `HopConnect`, `HopLookupAnswer` or `Error` on `HopLookup`) — is
+  wrapped in an authenticated control record:
+
+```
+ctrl record = len(4, big-endian) ‖ ChaCha20-Poly1305(k_ctrl, nonce, frame_bytes, aad)
+nonce       = stream_number(8, big-endian) ‖ seq(4, big-endian)
+aad         = stream_number(8, big-endian) ‖ dir(1)
+```
+
+  `k_ctrl` = last hop's `k_ctrl_out` (`dir = 0x00`) from owner to last hop, `k_ctrl_in` (`dir =
+  0x01`) from last hop to owner. `seq` counts from 0 per stream and direction (`0` for
+  `HopConnect`/`HopLookup` and its single reply frame; `0, 1, …` on control stream 0). `len` =
+  ciphertext length including the 16-byte tag, `16 ≤ len ≤ 1,048,608` (one `Protocol.md` §5.1 frame
+  plus tag). On a `HopConnect` stream, raw session bytes follow immediately after the `HopConnect`
+  and `HopOk` control records without control-record wrapping (§3.2–§3.3 authenticate them end to
+  end). An invalid `len`, a failing tag, or an unparseable frame inside the record MUST close the
+  entire path at once.
 - A stream MUST be closed before 256 GiB have passed in one direction, the cipher's limit for one
   nonce.
 
@@ -327,9 +365,9 @@ message HopOk {}              // type 39. Status frame: accepted, raw bytes foll
   transport no longer count. Exchange flow control carries this back to sender. Nothing is
   acknowledged twice, nothing dropped.
 - A path carries ≤ 64 *(initial)* streams at a time.
-- What last hop does with a stream is told by its first frame: `HopConnect` (§3.1) or
-  `HopLookup` (§4.1). Another type → `Error{UNSUPPORTED}`, in the layers, and that stream is
-  closed; an unparseable frame closes path (§2.3).
+- What last hop does with a stream is told by its first frame (in a control record, §2.3): `HopConnect` (§3.1) or
+  `HopLookup` (§4.1). Another type → `Error{UNSUPPORTED}`, in a control record inside the layers, and that stream is
+  closed; a bad control-record tag or unparseable frame closes path (§2.3).
 
 ### 2.5 Leaf hops
 
@@ -440,7 +478,12 @@ between.
   *(initial)*, as paths come and go; a session keeps its virtual path while it lasts.
 - **Left over** (§6): the key keeps one last hop and one gate for as long as it uses 0 hops, where
   an owner's change with its paths and its `GATE` record lists up to 4; whoever watches the node's
-  links sees no path carrying its sessions.
+  links sees no path carrying its sessions. Two direct unmasking vectors also apply to 0-hop
+  publishing: (a) storing `GATE{gates = [self]}` from the node's own connection reveals ownership
+  directly to the storing node (impossible for a multi-hop owner whose gate is never its own
+  address, §2.1), and (b) keeping the same `Gate.node` ID across IP changes links the anonymous key
+  across address moves. A 0-hop node SHOULD therefore still publish its `GATE` and `ANON` records
+  over a 1-hop outward path (never directly from its own connection).
 
 ---
 
@@ -510,7 +553,7 @@ are, like `HopStream`, followed by raw bytes.
 | After | Sent by | `HopOk` when | `Error` |
 |---|---|---|---|
 | `HopStream` | neighbour that received it, on that link, without a layer | it accepted stream for itself | §2.4 |
-| `HopConnect` | last hop, on stream towards owner. The frame is in the path's layers, as every byte of that stream | `node` answered its `HopJoin` with `HopOk` | `NOT_FOUND` when `node` can't be reached within 10 s *(initial)*, 20 s *(initial)* when it punches; `MALFORMED` for a `node` §2.2 refuses; `DENIED` for a `node` in its own site (§2.1); `BUSY` without `retry_after` above a dial limit (§5); else the `Error` `node` gave, unchanged |
+| `HopConnect` | last hop, on stream towards owner. The frame is in a control record inside the path's layers (§2.3) | `node` answered its `HopJoin` with `HopOk` | `NOT_FOUND` when `node` can't be reached within 10 s *(initial)*, 20 s *(initial)* when it punches; `MALFORMED` for a `node` §2.2 refuses; `DENIED` for a `node` in its own site (§2.1); `BUSY` without `retry_after` above a dial limit (§5); else the `Error` `node` gave, unchanged |
 | `HopJoin` | node that received it, without a layer | with a gate value: its path neighbour answered the `HopStream` with `HopOk`. Without one: at once. At 0 hops held as §2.6 says | `NOT_FOUND` for an unknown gate value; `BUSY` with `retry_after` above 0 above the limit; a failed stream on path is a reset |
 
 Last hop reads the status frame of the `HopJoin` it sent and doesn't copy it: owner gets the one of
@@ -536,11 +579,15 @@ seal(k, m)      = ChaCha20-Poly1305(k, nonce 0, m, empty AAD)                   
 ```
 
 - Key = anonymous key of a hiding node, node key of a non-hiding one.
-- `sig_B` and `sig_A` are Ed25519 signatures by the key the same message carries. `nonce 0` is 12
-  zero bytes; each key seals one message only.
+- `sig_B` and `sig_A` are Ed25519 signatures by the key the same message carries, validated under
+  `Protocol.md` §10.7's strict Ed25519 rules (canonical encoding, on-curve, not small-order,
+  low-`S`). `nonce 0` is 12 zero bytes; each key seals one message only.
 - A MUST compute node ID from B's key and compare it with node it meant to reach; on
   mismatch it closes stream.
-- B learns A's key only inside the seal. A hop or gate between them sees neither key.
+- B learns A's key only inside the seal. A hop or gate between them sees neither key. B MUST
+  activate `sid` in its session table ONLY after message 3 (`seal(k_a, key of A ‖ sig_A)`)
+  verifies; A MUST wait for B's first authenticated record on stream 0 (e.g. B's `Hello`) before
+  opening any `0x02` stream, preventing activation races.
 - A side without the next handshake message 10 s *(initial)* after sending its own resets the
   stream.
 - A session ends 10 min *(initial)* after its last stream closed; one with an open stream doesn't
@@ -549,17 +596,23 @@ seal(k, m)      = ChaCha20-Poly1305(k, nonce 0, m, empty AAD)                   
 **Further streams** of a session start with
 
 ```
-0x02 ‖ sid(16) ‖ number(8, big-endian)        number: even when A opens the stream, odd when B does; never used twice
+0x02 ‖ sid(16) ‖ number(8, big-endian)        number: even ≥ 2 when A opens the stream, odd ≥ 1 when B does; never 0, never used twice
 ```
 
 and need no signature. They MAY use another path than the first. **A session therefore outlives a
 path**: when a path breaks its streams end, and session goes on over the next path.
 
-- Each side MUST use a number greater than every number it used before in session.
-- Receiver resets a stream whose number it already saw from that side in session, whose number
-  isn't above the highest seen from that side minus 1,024 *(initial)*, or whose number has the
-  parity of the receiver's own side. A gate or last hop sending a stream a second time is refused
-  so.
+- Stream number `0` is reserved for the `0x01` opening stream and MUST NOT be used on `0x02`
+  (pre-seeded as seen on both sides, preventing ChaCha20-Poly1305 key/nonce reuse on stream 0).
+  Each side MUST use a number greater than every number it used before in session.
+- Receiver resets a stream whose `number` is `0`, was already seen from that side in session,
+  isn't above the highest seen from that side minus 1,024 *(initial)*, or has the parity of the
+  receiver's own side. **Authenticate before updating state:** because the `0x02` header itself is
+  unauthenticated, the receiver MUST NOT mutate `seen` or `highest_seen` until record 0 of that
+  stream passes ChaCha20-Poly1305 verification (tracking pending unauthenticated stream numbers in
+  a separate bounded in-flight set per session, e.g. ≤ 64), so an observer cannot inject a bogus
+  high `number` (`2⁶⁴ − 2`) to poison `highest_seen`. A gate or last hop replaying a stream is
+  refused once authenticated or while in-flight.
 - A stream with unknown `sid`, or first byte neither 0x01 nor 0x02, is reset. Either side, as
   opener of a further stream, drops session when that stream is reset before a record came
   back on it, and opens a new one with the three messages above. A reset carries no reason
@@ -590,7 +643,10 @@ records following the three messages of §3.2.
   the host of node that sent the `HopJoin`, per gate; limits count per node ID as well. A
   session node opened itself counts at the address its last hop dialled: the endpoint of
   `node` in its `HopConnect`, or the gate's `Gate.node`. A session via one of the node's own
-  gates counts under that gate, as one host, site and block. A hiding node uses `HopLookup` for Kad (§4.1).
+  gates counts under that gate, as one host, site and block. `Protocol.md` §12.3's 1 h
+  host-address ban for bad blocks MUST NOT be applied to a gate's or `HopJoin` sender's host
+  address (only the anonymous peer's node ID is banned, since hops and gates forward opaque
+  encrypted bytes). A hiding node uses `HopLookup` for Kad (§4.1).
 - Where `Protocol.md` §5.5 closes a connection with `PROTOCOL`, a side ends session: resets
   the session's other streams, except a direction whose empty record it already sent, reads none
   of them further, and forgets `sid`. Records aren't acknowledged end to end, so a responder
@@ -603,7 +659,8 @@ records following the three messages of §3.2.
 - First exchange is `Hello`, on the first stream: A sends, B answers, as in `Protocol.md` §5.5. A
   node under its anonymous key sends no `observed`, `ep4`, `ep6` and no `nat`, an empty `nick`,
   and as `agent`, `caps` and `dict` the values its implementation sends for every hidden node;
-  `caps` never holds `ROUTER`, `RELAY` or `HOP` (§1). An implementation having an extension sets
+  `caps` never holds `ROUTER`, `RELAY`, `HOP`, `LAN`, `BROWSE`, `GATEWAY` or `PROXY` (§1). An
+  implementation having an extension sets
   its bit there, also when user turned it off: a node under its anonymous key taking no part
   answers as a node taking part in nothing (`TOPIC_LEFT`, `LIVE_LEFT`, `ROOM_LEFT`, no `credit`
   field), not `Error{UNSUPPORTED}`. A `Peer` naming it carries its node ID alone, and its
@@ -668,15 +725,17 @@ message HopLookupAnswer {     // type 31
   whose records were all seen on earlier pages adds none but still counts for `more` and the next
   `offset`. Paging ends when no answer of a page sets `more`.
 - Owner waits 70 s *(initial)* for the `HopLookupAnswer`, then resets stream.
-- It answers `Error{DENIED}` to a `HopLookup` whose `store` carries `source`, `also`, `http`,
-  `links` or `sealed`: those records are bound to connection (`Protocol.md` §10.3) and would
-  name last hop as source. Likewise refuses a `store` with a signed record and no `signer`,
-  which would be counted under its own key. Searches of any kind go over a path; which stores do
-  follows from these refusals: every other store passes, e.g. `HEAD`, `HIDDEN`, `PART` and
-  `MEMBER` with `signer`, and `MAIL` ([`mail.md`](mail.md) §5, counted at the last hop's address).
-- It answers `Error{DENIED}` to a `HopLookup` of kind `NONE`. A node under its anonymous key keeps
-  no routing table (§1) and takes its hops from its own lookups (§2.1).
-- It allows 20 *(initial)* lookups per minute and path; `Error{BUSY}` above that.
+- It pre-validates the `KadRequest` before walking Kad and answers `Error{DENIED}` to a
+  `HopLookup` whose `kind` is `NONE`, or whose `store` has `kind ∈ {SOURCE, LIVE, SUB, FRIEND,
+  PROXY}`, carries `source`, `also`, `http`, `links`, `file_names`, `proxy` or `sealed` (records
+  bound to a connection that would name the last hop), carries > 16 *(initial)* records in one
+  `Store`, or carries a signed record without `signer` (which would be counted under the last hop's
+  own key). Searches of any kind (other than `NONE`) go over a path; allowed stores include
+  `ANON`, `GATE`, `KEYWORD`, `NOTE`, `HEAD`, `HIDDEN`, `PART`, `MEMBER`, `ALIAS`, `NAME`, `CLAIM`
+  (all with `signer`), and `MAIL` ([`mail.md`](mail.md) §5, counted at the last hop's address).
+- It allows at most 20 *(initial)* lookups per minute per path, 30 *(initial)* per minute per
+  neighbour, and 60 *(initial)* per minute per neighbour host address (`Error{BUSY}` above any
+  limit), and counts dials made for `HopLookup` within its §5 dial budgets.
 - **Last hop sees what is searched and stored. It does not see by whom.** An owner SHOULD
   spread its lookups over its paths.
 - Last hop can omit or invent answers. Owner checks signed records as always; a false source costs
@@ -728,8 +787,8 @@ Signed gate = 17;             // GATE search
 | Signed by | anonymous key | anonymous key; the request's target MUST follow from `signer` |
 | Content | `expires` and nothing else | `expires` and `gates` |
 | Lifetime | 5 h *(initial)*, as `SOURCE` | 1 h *(initial)* |
-| Count | one per key and target; ≤ 64 *(initial)* per target, further one answered `FULL`; ≤ 4 per host and 8 per site *(initial)* (§4.2), further one answered `REJECTED`. Address limits checked first: a record over them is `REJECTED` before target is looked at ([`ip-diversity.md`](ip-diversity.md) §2.4) | one per target; replaced by a later `issued`, else answered `OLDER` |
-| Returned | in `anon`, paged after `sources` in a `SOURCE` search at that target (`Protocol.md` §10.3) | in `gate`, with the key in `keys` |
+| Count | one per key and target; ≤ 64 *(initial)* per target, further one answered `FULL`; ≤ 4 per host and 8 per site *(initial)* (§4.2), further one answered `REJECTED`. Address limits checked first: a record over them is `REJECTED` before target is looked at ([`ip-diversity.md`](ip-diversity.md) §2.4) | one per target (≤ 64 per host and 256 per site over all targets, [`ip-diversity.md`](ip-diversity.md) §2.4); `issued` ≤ now + 1 h *(initial)*; replaced by a later `issued` (tie → lower `Signed.body` bytewise; equal bytes → later `expires`), else answered `OLDER` |
+| Returned | in `anon`: paged after `sources` in a `SOURCE` search (`Protocol.md` §10.3), or returned directly without `sources` ahead of it when the search explicitly asks `kind = ANON` | in `gate`, with the key in `keys` |
 
 **Checks**, in addition to those of `Protocol.md` §10.7
 
@@ -745,9 +804,9 @@ Signed gate = 17;             // GATE search
 A record failing a check is answered `REJECTED` by storing node and dropped by searcher. A
 `Store` of `ANON` or `GATE` without `signer` is `REJECTED`, per record.
 
-A `GATE` search returns the target's one record in `gate`. An `ANON` search is answered as a
-`SOURCE` search at that target: `ANON` records come in `anon`, after `sources`
-(`Protocol.md` §10.3). Of a `Query`, both use `offset` only.
+A `GATE` search returns the target's one record in `gate`. An explicit `kind = ANON` search
+returns only `anon` records (not buried behind up to 10,000 regular `sources`); a `SOURCE` search
+returns `sources` followed by `anon` (`Protocol.md` §10.3). Of a `Query`, both use `offset` only.
 
 - **Two steps on purpose.** Gates change whenever a path breaks; a node with 10,000 files then
   re-stores one `GATE` record, and its 10,000 `ANON` records stay as they are.
@@ -797,7 +856,7 @@ A hop spends its own upload on strangers' data and decides how much.
 | Streams per path | 64 |
 | Exchanges on connection to one neighbour | 64 opened by peer (`Protocol.md` §4.1), plus 65 per path between them, in both directions: its 64 streams and control stream. Hop raises it on sending `HopCreated`, neighbour that sent `HopCreate` on reading it. When path ends each lowers it again by granting no new exchange until the peer's open ones are below the limit |
 | Held per stream and direction | 256 KiB |
-| Lookups per path | 20 per minute |
+| Lookups per path / per neighbour / per neighbour host address | 20 / 30 / 60 per minute |
 | Dials (`next` of a build, `HopConnect`) per path / per neighbour; a `node` already connected is none (§3.1) | 4 / 16 per minute |
 | Dials caused by a build or `HopConnect` whose QUIC handshake didn't complete within 10 s, or still pending, relay dials and punches included, per destination host (IPv4 /32, IPv6 /64), over all paths and neighbours | 8 per hour |
 | Paths and dials per neighbour host address | 16 paths; 32 dials per minute |
@@ -920,9 +979,10 @@ was run. Broader comparison: [`docs/neoloader-comparison.md`](../docs/neoloader-
 
 - **Review of the cryptography** (§2.3, §3.2, §3.3). Key agreement follows the pattern Tor uses
   for its hops, the session a signed key exchange, but the text here is new.
-- Layers have no tag, and the frames a last hop reads (`HopConnect`, `HopLookup`) can be changed by
-  an earlier hop guessing their content. A build is sealed per hop, a session safe by the node-ID
-  check. A lookup is not.
+- Stream layers themselves have no per-hop tag (build slots, last-hop control frames `HopGate` /
+  `HopConnect` / `HopLookup` / `HopLookupAnswer`, and end-to-end sessions are all AEAD-authenticated,
+  §2.3 and §3.3). Whether per-hop tagged or wide-block stream layers are needed against active
+  end-to-end tagging attacks stays open for the cryptographic review.
 - **The build record is not forward secret** (§2.3): sealed under the hop's node key alone. Forward
   secrecy for it needs the hop's fresh key first, i.e. one hop at a time, which a hop can count.
   To revisit with the review.

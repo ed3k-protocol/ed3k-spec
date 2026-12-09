@@ -89,5 +89,6 @@ enough for most orders; larger ones go as a sealed file (`MailFile`).
 
 - 16 push topics, 16 rooms per node: a buyer follows its stores by polling heads too.
 - `FileInfo` price/category fields: listings are files; filters belong to an index.
-- Credits ([`credit.md`](../extensions/credit.md)): not money (no transfer to a person, burn,
-  decay); goods paid on chain.
+- Credits ([`credit.md`](../extensions/credit.md)): not a store of value (10 % transfer burn,
+  decay; ERC-20 transfers exist and credits can be burned for ED3K, `credit.md` §6.5, §6.7); goods
+  paid on chain.

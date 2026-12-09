@@ -19,7 +19,7 @@ Read in source, nothing run:
 **Result:** the two designs agree on most points. Tribler's code supports four choices `hops`
 already made: the owner picks hops, entry hops, no exits, and leaving 1 hop out of what is
 called anonymity. Two ideas came out of it (§4). Letting NATed nodes be hops was taken
-(`hops.md` §2.5). A cap on how long a path can get is an open point (`hops.md` §8). §5 answers whether eD2K over Tor would
+(`hops.md` §2.5). A cap on path length was solved by the fixed 3-slot build (`hops.md` §2.2, §4.1 below). §5 answers whether eD2K over Tor would
 give LowID.
 
 ## 1. Tribler in short

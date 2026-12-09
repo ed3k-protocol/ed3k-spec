@@ -48,7 +48,8 @@ message LanAnnounce {
 Neither group nor port is registered.
 
 - Announcing node's address = datagram source address; body carries none.
-- A `LanAnnounce` with `port` 0 or above 65,535 is dropped.
+- A `LanAnnounce` whose `id` is not 16 bytes or equals the receiver's own node ID, or whose `port`
+  is 0 or above 65,535, is dropped.
 - Several nodes on one host share the port; each binds it for shared use.
 - Anyone can compute the mask key; it only keeps the datagram free of fixed bytes. Anyone in the
   network who knows this document can read it (§5 of this document).
@@ -71,19 +72,24 @@ Neither group nor port is registered.
   §8.2 (8) other than loopback (`127.0.0.0/8`, `::1`), **and** lies in a network of the
   arrival interface. All else dropped.
 - Node remembers (node ID, address, port, interface) as a **LAN peer** for 15 min *(initial)*
-  after the last announce.
+  after the last announce. For an IPv6 link-local (`fe80::/10`) source address, the receiver retains
+  the arrival interface (`sin6_scope_id`) locally to dial it; a link-local LAN connection is kept
+  separate from global-unicast IPv6 connections for `Protocol.md` §4.6 and §8.3.
 - An announce is no reason to connect; a node dials a LAN peer when it has something to ask
-  (§2 of this document).
+  (§2 of this document), at most once per `(address, port)` per 5 min *(initial)* on failed dials
+  so spoofed announces cannot trigger arbitrary-port UDP probing.
 - A node without Kad contacts also dials a LAN peer for first contact
   ([`bootstrap.md`](bootstrap.md) §1). Every node answers `KadRequest` with contacts it knows
   (§10.3), so a leaf LAN peer serves too. Asked for its routing ID with every bit flipped, that
-  ID taken from the address its `Hello` advertises ([`bootstrap.md`](bootstrap.md) §1 source 4),
-  never from its private address. Rule §3 of this document holds: the LAN peer
-  itself does not enter the routing table.
+  ID taken from the acceptable address its `Hello` advertises ([`bootstrap.md`](bootstrap.md) §1
+  source 4; `Protocol.md` §10.3 uses that same `Hello` address as the answerer's routing ID when
+  checking contacts returned by a LAN peer on the public network), never from its private address.
+  Rule §3 of this document holds: the LAN peer itself does not enter the routing table.
 - An announce proves nothing; the handshake does (T1): a LAN peer whose key does not give the
   announced node ID is dropped. A false announce costs one LAN dial.
-- At most 256 *(initial)* LAN peers kept, at most 10 new ones taken per minute, both per node
-  over all interfaces. A node not taken due to these limits is still answered as unknown.
+- At most 256 *(initial)* LAN peers kept (at most 16 *(initial)* per source IP address), at most
+  10 new ones taken per minute, both per node over all interfaces. A node not taken due to these
+  limits is still answered as unknown.
 
 ---
 
@@ -124,7 +130,8 @@ A node that only shares never needs to ask; downloading nodes find it.
 - **Its address reports do not count.** A LAN peer's `Hello.observed` is a local address: no
   report in the §9.2 sense, and a connection from it is no unasked connection there.
 - The limits of [`ip-diversity.md`](ip-diversity.md) do not count a LAN peer (§1 there); the
-  connection budget (§4.6) exempts local addresses.
+  connection budget (§4.6) exempts local addresses from the host-address row and address bans,
+  while the **node-ID row** of §4.6 still applies.
 - A LAN peer waits in the upload queue like any downloader. A node MAY serve LAN peers outside
   its upload limit and slot count, since that data does not use the user's line; local policy.
 - A bad file from a LAN peer is handled as from any source (§12.3).
@@ -159,9 +166,7 @@ Hence the announce names no files, and §4 of this document turns it off in a pu
 |---|---|---|
 | **Announcing the files** (BEP 14) | no query; dial only peers that have something | every host in the network reads what each node downloads, w/o connecting |
 | **Asking with a file stream per file** | no new message | files × peers exchanges, most answered `NOT_FOUND` |
-| **mDNS / DNS-SD** | registered, tools exist | service name in clear; a 2nd protocol
-
- to implement for 30 bytes of content |
+| **mDNS / DNS-SD** | registered, tools exist | service name in clear; a 2nd protocol to implement for 30 bytes of content |
 | **Browsing the LAN peer** ([`browse.md`](browse.md)) | exists | optional, lists everything, many nodes turn it off |
 | **A plain datagram without the mask** | simplest | fixed bytes at a fixed place, avoided everywhere else in the transport |
 | **Finding the peer through Kad and hairpin NAT** | nothing new | many routers do not hairpin, and data would pass the router |

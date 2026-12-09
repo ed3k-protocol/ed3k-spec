@@ -165,7 +165,7 @@ message KadRequest {          // type 3
 
 message Query {
   repeated string all = 1;    // every word must be a word of the name; normalised by the sender   Protocol.md §10.1
-  repeated string none = 2;   // no word may be a word of the name; normalised by the sender; at most 64 terms with `all`
+  repeated string none = 2;   // no word may be a word of the name; normalised by the sender; at most 64 terms with `all` and `exts`
   uint64 min_size = 3;
   uint64 max_size = 4;        // 0 = no limit
   uint32 min_sources = 5;     // compared with FileInfo.sources of the record
@@ -178,12 +178,12 @@ message Query {
 }
 
 message Store {
-  Peer     source = 1;        // SOURCE, and the kinds stored like it (LIVE, SUB): my endpoints and relays; `id` MUST be empty   Protocol.md §10.3
+  Peer     source = 1;        // SOURCE, and the kinds stored like it (LIVE, SUB, PROXY): my endpoints and relays; `id` MUST be empty   Protocol.md §10.3
   repeated Signed files = 2;  // KEYWORD: files whose name contains the keyword; a Store holds at most 256 records   Protocol.md §10.3, §10.7
   Signed   note = 3;          // NOTE                                          Protocol.md §10.7
   repeated HttpSource http = 4;   // SOURCE: HTTP sources of the file; 3 per publisher and file   http-source.md §2
   Signed   head = 5;          // HEAD, HIDDEN or PART                          file-set.md §5.2
-  bytes    signer = 6;        // 32 B key under which the records of this Store are checked and counted when it is not the key of the connection; allowed for every signed kind; ignored for SOURCE, LIVE, SUB, FRIEND and MAIL   Protocol.md §10.7
+  bytes    signer = 6;        // 32 B key under which the records of this Store are checked and counted when it is not the key of the connection; allowed for every signed kind; ignored for SOURCE, LIVE, SUB, FRIEND, MAIL and PROXY   Protocol.md §10.7
   repeated Signed members = 7;    // MEMBER                                    file-set.md §6
   bytes    also = 8;          // SOURCE: n × 16 B further targets that get the same record; at most 256   Protocol.md §10.4
   bytes    sealed = 9;        // FRIEND: exactly 384 B, padded before sealing; any other length than 384 B: REJECTED   friend.md §4
@@ -293,6 +293,7 @@ message FileRequest {         // type 5
   CreditBid credit = 9;       // credit.md §4.1
   bytes  room = 10;           // 16 B: media of this room, served from a neighbour of it only   room.md §4.6
   ProxyAsk proxy = 11;        // fetch this hoster link for me; root = link id or the file's root   proxy.md §4
+  bool   done = 12;           // I no longer want this file from you: release slot without the 30 s hold and drop queue entry   Protocol.md §12.5
 }
 
 message FileStatus {          // type 6
@@ -419,7 +420,7 @@ message SetFile {
   bytes  key = 2;             // optional: 32 B Ed25519 key of the author
   repeated Signature sigs = 3;    // optional: over "ed3k v1 set manifest" ‖ body; with `key`, exactly one of `sigs` and `grant`   file-set.md §2.4
   SignedGrant grant = 4;      // multi-author-set.md §1.1
-  repeated CoSig cosigs = 5;  // each over "ed3k v1 set cosig" ‖ body          multi-author-set.md §1.2
+  repeated CoSig cosigs = 5;  // each over "ed3k v1 set cosig" ‖ key(32) ‖ Grant.number(8, big-endian) ‖ body   multi-author-set.md §1.2
   Cert   cert = 6;            // for display only; the certificate that counts is in the PART record   multi-author-set.md §3.3
 }
 
@@ -601,7 +602,7 @@ message Alias {
   uint32 set_files = 7;       // SET and PACKED: as in FileInfo (file-set.md §3)
   uint64 set_size = 8;
   string entry = 9;           // PACKED: path of the file inside the archive, "/" between components; absent = the only file
-  string password = 10;       // PACKED: password of the archive, if it has one
+  string password = 10;       // PACKED (and SET of scheme `b3`, hoster.md §6.1): password of the archive, if it has one
   uint64 checked = 11;        // nzb, nzb-file: Unix time articles were last asked; 0 = never   usenet-post.md §6.1
   uint32 missing = 12;        // at that time: articles not found, out of the post's or file's total
 
@@ -873,14 +874,15 @@ message Presence {
   bool   left = 4;
   uint64 gen = 5;             // closed room: the newest generation whose key I hold; 0 = none
   bool   invites = 6;         // I take invites to a private chat                room.md §2.7
+  bytes  member = 7;          // delegated presence: 32 B, equals delegation.member; empty on direct presence   gateway.md §3.2
 }
 
 message RoomPost {
   uint64   sent = 1;          // Unix time in seconds, by the author's clock   room.md §2.5
   RoomText text = 2;          // public room
-  bytes    sealed = 3;        // private and closed room: nonce(12) ‖ ChaCha20(k_post, nonce, serialised RoomText)   room.md §3
+  bytes    sealed = 3;        // private and closed room: nonce(12) ‖ ChaCha20(k_msg, nonce, serialised RoomText), k_msg = H("ed3k v1 room post key", k_post ‖ member key ‖ nonce)   room.md §3
   uint64   gen = 4;           // closed room: the generation of k_post; 0 otherwise
-  bytes    key_id = 5;        // closed room: 8 B
+  bytes    key_id = 5;        // closed room: 16 B
 }
 
 message RoomText {
@@ -908,7 +910,7 @@ message RoomMedia {           // room.md §2.6; checked when used, never as cont
 
 message KeyDrop {
   uint64 gen = 1;             // 1 or higher                                   room.md §3.2
-  bytes  key_id = 2;          // 8 B, H("ed3k v1 room key id", k ‖ g)[0..8)
+  bytes  key_id = 2;          // 16 B, H("ed3k v1 room key id", k ‖ g)[0..16)
   uint64 issued = 3;
   bytes  e = 4;               // 32 B X25519 public value, new for every KeyDrop
   bytes  wraps = 5;           // n × 64 B: member ID(16) ‖ wrap(48); at most 1,032, ascending by member ID, each once
@@ -939,7 +941,7 @@ message RoomState {           // type 43
 
 message RoomProof {
   uint64 minute = 1;          // Unix time / 60, rounded down                  room.md §4.2
-  bytes  sig = 2;             // 64 B, by the member key over "ed3k v1 room proof" ‖ room(16) ‖ sender's node ID(16) ‖ receiver's node ID(16) ‖ minute(8)
+  repeated Signature sigs = 2;  // by the member key over "ed3k v1 room proof" ‖ room(16) ‖ sender's node ID(16) ‖ receiver's node ID(16) ‖ minute(8); delegated: gateway.md §3.2   Protocol.md §10.7
 }
 
 // A room list file = "ed3kroom" ‖ 0x01 ‖ RoomList, at most 256 KiB; also type 67 (room.md §5.1, §5.2).
@@ -1054,8 +1056,8 @@ message CreditOffer {
   uint32 used = 4;            // priority slots in use
   uint32 slots = 5;           // priority slots at most                        credit.md §5.1
   optional uint64 price = 6;  // µ per MiB charged from the next tranche on; with rank = 0 only; absent = unchanged / not told
-  Receipt last = 7;           // the receipt of the newest `day` I hold from `payer`, if any
-  uint64 due = 8;             // cumulative `spent` the uploader needs before it serves the next tranche, in µ; with rank = 0 only   credit.md §3.2
+  Receipt last = 7;           // the receipt of the newest `day` I hold from `payer` (or of the requested `day` on a proxy late-receipt stream, proxy.md §4), if any
+  optional uint64 due = 8;    // cumulative `spent` the uploader needs before it serves the next tranche, in µ; with rank = 0 only; absent = unchanged / not told   credit.md §3.2
   bytes  challenge = 9;       // 16 B, random, new per queue entry
 }
 
@@ -1119,6 +1121,8 @@ message Chain {
   uint64 base = 2;            // first epoch of the season; at most the epoch of now + 1 h, plus 1 (subscription.md §3)
   uint32 length = 3;          // 1 to 2^20
   bytes  anchor = 4;          // 32 B, H("ed3k v1 paid anchor", scope ‖ K(base))
+  uint64 seq = 5;             // season sequence number, 1 or higher; strictly increases with each new season   subscription.md §4.2
+  bytes  prev_anchor = 6;     // 32 B anchor of season `seq − 1`; empty when `seq = 1`   subscription.md §4.2
 }
 
 message SignedChain {
@@ -1157,7 +1161,7 @@ message SignedPass {
 
 message PassProof {
   uint64 minute = 1;          // Unix time / 60, rounded down                  subscription.md §5.2
-  bytes  sig = 2;             // 64 B, by holder over "ed3k v1 paid proof" ‖ scope ‖ sender ID ‖ receiver ID ‖ minute(8)
+  repeated Signature sigs = 2;  // by holder over "ed3k v1 paid proof" ‖ scope ‖ sender ID ‖ receiver ID ‖ minute(8)   Protocol.md §10.7
 }
 
 // Body of a POST to Offer.report_url, media type application/x-ed3k-report (subscription.md §5.3).
@@ -1177,11 +1181,12 @@ message KeyRequest {          // type 40
   bytes      scope = 1;       // 16 B                                          subscription.md §6.1
   SignedPass pass = 2;        // absent: asks for the offer, the released keys and the answerer's pass only
   PassProof  proof = 3;       // with `pass`                                   subscription.md §5.2
-  uint64     have = 4;        // the newest epoch whose key I hold of the season that epoch belongs to (subscription.md §4.2), plus 1; 0 = none
+  uint64     have = 4;        // the newest epoch whose key I hold of season `have_seq` (subscription.md §4.2), plus 1; 0 = none
   bool       want_offer = 5;
   uint64     tips_have = 6;   // base of the newest earlier season whose tip I hold, plus 1; 0 = none
   uint64     offer_issued = 7;  // `issued` of the offer I hold; 0 = none
   bytes      private_proof = 8; // 16 B, H("ed3k v1 paid private key", k ‖ requester's node ID ‖ answerer's node ID)[0..16); private channel only
+  uint64     have_seq = 9;    // Chain.seq of the season `have` belongs to; 0 = none   subscription.md §6.1
 }
 
 enum KeyRefusal {
@@ -1304,7 +1309,7 @@ message MailAck {
 
 message MailFile {
   bytes  root = 1;            // 32 B root of the sealed file
-  uint64 size = 2;            // size of the sealed file, nonce included; at most 2^38 + 12 (hidden-set.md §4.2)
+  uint64 size = 2;            // size of the sealed file, nonce included; 12 to 2^38 + 12 (hidden-set.md §4.2)
   bytes  key = 3;             // 32 B key it is sealed with
   string type = 4;            // payload type of the opened file, as MailHead.type, or `blob`; not `file` or `ack`
   string name = 5;            // optional, at most 255 B
@@ -1398,8 +1403,8 @@ message Option { string name = 1; repeated string values = 2; }
 
 message Sku {
   repeated uint32 choice = 1; // index into each option's values, in option order
-  int64  surcharge = 2;       // added to price.amount, may be negative
-  int64  quantity = 3;        // −1 = unlimited
+  sint64 surcharge = 2;       // added to price.amount, may be negative
+  sint64 quantity = 3;        // −1 = unlimited
   string product_id = 4;
 }
 
@@ -1425,7 +1430,7 @@ message Market {              // type 46, request
 }
 
 message MarketAck {           // type 47, answer
-  repeated bytes stores = 1;  // answer to `who`: 32 B keys this node acts for
+  repeated bytes stores = 1;  // answer to `who`: 32 B keys this node acts for; at most 16 (initial) (market.md §4.1)
   uint32  have = 2;           // sections of `order` the receiver now holds
   string  error = 3;          // section refused: reason, at most 256 B; nothing appended
   repeated Section sections = 4;  // answer to `resend` (market.md §4.2): chain order, as many as fit the frame
@@ -1555,6 +1560,7 @@ message GwHello {
   uint32  epoch = 2;
   string  agent = 3;          // at most 64 B
   string  push = 4;           // UnifiedPush endpoint URL, at most 512 B; empty = none   gateway.md §5
+  bool    paged = 5;          // client accepts multi-frame GwEvent answers (GwEvent.more)   gateway.md §2
 }
 
 message GwHold {              // also renews: a hold of a held room replaces delegation and nick
@@ -1584,6 +1590,7 @@ message GwEvent {             // type 65, gateway → thin client
   repeated bytes removed = 5; // 16 B post ids dropped (ban, room.md §2.3)
   Error  error = 6;           // a refused request
   string bye = 7;             // account dropped; reason, at most 128 B
+  bool   more = 8;            // further GwEvent frames with the same `re` follow; only when GwHello.paged was set   gateway.md §2
 }
 
 message GwLimits {
@@ -1631,7 +1638,7 @@ message PieceCommit {         // proxy.md §6.2
   uint32 index = 1;           // piece number, offset = index × 4 MiB
   bytes  cv = 2;              // 32 B, BLAKE3 chaining value of the piece; the root for a file of one piece or less
   bytes  blocks = 3;          // n × 32 B, chaining values of its blocks (16, the last piece fewer)
-  bytes  sig = 4;             // 64 B, Ed25519 by the proxy's node key over "ed3k v1 proxy commit" ‖ link id(32) ‖ size(8) ‖ index(4) ‖ day(4) ‖ cv(32)
+  repeated Signature sigs = 4;  // by the proxy's node key over "ed3k v1 proxy commit" ‖ link id(32) ‖ size(8) ‖ index(4) ‖ day(4) ‖ cv(32)   Protocol.md §10.7
   uint32 day = 5;             // day the piece was fetched from the hoster, Unix time / 86,400; buyer accepts today ±1 for a fresh fetch (proxy.md §6.2)
 }
 

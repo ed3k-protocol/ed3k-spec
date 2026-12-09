@@ -172,7 +172,7 @@ contract Handler is Test {
         uint256 pk = rootPks[ri % 3];
         address i = vm.addr(pk);
         address h = actors[ai % actors.length];
-        (uint64 k, uint64 sp,) = L.settled(i, h, _today());
+        (uint64 k, uint64 sp,,,) = L.settled(i, h, _today());
         _settle(pk, CreditLedger.Receipt(i, h, _today(), k + uint64(bound(kib, 0, 300_000)), sp));
     }
 
@@ -183,7 +183,7 @@ contract Handler is Test {
         address q = actors[qi % actors.length];
         if (p == q) return;
         uint32 d = yesterday ? _today() - 1 : _today();
-        (uint64 k, uint64 sp,) = L.settled(p, q, d);
+        (uint64 k, uint64 sp,,,) = L.settled(p, q, d);
         _settle(pk, CreditLedger.Receipt(p, q, d, k, sp + uint64(bound(amount, 0, 80e6))));
     }
 
@@ -314,13 +314,15 @@ contract LedgerInvariants is Base {
         emit log_named_uint("supply", L.totalSupply());
     }
 
-    /// One reward per (issuer, holder, day), two mint calls each (the handler is never the holder).
+    /// At most one mint reward and one spend reward per (issuer, holder, day), two mint calls each
+    /// (the handler is never the holder and never combines mint + spend in one receipt).
     function invariant_oneRewardPerPairAndDay() public view {
         uint256 rewarded;
         for (uint256 i; i < h.entryCount(); ++i) {
             (address is_, address ho, uint32 d) = h.entries(i);
-            (,, bool rw) = L.settled(is_, ho, d);
-            if (rw) ++rewarded;
+            (,,, bool rwM, bool rwS) = L.settled(is_, ho, d);
+            if (rwM) ++rewarded;
+            if (rwS) ++rewarded;
         }
         assertEq(minter.count(), 2 * rewarded);
     }

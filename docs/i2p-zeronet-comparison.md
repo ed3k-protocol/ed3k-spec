@@ -34,7 +34,7 @@ ed3k against it. Anonymity, left out when this note was first written, is now th
 | Checking a store, clock check, positions that change daily | I2P | looked at, not taken now | 4.2 to 4.4 |
 | Several authors in one set | ZeroNet co-signers, includes, user content | taken over: co-owners, mounts, open parts | 2.4 |
 | Web sites | ZeroNet | the distribution is there, the viewer is not protocol | 4.5 |
-| Names, code from the network, a database | I2P, ZeroNet | not taken | 5 |
+| Names, code from the network, a database | I2P, ZeroNet | names taken later (`name.md`); code and database not taken | 5 |
 | Anonymity: tunnels, records that lead to a hidden node, Kad through others | I2P, iMule | in `hops`, in another shape; rotation and one-way tunnels not taken | 7 |
 
 ## 2. Taken over

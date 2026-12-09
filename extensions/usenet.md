@@ -33,7 +33,7 @@ post id = H("ed3k v1 nzb", f₁ ‖ f₂ ‖ … ‖ fₖ)                      
 
 | | |
 |---|---|
-| mᵢ | message ID of part *i*: character data of the `segment` element after XML decoding (entities, character references resolved; CDATA = character data; comments, processing instructions skipped; a `segment` with a child element gives no mᵢ, like an empty one), leading/trailing whitespace stripped, then one enclosing `<`/`>` pair if both present, as UTF-8 bytes. Whitespace here = space (0x20), tab (0x09), CR (0x0D), LF (0x0A), as XML elements may hold line breaks; in §2 = space and tab |
+| mᵢ | message ID of part *i*: character data of the `segment` element after XML decoding (entities, character references resolved; CDATA = character data; comments, processing instructions skipped; a `segment` with a child element gives no mᵢ, like an empty one), leading/trailing whitespace stripped, then one enclosing `<`/`>` pair if both present, as UTF-8 bytes. Must be 1 to 248 bytes of printable non-whitespace ASCII (`0x21`–`0x7E`) excluding `<`, `>` and `0x00` (preventing NNTP command injection and `0x00` `file id` collisions); any other byte gives no mᵢ. Whitespace here = space (0x20), tab (0x09), CR (0x0D), LF (0x0A), as XML elements may hold line breaks; in §2 = space and tab |
 | Order of parts | by `number` attribute, 1 to n, n = count of the file's distinct `number` values. Duplicate number: first NZB entry counts |
 | fⱼ | distinct file ids of the NZB's files, ascending by bytes; a file whose file id equals another's counts once: same articles → one file, one `name` and `size` (§2) |
 
@@ -138,7 +138,8 @@ root. A node making a manifest for a post it downloaded MUST make the canonical 
 
 | Check | Rule |
 |---|---|
-| List | article list has root `usenet.list`. `list_size` above 32 MiB *(initial)* fails: list not fetched |
+| List | article list starts with `"ed3knzb\x01"`, has length equal to `usenet.list_size` (≤ 32 MiB *(initial)*; above fails without fetching), and has root `usenet.list` |
+| Posts & IDs | every `Post` has non-empty `ids`, every entry passes §1's message-ID syntax (1–248 B printable non-whitespace ASCII excluding `<`, `>`, `0x00`), and the `Post` entries' computed `file id`s are strictly ascending (distinct) |
 | Post id | list's file ids, hashed as §1, give `usenet.id` |
 | Count, order | one member per list entry, same order |
 | Name, size | member *i* has name and size of entry *i* |
@@ -154,9 +155,12 @@ Member held as byte ranges (`Protocol.md` §14.4); decoded article = range at th
 `=ypart` line says.
 
 **Article is checked, not verified.** yEnc CRC-32 per part finds damage, proves nothing. Article passes
-only if its decoded length also = `=yend size` and, with a `=ypart` line, `end` − `begin` +
-1; else fails like a failed CRC-32. Also failed: `=yend` without `size`; a `=ypart` line
-(glued, §2, or own) without decimal `begin`, `end` with 1 ≤ `begin` ≤ `end`. Passing decoded
+only if: `=yend` carries `size` and the required CRC (`pcrc32` on a multi-part article, `crc32` on a
+single-part article) matching the decoded bytes; its decoded length equals `=yend size`; for a
+single-part article, `=yend size` equals `=ybegin size`; for a multi-part article (`=ybegin` with
+`part=` or `total=`), a `=ypart` line (glued, §2, or own) is present with decimal `begin`, `end`
+satisfying `1 ≤ begin ≤ end ≤ =ybegin size` and decoded length equal to `end − begin + 1`. Anything
+else fails like a failed CRC-32. Passing decoded
 article is *checked*: client MUST NOT show its bytes in a `have` bitmap or send them to an ed3k
 node until they pass under the member's root ([`alias.md`](alias.md) §5 rule 5).
 
@@ -186,11 +190,14 @@ User gave an NZB. **Articles are what was asked for;** a Kad root is a claim.
    first. A root via `nzb-file` is a claim for that one file.
 3. Add each member's ed3k sources; blocks verified under member's root as always.
 4. **Claim tested against articles.** Before keeping anything from a member's ed3k sources,
-   client fetches ≥ 1 of its articles, or, if none fetchable, the complete member passes under
-   the repair files' hashes; keeps comparing as articles arrive. If an article passes CRC-32 but its
-   block fails under the claimed root, or its `=ybegin` `size` ≠ member's → claim false for that
-   member: drop it and what came from ed3k sources for it; ignore publishers of records naming
-   that root.
+   client fetches ≥ 1 of its articles from Usenet — or, if none of that member's articles are
+   fetchable, verifies the complete member under repair files (`.par2`) whose packets were
+   **fetched from Usenet via the NZB's own message IDs** (never repair files taken only from ed3k
+   sources); if neither articles nor Usenet-fetched repair packets exist, the client MUST warn the
+   user that the expired NZB's `ALIAS` cannot be verified. Client keeps comparing as articles
+   arrive. If an article passes CRC-32 but its block fails under the claimed root, or its
+   `=ybegin` `size` ≠ member's → claim false for that member: drop it and what came from ed3k
+   sources for it; ignore publishers of records naming that root.
 5. Post complete → client computes canonical manifest itself (§3); its root = post root,
    whatever records said. Differs from fetched set → nobody blamed: names are
    not part of the claim, and clients comparing other parts of a post whose parts disagree can
@@ -272,7 +279,10 @@ other rows.
 <head><meta type="ed3k">ed3k:file?b3=…&amp;sz=…&amp;dn=…</meta></head>
 ```
 
-Client finding it starts as §4.1 (BLAKE3 judges). Other programs ignore unknown `meta` types.
+Client finding it fetches the manifest and checks §3 AND that `usenet.id` equals the `post id`
+computed from the NZB's own segments (§1); only if both hold does it proceed as §4.1 (BLAKE3
+judges). On mismatch or invalid link, the `<meta>` link is ignored and the client starts as §4.2.
+Other programs ignore unknown `meta` types.
 
 ---
 

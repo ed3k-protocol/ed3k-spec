@@ -36,7 +36,7 @@ ed3k has in its own form (section 3). Eight ideas were looked at and left (secti
 | The hash function named in the identifier | IPFS | looked at, not taken now | 4.6 |
 | Lookups done by a server over HTTP | IPFS | looked at, not taken now | 4.7 |
 | A batch for searching sources, the mirror of 2.1 | ed3k's own | looked at, not taken now; a note for clients instead | 4.8 |
-| Anonymous routing, a store that forgets, blocks shared between files | both | not taken | 5 |
+| Anonymous routing, a store that forgets, blocks shared between files | both | anonymous routing taken later in `hops.md`; the rest not taken | 5 |
 
 ## 2. Taken over
 

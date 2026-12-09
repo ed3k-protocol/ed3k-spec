@@ -132,7 +132,7 @@ Ways to serve browsers, with and without a binding, are compared in
 
 ## 7. Open points
 
-- Whether to reserve the two field numbers of §3 in version 1, so that no other extension takes
-  them.
+- The two field numbers of §3 (`Hello.bindings` = 11, `Peer.bindings` = 6) are reserved in
+  `proto/ed3k.proto` for version 1.
 - Whether a node that is reachable only over a second binding may set `ROUTER`.
 - How the eD2K coexistence signals (§14) would name a second binding.

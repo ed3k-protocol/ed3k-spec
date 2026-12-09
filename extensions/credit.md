@@ -143,9 +143,10 @@ In a priority slot (§5) the downloader pays **one tranche ahead**. Uploader sta
 ```
 uploader:
 due   = spent at the start of the turn
-      + Σ ceil(price of each tranche delivered in this turn × its bytes / 2²⁰)
-      + ceil(price now × ahead / 2²⁰)                      prices in µ per MiB, as in §5.2; ahead = min(4 MiB, file bytes after the paid mark)
-      − carry                                               paid by the previous priority turn at this uploader today and not used
+      + max(0,
+            Σ ceil(price of each tranche delivered in this turn × its bytes / 2²⁰)
+          + ceil(price now × ahead / 2²⁰)                      prices in µ per MiB, as in §5.2; ahead = min(4 MiB, file bytes after the paid mark)
+          − carry)                                             paid by the previous priority turn at this uploader today and not used
 
 downloader:
 bound = spent at the start of the turn
@@ -156,11 +157,12 @@ bound = spent at the start of the turn
 - Amounts are whole µ, rounded up per tranche. A partly delivered tranche (stream live) counts bytes delivered so far;
   on a hoster proxy stream pieces count whole, for `due` and bound ([`proxy.md`](proxy.md) §5).
   The tranche ahead is never charged beyond the file's end: the last one is its own size.
-  `carry` ≤ one tranche, 0 without earlier turn. `due` ≥ 0: if `carry` exceeds the rest of the
-  sum, `due` is 0. Sides need not compute the same number: `due` is the uploader's; the bound
-  protects the downloader. On a hoster proxy stream without a root, bytes block-checked
-  against the proxy's commitment ([`proxy.md`](proxy.md) §6.2) count as verified for the bound,
-  not for `kib`.
+  `carry` ≤ one tranche, 0 without earlier turn. Because `carry` only reduces the current turn's
+  new charges (clamped at 0), `due` is never below `spent` at the start of the turn (avoiding a
+  deadlock when a later turn starts at a lower price than an earlier turn's unused `carry`). Sides
+  need not compute the same number: `due` is the uploader's; the bound protects the downloader. On a
+  hoster proxy stream without a root, bytes block-checked against the proxy's commitment
+  ([`proxy.md`](proxy.md) §6.2) count as verified for the bound, not for `kib`.
 - `due` goes in the slot-granting `FileStatus` and in another whenever it changes: on sending the
   last byte of the paid tranches (paid mark), with a new `price`, and after the first receipt of a
   new day. At the paid mark `due` covers delivered tranches whole and the next one ahead, so the
@@ -215,7 +217,7 @@ message CreditOffer {
   uint32 slots = 5;           // priority slots at most (§5.1)
   optional uint64 price = 6;  // µ per MiB charged from the next tranche on; with rank = 0 only; absent = unchanged
   Receipt last = 7;           // the receipt of the newest `day` I hold from `payer`, if any
-  uint64 due = 8;             // cumulative `spent` the uploader needs before it serves the next tranche, in µ; with rank = 0 only (§3.2)
+  optional uint64 due = 8;    // cumulative `spent` the uploader needs before it serves the next tranche, in µ; with rank = 0 only; absent = unchanged / not told (§3.2)
   bytes  challenge = 9;       // 16 B, random, new per queue entry
 }
 ```
@@ -251,10 +253,15 @@ message CreditOffer {
   place, no bid until a `max_price` and a receipt with `proof` for the new `payer` arrive; a running
   priority turn ends as by the downloader. Not one of the two void bids of §5.2, except before a turn's
   first payment (there).
-- `last` = receipt of newest `day` held from `payer`, w/o `proof`; lets a downloader that lost
-  its counters go on. Downloader MUST verify the signature is its own, uses values only if `day`
-  is its own day, continues from the higher of own and these. Whoever names `payer` gets `last`,
-  so a receipt alone proves nothing about the sender (§5.2).
+- `due` is `optional` (explicit presence): while `rank = 0`, an absent `due` on a later `FileStatus`
+  means unchanged, whereas a present `due = 0` explicitly states that 0 µ is due (e.g. when unused
+  carry covers the next tranche).
+- `last` = receipt of newest `day` held from `payer`, w/o `proof` (except on a hoster proxy
+  late-receipt confirmation, where it carries the receipt held for the late receipt's `day`,
+  [`proxy.md`](proxy.md) §4); lets a downloader that lost its counters go on. Downloader MUST verify
+  the signature is its own, uses values only if `day` is its own day (or matches the late receipt's
+  day), continues from the higher of own and these. Whoever names `payer` gets `last`, so a receipt
+  alone proves nothing about the sender (§5.2).
 - Uploader with a `floor` SHOULD NOT close a bidding entry's stream (`Protocol.md` §12.5,
   `recheck` above 0) before the §3.1 receipt arrived or 30 s *(initial)* passed. Only a receipt
   with verifying `proof` ends the wait early; 30 s count from the `CreditOffer` that carried
@@ -352,14 +359,18 @@ message CreditRelayAnswer {   // type 37, answer
 - Relay calls `settle` (§6.2) from its own account. Receipts say who is credited; relay cannot
   change that. Paid by the gas reward of §6.6.
 - Relay sends the call when ≥ 1 receipt, by itself, would mint or take at least 1 credit for a
-  pair and day not yet rewarded (the reward threshold, §6.6). Computed with §7.3 views:
-  `settled()` of pair and day, `accountOf()` of issuer, `issuedKib()` and `pairKib()` of the
-  receipt's week. An issuer not mature, or `overdrawn`, counts as minting nothing; what it pays
-  is still taken (§6.2). Minted stays within what is left of both weekly limits (§6.3). Taken ≤
-  issuer's balance, `earned` + `received` of `accountOf()`. A receipt at most 1 day old whose
-  `spent` growth exceeds that balance sets `overdrawn` before its mint (§6.2), so mints nothing
-  either. Holds for other payees cannot be read, so this is an upper bound. `settle` returns
-  nothing, so nothing to simulate.
+  pair and day not yet rewarded for that action (the reward threshold, §6.6). Computed with §7.3
+  views: `settled()` of pair and day, `accountOf()` of issuer, `issuedKib()` and `pairKib()` of the
+  receipt's week, and `heldTotal()` + `holdOf()` (once the redeployed ledger of §7.1 exposes
+  `heldTotal()` and `settle()`'s `uint256 rewarded` return value, a relay SHOULD also check
+  `eth_call` simulation of `settle()` and confirm `rewarded > 0`). An issuer not mature, or
+  `overdrawn`, counts as minting nothing; what it pays is still taken (§6.2), though receipts dated
+  past `overdrawnDay + 1` from an already-overdrawn issuer earn no reward in the redeployed ledger.
+  Minted stays within what is left of both weekly limits (§6.3). Taken ≤ issuer's available balance
+  for that holder (`earned` + `received` less other payees' holds). A receipt at most 1 day old
+  whose `spent` growth exceeds that balance sets `overdrawn` before its mint (§6.2), so mints
+  nothing either. When sending a rewarded batch, a relay SHOULD drop non-rewarding piggybacked
+  receipts from the call so an attacker cannot bundle 31 zero-value receipts onto 1 rewarding one.
 - **A payment earning no reward** (pair and day rewarded already, taken ≥ 1 credit by the rule above). Asked over the issuer's own
   connection, a node whose own credit address is the receipt's `issuer` (the payer) MUST send it, at its own cost
   (~90,000 gas): it owes the payment. Except a hiding one, or one without coin: `Error{BUSY}`. Only when the asker is the node it
@@ -601,7 +612,7 @@ struct Account {
 ### 6.2 Settlement
 
 ```solidity
-function settle(Receipt[] calldata receipts, bytes[] calldata sigs) external;
+function settle(Receipt[] calldata receipts, bytes[] calldata sigs) external returns (uint256 rewarded);
 ```
 
 Anyone may call it. Per receipt the contract recovers the signer and skips the receipt unless
@@ -626,22 +637,28 @@ Then, in order:
    other payees (§6.5): takes its own hold as far as balance less those holds covers it, beyond
    its hold only what is left above them ÷ 0.9; the missing rest is short like any other. Taken
    also comes out of the issuer's hold for this holder (§6.5). **`uploaderSharePct` (initial 50 %) of what is taken goes to the uploader**, into the holder's `received`; the rest
-   is burned ([`docs/credit-ledger.md`](../docs/credit-ledger.md) §9).
+   is burned ([`docs/credit-ledger.md`](../docs/credit-ledger.md) §9). In the staged redeployment
+   contract (§7.1), receipts dated more than 1 day after the day the issuer first became `overdrawn`
+   (`overdrawnDay`) burn 100 % (`share = 0`) and earn no gas reward, preventing an overdrawn
+   account from evacuating remaining credits via self-payment.
 2. **Mint.** If issuer is mature (§6.3) and not overdrawn, growth of `kib` is minted to holder's
    `earned`, up to what is left of the issuer's weekly limit and the pair limit (§6.3). Excess is
    lost.
-3. **Activity.** If the receipt minted ≥ 1 credit and settled `kib` of its (issuer, holder,
-   `day`) is now ≥ 65,536 (64 MiB) *(initial)*, holder's decay is written up to now and
-   `lastActive` becomes today by the chain's clock. Counted per pair and day, so settlements
-   inside a turn (§5.2) add up; a pair-day below 64 MiB is no activity, so a trickle of small
-   pair-days keeps no hoard from decaying (bound: §8). Grace runs from the settlement day; `graceEnd` =
-   start of that day + grace by the holder's license state now (§6.5), but never moved back: the
-   later of that and the `graceEnd` set before. Set at the first such
-   settlement of a day; a later one the same day changes neither.
-4. **Gas reward:** receipt earns the reward of §6.6 if first of its pair and day to mint or take
-   at least 1 credit.
+3. **Activity.** If the receipt minted ≥ 1 credit and actually-minted KiB (`mintedKib`, excluding
+   KiB lost to weekly/pair limits) of its (issuer, holder, `day`) is now ≥ 65,536 (64 MiB)
+   *(initial)*, holder's decay is written up to now and `lastActive` becomes today by the chain's
+   clock. Counted per pair and day, so settlements inside a turn (§5.2) add up; a pair-day below
+   64 MiB is no activity, so a trickle of small pair-days keeps no hoard from decaying (bound: §8).
+   Grace runs from the settlement day; `graceEnd` = start of that day + grace by the holder's
+   license state now (§6.5), but never moved back: the later of that and the `graceEnd` set
+   before. Set at the first such settlement of a day; a later one the same day changes neither.
+4. **Gas reward:** receipt earns the reward of §6.6 if first of its pair and day to mint ≥ 1 credit
+   (`rewardedMint`) or first of its pair and day to take ≥ 1 credit (`rewardedSpend`; split flags
+   in the staged redeployment contract so a mint receipt cannot strip an uploader's payment-receipt
+   gas reward; one combined receipt still pays at most one reward).
 5. **Gas grant** (§6.6): if the receipt minted ≥ 1 credit, issuer and holder each get the grant
-   once ever, source = issuer.
+   once ever, source = issuer (in the staged redeployment contract, grant state rolls back if the
+   native minter call fails so no address loses its one-time grant).
 
 - Issuer **not mature** → step 1 only. Settled `kib` stays put, so the receipt can be settled
   again once the issuer matured, within the 7 days. A holder reads `isMature` (or `accountOf`)
@@ -727,7 +744,7 @@ A new address costs the 10 % transfer burn (§6.5), so the bound is per address,
 An account that stops uploading keeps about 31 % after two weeks, ends just below 10 credits.
 `poke(address)` writes an account's decay back; anyone can call it.
 
-**Transfers.** ERC-20 interface (`name`, `symbol`, `decimals` = 6, `balanceOf`, `transfer`,
+**Transfers.** ERC-20 interface (`name` = `"ed3k credit"`, `symbol` = `"E3C"`, `decimals` = 6, `balanceOf`, `transfer`,
 `transferFrom`, `approve`, `allowance`, `totalSupply`) plus `permit` of EIP-2612.
 
 - **10 % of every transfer is burned** *(initial)*; recipient gets the rest.
@@ -751,7 +768,8 @@ function holdOf(address payer, address payee) external view returns (uint256 amo
 ```
 
 - `hold` locks `amount` µ of caller's balance for `payee` up to `until` = 6 h *(initial)* after
-  the call. One hold per payer and payee; a later call replaces it and resets `until`.
+  the call (`payee` MUST NOT equal `payer` or zero). One hold per payer and payee; a later call
+  replaces it and resets `until`.
 - **While a hold runs, its payer can only raise or extend it.** Lower `amount` refused before
   `until`. After `until` the payer may lower it (checked as a new hold, below); `amount` = 0
   releases it.
@@ -829,6 +847,7 @@ staking contract not part of this spec. Traded freely.
 
 ```solidity
 function burnForStake(uint256 value, address to) external returns (uint256 id);
+function burnForStake(uint256 value, address to, uint256 minAmount, uint256 maxDelay) external returns (uint256 id);
 function claimStake(uint256 id) external;
 function setStakeParams(uint256 rate, uint256 delay) external;   // the operator contract only
 function setConvCap(uint256 cap) external;                      // the operator contract only
@@ -842,9 +861,11 @@ function stakeToken() external view returns (address);
 
 - `burnForStake` burns `value` µ of caller's balance (after decay, `received` first), records a
   **claim** of `value × stakeRate / 10⁶` stake units for `to`, ready at now + `stakeDelay`
-  (licensed caller, §6.8: now + `licStakeDelay` instead),
-  returns its `id`. Ids start at 1; `nextClaimId` = id of the next burn. Burn to `to` = 0
-  refused.
+  (licensed caller, §6.8: now + `licStakeDelay` instead), returns its `id`. Ids start at 1;
+  `nextClaimId` = id of the next burn. Burn to `to` = 0 refused. Disabled while `inBootstrap()`
+  is true (`StakeOff`), preventing free bootstrap credits from minting permanent ED3K while leaving
+  credit collection and gas grants unrestricted. The 4-argument overload also refuses the burn if
+  the computed stake units are below `minAmount` or the applied delay exceeds `maxDelay`.
 - **Rate and delay are fixed at the burn.** Later change of either does not touch a waiting claim.
 - `claimStake` mints a claim to its `to` once `readyAt` passed. Anyone may call it; paid once.
 - A burn never dips into holds: like a transfer it leaves the holds ÷ 0.9 (§6.5). An `overdrawn`
@@ -1019,6 +1040,13 @@ public network's ledger. A client of the public network MAY have both as default
 endpoints; it sets `CREDIT` only when it has them. Test vectors use a test domain: chain ID 31337 and contract address
 `0x5fbdb2315678afecb367f032d93f642f64180aa3`.
 
+*Deployment note (2026-12-09):* The live ledger at `0x7dB47ff66ED4827F340C422dE2C13429DA50dB10` runs
+the initial deployment (`settle` returns nothing, `heldTotal` is private, `settled` returns 3
+fields, 2-arg `burnForStake` only). Post-deployment audit fixes are staged in
+[`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol) for operators to vote on and redeploy
+later after any further fixes; clients interacting with the initial deployment keep using its ABI
+until redeployment.
+
 ### 7.2 The chain
 
 - An **Avalanche L1** running the EVM (Subnet-EVM), own validators.
@@ -1067,10 +1095,11 @@ function balanceOf(address account) external view returns (uint256);            
 function accountOf(address account) external view returns (AccountView memory);
 function isOverdrawn(address account) external view returns (bool);
 function isMature(address account) external view returns (bool);
-function settled(address issuer, address holder, uint32 day) external view returns (uint64 kib, uint64 spent, bool rewarded);
+function settled(address issuer, address holder, uint32 day) external view returns (uint64 kib, uint64 spent, uint64 mintedKib, bool rewardedMint, bool rewardedSpend); // initial deployment: (kib, spent, rewarded)
 function issuedKib(address issuer, uint32 week) external view returns (uint64);    // week = day / 7
 function pairKib(address issuer, address holder, uint32 week) external view returns (uint64);
 function holdOf(address payer, address payee) external view returns (uint256 amount, uint64 until);
+function heldTotal(address payer) external view returns (uint256);                 // staged redeployment (§7.1)
 function holdNonces(address payer, address payee) external view returns (uint256);  // highest nonce used in holdFor
 function stakeClaims(uint256 id) external view returns (address to, uint64 readyAt, uint256 amount);  // §6.7
 function stakeRate() external view returns (uint128);                                 // §6.7
@@ -1085,9 +1114,11 @@ function uploaderSharePct() external view returns (uint8);                      
 function burnedToday(address account) external view returns (uint64);                 // §6.7
 function licenseOf(address account) external view returns (uint64 until, bool revoked);  // §6.8
 function licensedParams() external view returns (LicensedParams memory);             // §6.8
+function gasReward() external view returns (uint256);                                   // §6.6
 function gasGrant() external view returns (uint256 amount, uint32 daily, uint32 perSource);  // §6.6
 function granted(address account) external view returns (bool);                      // §6.6
 function gasRate() external view returns (uint128);                                  // §6.9
+function gasSaleDaily() external view returns (uint128);                             // §6.9
 function gasSaleLeft() external view returns (uint256);                              // §6.9
 function licenseSigner() external view returns (address);                            // §6.8, 0 = none
 function serialUsed(uint64 serial) external view returns (bool);                     // §6.8

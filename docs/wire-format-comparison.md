@@ -127,7 +127,7 @@ The rules that follow:
 - **`fixed64` for random values.** A varint spends 7 bits per byte, so a random 64-bit value
   takes 9 or 10 bytes. `ReachTest.nonce`, `Punch.nonce` (§9) and the `id` of a chat message
   ([`chat.md`](../extensions/chat.md)) are `fixed64`. The saving is 1 to 2 bytes each.
-- **No `int32` or `int64`.** A negative value takes 10 bytes. No field of ed3k is negative.
+- **No `int32` or `int64`.** A negative value takes 10 bytes. Where a signed field can be negative (`Sku.surcharge`, `Sku.quantity` in [`market.md`](../extensions/market.md)), `sint64` (ZigZag varint) is used instead.
 - **Hashes, keys and IDs are `bytes`,** with the length in a comment.
 
 Integers are a small part of a message. A keyword result is about 64 B of signature, 32 B of

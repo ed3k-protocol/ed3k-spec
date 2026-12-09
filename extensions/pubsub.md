@@ -128,7 +128,14 @@ sides know it, else no `topic`.
   node doesn't answer on it and resets it if still open 10 s *(initial)* later. No refusal; they
   count as one neighbour.
 - `peers` MUST be peers the sender itself had as neighbours of this topic within the last hour
-  *(initial)*.
+  *(initial)*, at most 32 *(initial)* per `TopicState` (further ignored). `TopicJoin` names at most
+  2 relays per family at acceptable addresses (`Protocol.md` §8.2 (7)); above these → malformed,
+  exchange closed.
+- A `TopicItem` MUST set at most one item field, matching the exchange's `TopicType` (a `TopicItem`
+  setting multiple fields or a field for another `TopicType` fails content check, §2.2).
+- A node rate-limits incoming `TopicState` frames per neighbour to at most 2 per second and 20 per
+  minute *(initial)* (closing the exchange beyond), preventing signature-verification floods (e.g.
+  repeated multi-signature `Joint` heads).
 
 ### 2.2 Receiving an item
 

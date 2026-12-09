@@ -188,9 +188,10 @@ A `Signed` of kind `NAME` (`Protocol.md` §10.7), signed by the root key or by `
   together, so a 253 B label plus delegation still fits.
 - **Links.** Each an ed3k link of `Protocol.md` §13.2 or an extension, starting `ed3k:`. ≤ one
   per link kind (`ed3k:set`, `ed3k:friend`, …): a name can be website and person at once; client
-  takes the link fitting the user's action. Two of one kind: reader takes the first. Unknown kind
-  ignored, as is a link carrying a secret (see intro). A publisher MUST NOT put such a link into
-  a record.
+  takes the link fitting the user's action. Two of one kind: reader takes the first. `ed3k:name`
+  links are forbidden inside `Name.links` (preventing resolution loops and covert web-domain
+  triggers; readers ignore them), as are unknown kinds and any link carrying a secret (see intro).
+  A publisher MUST NOT put such a link into a record.
 - **`sub`.** Names below this one are in `sub`'s zone. Links and `sub` can coexist: `blog` is a
   website, `x.blog` is asked of another zone.
 - **Neither** links nor `sub`: name not in use. How a name is taken back before the record that
@@ -211,8 +212,10 @@ A `Signed` of kind `NAME` (`Protocol.md` §10.7), signed by the root key or by `
 
 1. higher **rank**: `delegation.issued` under a delegation, 0 if root-key signed;
 2. then higher `seq`;
-3. then, when `links`, `sub` and delegation are equal, later `expires` (renewal);
-4. then lower `Signed.body`, compared as bytes as received and signed, not re-encoded.
+3. then lower canonical `Record.name` bytes (`Protocol.md` §0 canonical serialisation of the `Name`
+   sub-message — the record content excluding `Record.expires`), compared bytewise;
+4. then later `expires` (renewal of identical content);
+5. then lower `Signed.body`, compared as bytes as received and signed, not re-encoded.
 
 Owner raises `seq` on every content change; renewal keeps it.
 
@@ -235,8 +238,12 @@ its names until their `expires`.
 
 Labels from the right, as DNS:
 
-1. Search zone apex, `H("ed3k v1 name", zone)[0..16)`. Rank of newest valid apex record = zone
-   **floor**; no apex found: floor 0. A zone record with rank below floor is refused (§2).
+1. Search zone apex, `H("ed3k v1 name", zone)[0..16)`. Rank of newest valid apex record = apex
+   rank (0 if none found). A client MUST persist the highest valid apex rank it has ever observed
+   for a zone for at least 90 days *(initial)* (matching the maximum `Delegation.expires` window);
+   the zone's effective **floor** is `max(apex_rank, remembered_floor)`, so a 7-day apex expiry
+   never resets `floor` to 0 and revives a previously revoked signing key. A zone record with rank
+   below floor is refused (§2).
 2. For each suffix, shortest (`blog` of `x.shop.blog`) to whole name, search `NAME` at
    `H("ed3k v1 name", zone ‖ suffix)[0..16)`. Apex is no suffix: `sub` in the apex record stands
    for the apex alone.
@@ -324,7 +331,7 @@ record (`Protocol.md` §10.7). Lifetime 7 days *(initial)*, re-stored 2 h *(init
 | Signature, `expires` | as keyword record (`Protocol.md` §10.7) |
 | Content | `claim` only. `name` a global label, `zone` 32 B; else `REJECTED` |
 | Target | `H("ed3k v1 name claim", name)[0..16)` = request target |
-| Count | one record per publisher, target and zone. ≤ 2 *(initial)* zones per publisher key and 8 *(initial)* per publisher site under a target ([`ip-diversity.md`](ip-diversity.md) §2.4); more → `REJECTED`, checked before the 64-zones-per-target limit. ≤ 64 *(initial)* zones per target (full target, below). ≤ 3 *(initial)* records kept per zone, by the `ALIAS` rule |
+| Count | one record per publisher, target and zone. ≤ 2 *(initial)* zones per publisher key and 8 *(initial)* per publisher site under a target, counting **held and refused zones combined** ([`ip-diversity.md`](ip-diversity.md) §2.4); more → `REJECTED`, checked before the 64-zones-per-target limit. ≤ 64 *(initial)* zones per target (full target, below). ≤ 3 *(initial)* records kept per zone, by the `ALIAS` / `Protocol.md` §10.8 stable secret-hashed site-rank and short-`expires` rules (including its `lifetime / 2` quota window) |
 
 - **Full target.** Unlike `ALIAS`, a record for a new zone at a 64-zone target replaces the zone
   with fewest sites, among those the one first stored earliest (earliest first-store time of a record
@@ -333,10 +340,11 @@ record (`Protocol.md` §10.7). Lifetime 7 days *(initial)*, re-stored 2 h *(init
   as `Protocol.md` §10.8; where no zone gives way → `FULL`, as any store.
 - **Refused zones.** Per target, node remembers ≤ 64 *(initial)* zones it answered `FULL`, each
   with its site count: each site whose store for the zone was refused, until that record would
-  have expired. `Store` with `signer` adds no site and no zone to the list. On a 65th refused
-  zone, the remembered zone with fewest sites is forgotten, among those the earliest remembered.
-  A store lifting a refused zone's count above the weakest held zone's → `STORED`: zone takes
-  that place, keeps its count; displaced zone remembered as refused.
+  have expired (counting toward the 2/key and 8/site caps above together with held zones so 1
+  extra site cannot flush the refused-zones table). `Store` with `signer` adds no site and no zone
+  to the list. On a 65th refused zone, the remembered zone with fewest sites is forgotten, among
+  those the earliest remembered. A store lifting a refused zone's count above the weakest held
+  zone's → `STORED`: zone takes that place, keeps its count; displaced zone remembered as refused.
 - So a zone named by more sites than the weakest held one gets in, whoever filled the target
   first. An early squatter holds 1-site zones, which yield to any new zone. To keep out a zone
   named by *n* sites, it must hold 64 zones of ≥ *n* sites, from ≥ 8 × *n* sites.
@@ -469,7 +477,8 @@ alice._ed3k.example.com.  3600 IN TXT "v=ed3k1 ed3k:friend?key=hvabpq7iioevvevxb
 - Strings of one TXT record joined without separator (as SPF, DKIM), result read: `v=ed3k1`, one space, one link; else not a record of this document, ignored. Joined record ≤
   1,024 B *(initial)*.
 - `<local>`: 1 to 63 bytes of `a`–`z`, `0`–`9`, `-`, `_`. Not `_` alone, which is the domain
-  itself in `ed3k.json` (§5.2).
+  itself in `ed3k.json` (§5.2). If the full TXT QNAME (`_ed3k.<domain>` or
+  `<local>._ed3k.<domain>`) exceeds 253 bytes, skip the TXT lookup and check `ed3k.json` only.
 - Link: one naming a key or node ID: `ed3k:name` with `key`, `ed3k:set`, `ed3k:friend`,
   `ed3k:room`, `ed3k:live`, `ed3k:node`, `ed3k:svc` (without `t` and `v`), or an `ed3k:file`. `ed3k:name` without `key`, or a link
   carrying a secret, is ignored: a domain does not point at another name it cannot vouch for, and
@@ -516,7 +525,7 @@ Before first opening a web name, client waits for both TXT answer and `ed3k.json
 | Evidence | Shown as |
 |---|---|
 | `ed3k.json` names the key, with or without agreeing TXT | domain-verified |
-| TXT returned as secure by a validating resolver (DNSSEC) | domain-verified |
+| TXT returned as secure by a **locally validating** DNSSEC resolver (or over an authenticated transport such as DoH/DoT or loopback validating stub; a bare `AD` bit over unauthenticated remote UDP MUST NOT be trusted) | domain-verified |
 | TXT only, not validated | DNS, unverified: client asks user before first open |
 | `ed3k.json` and TXT name different keys | `ed3k.json` decides; client warns |
 
@@ -589,8 +598,9 @@ there.
 
   | Request | Answer |
   |---|---|
-  | `Sec-Fetch-Site: none` (user typed it, or client opened it), or navigation with `Sec-Fetch-User: ?1` (user followed a link) | served; readable host resolved (§4, §5), set not held fetched |
-  | `same-origin`, or `same-site` on a host `<id>.<key>.localhost` (another set of the same key: browser's site is `<key>.localhost`; under fallback address or port per set, `same-site` is treated as anything else) | served; members not held fetched |
+  | `Sec-Fetch-Site: none` (user typed it, or client opened it) | served; readable host resolved (§4, §5), set not held fetched |
+  | `Sec-Fetch-Site: same-origin` or `same-site` on `<id>.<key>.localhost` (another set of the same key: browser's site is `<key>.localhost`; under fallback address or port per set, `same-site` is treated as anything else) | served; members not held fetched |
+  | `Sec-Fetch-Site: cross-site` with `Sec-Fetch-Mode: navigate` and `Sec-Fetch-User: ?1` to `<id>.<key>.localhost` | served only if already held, or after explicit user confirmation; **readable hosts (`*.ed3k.localhost`, `*.web.localhost`) MUST reject `cross-site` navigations (403)** unless confirmed in the client UI, preventing clickjacked hidden-iframe/popup DNS/HTTPS/Kad lookups |
   | anything else, or no `Sec-Fetch-Site` | 403, also for what the client holds |
 
   So a web page, or an ed3k site of another key, cannot make the client ask DNS, a web server or
@@ -615,13 +625,16 @@ there.
   `ETag` = member's root in base32; `Cache-Control:
   no-cache`.
 - **Content-Security-Policy** `default-src 'self' data: blob:; form-action 'self';
-  frame-ancestors 'self'; webrtc 'block'` by default. A page then loads no images, scripts,
-  styles or frames from the internet, which would tell a server of the page's choice that this
-  user reads it, and from which address. User MAY relax this per site, and MAY turn scripts off
-  per site (`script-src 'none'`).
-- Not stopped while scripts run: a script navigating the page or opening a window to a web
-  address, and WebRTC in browsers not knowing `webrtc 'block'`. Both reveal the reader's address
-  to that server (§8).
+  frame-ancestors 'self'; navigate-to 'self'; webrtc 'block'` by default. A page then loads no
+  images, scripts, styles or frames from the internet, which would tell a server of the page's
+  choice that this user reads it, and from which address. User MAY relax this per site, and MAY
+  turn scripts off per site (`script-src 'none'`).
+- Not stopped even with `script-src 'none'` (where a browser does not enforce `navigate-to`):
+  static `<meta http-equiv="refresh">` redirects and `<link rel="dns-prefetch">` /
+  `<link rel="preconnect">` hints can still trigger external DNS or HTTP requests and reveal the
+  reader's address, as can scripts navigating the page or WebRTC in browsers not knowing
+  `webrtc 'block'` (§8). A client SHOULD warn or strip/disable `<meta http-equiv="refresh">` and
+  external `dns-prefetch`/`preconnect` links when serving HTML if stronger IP isolation is wanted.
 - A new set version is served from the first request after its manifest is complete.
 
 **Code.** Client runs nothing it received ([`alias.md`](alias.md) §5, rule 10). Pages may hold

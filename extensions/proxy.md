@@ -4,6 +4,7 @@
 **Extends:** [`hoster.md`](hoster.md) §3 and §4, [`credit.md`](credit.md) §3.2 and §5 (§5.3 exception, §2), [`alias.md`](alias.md) §5, [`Protocol.md`](../Protocol.md) §10 and §12. § = this document unless a document is named.
 **Capability:** bit 23, `PROXY`. No message types. One field each in `FileRequest`, `FileStatus`, `Record`, `Store`, `KadAnswer`; record kind 17 `PROXY`.
 **Needs:** `CREDIT` and `LINKS` on both sides.
+**Test vectors:** [`tests/vectors-v1.md`](../tests/vectors-v1.md), *Hoster proxy*.
 **Required of every `ROUTER`:** storing, checking and returning record kind `PROXY` with `Store.proxy` and `KadAnswer.proxies` (§9), whether or not it sets the bit. The rest is optional.
 
 A node with a premium account at a file hoster sells fetches from it: it fetches a link for a
@@ -74,7 +75,8 @@ Terms: **piece** = 4 MiB aligned file range, **block** = 256 KiB ([`Protocol.md`
   `ProxyAd` (§9). An entry is eligible only with `max_price` ≥ its own stream's floor; eligible
   entries of all files and hosters are then ranked by `max_price` as in
   [`credit.md`](credit.md) §5.2. In its `price` formula `floor` = the winning entry's stream
-  floor; `clearing` per stream, with that stream's floor.
+  floor; `clearing` per stream = `max(stream_floor, next_eligible_bid)`, so a lower-floor bidder
+  never pushes a hoster stream's `clearing` below its floor.
 - **One queue entry.** A `proxy` request is a file switch of [`Protocol.md`](../Protocol.md)
   §12.5: it replaces the buyer's request in its one entry at that node, position kept.
   **Exception to §12.5 and [`credit.md`](credit.md) §4.1:** a switch to or from a `proxy`
@@ -90,11 +92,11 @@ Terms: **piece** = 4 MiB aligned file range, **block** = 256 KiB ([`Protocol.md`
   false runs until the file is sent: **exception to [`credit.md`](credit.md) §5.3** (no bid
   ends it) and to the 1 h cap of [`credit.md`](credit.md) §5.1 and
   [`Protocol.md`](../Protocol.md) §12.5. Still paid piece by piece; late payment or no
-  outstanding range ends it as any turn (§8). **Too slow:** buyer takes < 4 MiB in 5 min
+  outstanding range ends it as any turn (§8). **Too slow:** buyer takes < 4 MiB in 2 min
   *(initial)* → proxy ends it like a late payment. Only time counts in which paid, fetched bytes
   wait for the buyer: not waiting for hoster, payment or hold, nor the proxy's own upload limit. I.e. any time
   queued bytes don't go out and no upload grant is awaited; a slow line counts as a slow reader. Proxy may refuse such files above a max size of
-  its choice (initial 4 GiB) → `REFUSED{TOO_LARGE}`; at most 1 *(initial)* such link reserved
+  its choice (initial 1 GiB) → `REFUSED{TOO_LARGE}`; at most 1 *(initial)* such link reserved
   at a time (§3, queued entries included), further → `REFUSED{BUSY}` unless it displaces a queued
   one (§3). Only while fetched from
   the hoster: a whole blob from the store is sent with `resumable` = true, an ordinary proxy
@@ -135,9 +137,10 @@ sell_today = min(sell_max − sold, trafficLeft − fetched − reserve) − pro
   connection) or at a switch; never when the proxy ends it, nor twice with a void turn of the same entry. For (a): hold too low
   after a raised bid or a settlement → 5 min *(initial)* to raise it. A ledger read that aged out
   isn't ineligibility by itself (RPC down), but ends the reserve 2 h before the `until` last read.
-- `sell_today` ≤ 0 → proxy fetches for buyers only what is promised already (a reserved turn runs on), else
-  answers `PAUSED` with `resume_at` = next budget day (§8). A proxy MUST NOT put in `due` a piece
-  it can't fetch within `sell_today`: buyer never prepays a piece the budget won't cover.
+- `sell_today` ≤ 0 (or smaller than the next unpaid piece's size, e.g. `0 < sell_today < 4 MiB`
+  for a full piece) → proxy fetches for buyers only what is promised already (a reserved turn runs
+  on), else answers `PAUSED` with `resume_at` = next budget day (§8). A proxy MUST NOT put in `due`
+  a piece it can't fetch within `sell_today`: buyer never prepays a piece the budget won't cover.
   `promised` counts pieces from the `due` on (released if
   the `due` lapses unpaid or the entry leaves), so two `due`s never promise the same bytes. Room missing **only** because of
   other streams' open `due`s: proxy waits with its `due`, or keeps the entry queued; they are paid
@@ -185,7 +188,7 @@ message PieceCommit {
   uint32 index = 1;           // piece number, offset = index × 4 MiB
   bytes  cv = 2;              // 32 B, BLAKE3 chaining value of the piece (§6.2)
   bytes  blocks = 3;          // n × 32 B, chaining values of its blocks, n = blocks in the piece (16, the last piece fewer)
-  bytes  sig = 4;             // 64 B, Ed25519 by the proxy's node key (§6.2)
+  repeated Signature sigs = 4;  // by the proxy's node key (§6.2; Protocol.md §10.7)
   uint32 day = 5;             // day the piece was fetched from the hoster, Unix time / 86,400 (§6.2)
 }
 ```
@@ -198,7 +201,7 @@ message PieceCommit {
   [`hoster.md`](hoster.md) §4 (above 1,024 B, failing `canonical`) → `Error{MALFORMED}`.
 - **Late receipt only:** first `FileRequest` with `root` = link id, `credit` with `payer`,
   `brief`, and `proxy` with empty `link` (not invalid here; `root` must be a link id the proxy
-  fetched for this `payer` on a stream of this node ID, else `Error{NOT_FOUND}`: `payer` is unsigned, so anyone could else ask what an address bought). Proxy answers a `FileStatus` with `credit` (`payee`, `last`) and `rank` = 1 (no meaning here),
+  fetched for this `payer` on a stream of this node ID, else `Error{NOT_FOUND}`: `payer` is unsigned, so anyone could else ask what an address bought). Proxy rate-limits late-receipt streams to at most 6 per node ID per minute *(initial)* (`Error{BUSY}` beyond). Proxy answers a `FileStatus` with `credit` (`payee`, `last`) and `rank` = 1 (no meaning here),
   no `proxy`, `size` or `have`; takes the `Receipt` (§6.2), answers a further `FileStatus` whose
   `credit.last` = the receipt it now holds for that `day` (not covering the sent one → dropped); touches no
   queue entry, asks no Check; then the buyer closes. Not a file stream of the entry: replaces and closes none, no
@@ -209,27 +212,42 @@ message PieceCommit {
   receipt again (counters are cumulative, nothing counts twice), unless the first `FileStatus.credit.last`
   covers it: same `day`, `kib` and `spent` not lower (`last` of another day shows nothing); past its accepted days a new-dated one for the same bytes, only if no bytes not in a receipt were
   delivered since (the uncovered-bytes counter then drops it if the first was taken), else it forgoes them. MUST NOT add the bytes to its counters again.
-- First `FileStatus` of a `proxy` stream (late receipt apart) carries `proxy`, `rank`, `recheck`, `credit`.
+- First `FileStatus` of a `proxy` stream (late receipt apart) carries `proxy`, `rank`, `recheck`,
+  `credit`. A `proxy` stream whose first `FileRequest` lacks `credit` (or has an empty `payer`) is
+  refused immediately with `Error{MALFORMED}` (never held in `CHECKING`).
   **Exception to [`Protocol.md`](../Protocol.md) §12.1:** while `CHECKING` it carries no
   `size` and no `have`; they come once, in the `FileStatus` ending `CHECKING`. `size`: from
-  resolver Check; `have` = pieces the proxy holds of this link; `name` as the hoster tells it, a
-  claim. No `BlockRequest` before `size`; no slot granted before it either. `have` sent
-  explicitly, all bits set to 0 when the proxy holds nothing (an empty one means whole file).
+  resolver Check (`size == 0` → `REFUSED{GONE}`); `have` = pieces the proxy holds of this link;
+  `name` as the hoster tells it, a claim. No `BlockRequest` before `size`; no slot granted before
+  it either. `have` sent explicitly, all bits set to 0 when the proxy holds nothing (an empty one
+  means whole file).
 - **Check only for a bidder.** Proxy asks its resolver to Check only after a receipt with
   verifying `proof` ([`credit.md`](credit.md) §4.2) arrived on this queue entry, from an
   eligible bid (§2). Before that: `CHECKING`, nothing asked of the hoster. At most 10 Checks per
-  buyer node ID and 10 per `payer` credit address per hour *(initial)*; beyond →
-  `REFUSED{LIMIT}`. Link checks of
-  [`hoster.md`](hoster.md) §3 (those of [`http-source.md`](http-source.md) §5) apply to
-  `ProxyAsk.link` before Check; refused address → `REFUSED{FILTERED}`; host not resolving →
-  `REFUSED{NO_RESOLVER}`. The resolver connects itself ([`hoster.md`](hoster.md) §3), so
-  connecting to the checked address and checking each redirect hold only as far as the
-  resolver applies them; a resolver used for proxying SHOULD. A link whose host (per
-  `canonical`, [`hoster.md`](hoster.md) §4) isn't a hoster switched on for proxying →
-  `REFUSED{NO_ACCOUNT}`. Check ends within 60 s *(initial)*, else `REFUSED{NO_RESOLVER}`.
+  buyer node ID and 10 per `payer` credit address per hour *(initial)*, plus a global cap of 60
+  Checks per hoster per minute *(initial)* across all buyers; beyond → `REFUSED{LIMIT}`. Link
+  checks of [`hoster.md`](hoster.md) §3 (those of [`http-source.md`](http-source.md) §5) apply to
+  `ProxyAsk.link` before Check; furthermore, `ProxyAsk.link` MUST carry no userinfo and MUST use
+  the resolver's expected scheme and default port for that hoster (e.g. `https` with default port
+  443), preventing scheme/port-colliding URLs from evicting the `(link_id, size)` cache or
+  downgrading hoster credentials over cleartext HTTP. Any URL failing these checks →
+  `REFUSED{FILTERED}` (or `Error{MALFORMED}` for invalid syntax); host not resolving →
+  `REFUSED{NO_RESOLVER}`. A resolver used for proxying MUST enforce `http-source.md` §5 connect-IP
+  and redirect checks on every request it makes (a resolver unable to do so MUST NOT be used for
+  proxying). A link whose host (per `canonical`, [`hoster.md`](hoster.md) §4) isn't a hoster
+  switched on for proxying → `REFUSED{NO_ACCOUNT}`. Check ends within 60 s *(initial)*, else
+  `REFUSED{NO_RESOLVER}`.
 - `recheck` per [`Protocol.md`](../Protocol.md) §12.5.
-- End of `CHECKING`, `state` changes and `commits` go in a further `FileStatus`, also while
-  queued: an added case of [`Protocol.md`](../Protocol.md) §12.5 "While connected". Each commit at most once per stream, at most 64 per
+- **State transitions and snapshots.** End of `CHECKING`, `state` changes and `commits` go in a
+  further `FileStatus`, also while queued: an added case of [`Protocol.md`](../Protocol.md) §12.5
+  "While connected". Because `ProxyState` fields are non-`optional` proto3 fields, every
+  `FileStatus` carrying `proxy` MUST populate the full current `ProxyState` snapshot (`state`,
+  `quota`, `resumable`, `resume_at`, `keep`, `root`, `checksum`, plus any newly issued `commits`)
+  so receivers never read omitted fields as zeroed defaults. `state` transitions from `CHECKING`:
+  to `READY` when the proxy already holds the complete blob in its cache, to `FETCHING` when the
+  proxy holds only part or none and will fetch missing pieces from the hoster (and stays `FETCHING`
+  while fetching until `READY` once complete, or `PAUSED` / `REFUSED` / `CHANGED`), or directly to
+  `PAUSED` / `REFUSED` / `CHANGED`. Each commit at most once per stream, at most 64 per
   `FileStatus` *(initial)*. On a new stream proxy sends commits only for pieces it sends on it;
   buyer keeps the earlier ones (§8).
 - `ProxyAsk.size` ≠ resolver's size → `REFUSED{SIZE}`, that `FileStatus` carrying the real `size`; before any reserve,
@@ -243,10 +261,10 @@ message PieceCommit {
   (§10.2); `BUSY` no proxy turn free and none queued, store full of pinned blobs (§10.1), or a
   non-resumable link already reserved, or this entry's reserve lost (§2, §3), `resume_at` a hint; `LIMIT` over the Check rate;
   `FETCH_FAILED` fetch from the hoster failed for good (§5), `resume_at` a hint; `SIZE` above.
-- **Queue entry after the end.** `REFUSED` and `CHANGED` remove the entry, bid with it.
-  `PAUSED` ends the turn and removes the entry too; its `recheck` = `resume_at` − now within
-  the bounds of [`Protocol.md`](../Protocol.md) §12.5, but with no entry it schedules nothing:
-  buyer comes back with a new one at or after `resume_at`, which wins (§8).
+- **Queue entry after the end.** `REFUSED`, `CHANGED` and `PAUSED` each end the stream with that
+  `FileStatus` and remove the entry, bid with it. `PAUSED` carries `recheck` = `resume_at` − now
+  within the bounds of [`Protocol.md`](../Protocol.md) §12.5, but with no entry it schedules
+  nothing: buyer comes back with a new one at or after `resume_at`, which wins (§8).
 
 ---
 
@@ -256,22 +274,24 @@ message PieceCommit {
   [`credit.md`](credit.md) §3.2 with tranche = piece: turn starts at a piece boundary,
   `BlockRequest` ranges inside paid pieces. Own rule here (credit.md counts bytes, not pieces):
   a range in a piece not yet paid is held, counting among the 16 outstanding, until the whole
-  piece is paid. **Part of a piece:** buyer SHOULD ask whole pieces. A piece is charged whole once a range of it
-  is sent (hoster traffic was spent), next `due` once its asked ranges went; toward the buyer's bound it counts whole once
-  every range asked in it verified. **Proxy** ending the turn before
-  (higher bid, budget, hoster error) → unsent rest is unused payment (carry); **buyer** ending it (stream
-  closed, file switch, connection lost, late payment, no outstanding range, too slow) → piece stays charged whole, no carry
-  from it (a paid piece with nothing sent: carry either way); asking the piece in another turn charges it anew. `ahead` while the next piece is
-  unknown: credit.md §3.2 as is, file bytes after the paid mark = bytes the `have` sent lacks, less those sent on the
-  stream (`have` lists only this proxy's pieces, §7, so it may overcount); what a short piece
-  leaves over counts toward the next `due`, ≤ one tranche. The last piece is one tranche of its own size, charged by its bytes
-  ([`credit.md`](credit.md) §3.2).
+  piece is paid. **Part of a piece:** buyer SHOULD ask whole pieces. A piece is charged whole once
+  a range of it is sent (hoster traffic was spent); next `due` advances once the full piece (or all
+  blocks requested in it when the buyer requests beyond that piece) has been sent, so a streaming
+  buyer requesting 2 blocks at a time (`Protocol.md` §12.6) is not billed prematurely; toward the
+  buyer's bound it counts whole once every range asked in it verified. **Proxy** ending the turn
+  before (higher bid, budget, hoster error) → unsent rest is unused payment (carry); **buyer**
+  ending it (stream closed, file switch, connection lost, late payment, no outstanding range, too
+  slow) → piece stays charged whole, no carry from it (a paid piece with nothing sent: carry either
+  way); asking the piece in another turn charges it anew. `ahead` while the next piece is
+  unknown: credit.md §3.2 as is, file bytes after the paid mark = bytes the `have` sent lacks, less
+  those sent on the stream (`have` lists only this proxy's pieces, §7, so it may overcount); what a
+  short piece leaves over counts toward the next `due`, ≤ one tranche. The last piece is one
+  tranche of its own size, charged by its bytes ([`credit.md`](credit.md) §3.2).
 - **Paid + 1 ahead.** Proxy opens the hoster at the first paid piece it doesn't hold yet,
   fetches it and at most one more. Loss on a vanishing buyer ≤ one piece of hoster traffic.
-  **Except non-resumable:** proxy MAY fetch on to the file's end at its own risk, so a slow
-  payment or a hold raised again (credit.md §5.2 "A long turn") doesn't idle the hoster stream
-  into a drop; the traffic is reserved anyway (§3). Pieces ahead are committed and sent only
-  once paid.
+  **Except non-resumable:** proxy MAY fetch at most 2 *(initial)* pieces ahead of the paid piece at
+  its own risk (buffering briefly while payment or hold renewal settles, without risking the entire
+  file's hoster quota on a vanishing buyer). Pieces ahead are committed and sent only once paid.
 - **Ranges wait for the fetch.** **Exception to [`Protocol.md`](../Protocol.md) §12.2:** on a
   `proxy` stream a range in a paid piece not in `have` is not answered with `have`; it stays
   outstanding until the piece is fetched and committed, then is sent. A piece the proxy can't
@@ -295,14 +315,17 @@ message PieceCommit {
 
 ### 6.1 Root known
 
-`rooted` = true only for a root the user started from, or an independent one (§6.3). A root only claimed (an `ALIAS`
-record of the link, not yet shown true) isn't: `rooted` = false, commitments (§6.2), compared with it as in §6.4; else a false record
-gets an honest proxy dropped, and mints.
+`rooted` = true ONLY when **both** hold: (a) the root is one the user started from or an
+independent root (§6.3), **and** (b) the buyer currently holds verified block hashes
+(`Protocol.md` §12.4 or `http-source.md` §3.1) for the pieces it will request on this stream.
+Otherwise — including when starting from an `ed3k:file?b3=<root>&sz=<size>&hl=<link>` link with no
+online ed3k hash source (nor `wh=` hash URL), when a root is only claimed by an `ALIAS` record, or
+when hash sources go offline mid-download — the buyer MUST set `rooted` = false so the proxy sends
+piece commitments (§6.2) and payment does not deadlock after piece 0.
 
-`rooted` = true: per block under the root, block hashes via `HashRequest` from any ed3k source
-([`Protocol.md`](../Protocol.md) §12.4). A failing block → stop paying, drop proxy. Commitments
-optional; proxy MAY send them anyway. Receipts count `kib` per verified block as usual
-([`credit.md`](credit.md) §3).
+`rooted` = true: per block under the root, using the verified block hashes. A failing block → stop
+paying, drop proxy. Commitments optional; proxy MAY send them anyway. Receipts count `kib` per
+verified block as usual ([`credit.md`](credit.md) §3).
 
 ### 6.2 No root: piece commitments
 
@@ -319,11 +342,12 @@ signed = "ed3k v1 proxy commit" ‖ link id(32) ‖ size(8) ‖ index(4) ‖ day
   finalised as root.
 - `day` = day the proxy fetched the piece from the hoster. A piece taken from the store keeps
   its fetch day.
-- Buyer checks: signature by the stream's node key; `index` < pieces of `size`; `blocks` =
+- Buyer checks: `sigs` valid under the stream's node key (`Protocol.md` §10.7; `sigs` ≤ 1 KiB); `index` < pieces of `size`; `blocks` =
   32 B × blocks in that piece; `blocks` combine to `cv` (BLAKE3 parent nodes); `day` of a piece
   fetched for this turn = buyer's today ±1 (store pieces, i.e. in `have` at the end of `CHECKING`: ≤ today + 1); each received block
-  against its value in `blocks`. Any failure → proxy sent other than it committed, or a bad
-  commitment → stop paying, drop proxy.
+  against its value in `blocks`. A duplicate `PieceCommit` for an already-committed `index` with
+  identical `cv` is ignored; a differing `cv` for the same `index` or any other failure → proxy
+  sent other than it committed, or a bad commitment → stop paying, drop proxy.
 - So a commitment binds the proxy to bytes before the buyer pays the next piece. It does **not**
   show the bytes are the hoster's. That needs §6.3 or §7.
 - **Receipts: `spent` per piece, `kib` = 0** for blocks checked only against a commitment: a
@@ -339,9 +363,12 @@ signed = "ed3k v1 proxy commit" ‖ link id(32) ‖ size(8) ‖ index(4) ‖ day
   it over several days within `keep`: each receipt ≤ 50 GiB, and the pair limit of 10 GiB counts per week
   ([`credit.md`](credit.md) §6.3). Proxy keeps that counter
   `keep` days (§8) after the buyer's last paid piece; a later verification mints nothing.
-  Buyer sends it on a late-receipt-only stream (§4), or settles it via
-  [`credit.md`](credit.md) §4.3. A rootless download never verified mints nothing; agreement
-  of proxies never triggers a late receipt.
+  Buyer SHOULD send the late receipt to the proxy on a late-receipt-only stream (§4) first so the
+  proxy's cumulative `kib` counter stays synchronised before any further receipts that day; if the
+  proxy is unreachable, the buyer MAY settle it via [`credit.md`](credit.md) §4.3 instead (and a
+  proxy encountering an unexpected `kib` jump checks on-chain `settled()` before dropping a
+  subsequent receipt). A rootless download never verified mints nothing; agreement of proxies never
+  triggers a late receipt.
 - Buyer keeps all commitments of a download (§8: across days and proxies).
 
 ### 6.3 At completion
@@ -388,12 +415,15 @@ publish a source record for them ([`alias.md`](alias.md) §5 rule 5 and its exce
 
 ### 6.4 Root learnt later
 
-A root found mid-download (an `ALIAS` record appears, a proxy reports `root`): buyer asks an
-ed3k source for block hashes, recomputes piece `cv`s, compares with the commitments it holds.
-Equal → switch to §6.1. Different → the committing proxy lied or the record is false;
-§6.3 table decides. A root a proxy of this download reports, or hashes only it or a source at
-its site serves, are a hint, not an independent root (§6.3): no late receipt, rootless rule
-stays.
+A root found mid-download (an `ALIAS` record appears, a proxy reports `root`): buyer checks whether
+it qualifies as an **independent root** under §6.3 (never from a proxy of this download, its
+`root`, its seeding, or hashes served only by a proxy's site; an `ALIAS SAME` needs ≥ 3 publisher
+sites or an own fetched piece plus block hashes from another site than every proxy). Only when the
+full §6.3 independent-root criteria hold AND verified block hashes match every held commitment's
+`cv` does the buyer switch to §6.1 and mint `kib` (with a late receipt for earlier pieces). A
+mismatch means the committing proxy lied or the record is false (§6.3 table decides). Any other
+mid-download root (proxy-reported or < 3 sites without an own piece) is a hint only: no switch to
+§6.1, no late receipt, rootless rule stays.
 
 ---
 
@@ -460,7 +490,8 @@ differing checksums of one type → not mirrors, whatever else agrees. A differi
   false or bytes wrong: Kad pairs none of this file any more, no proxy is dropped on the records' word, the file goes to the other checks of §6.3.
   Whole file wrong by a checksum: each link's pieces stand → not mirrors, else §6.3.
 - **A checksum's own record** ([`hoster.md`](hoster.md) §4.1) names no link id: its sites prove nothing for a proxy download; a hint, an own piece decides.
-- **Late receipt:** one per proxy, over its verified pieces of all mirrors; `root` = any of their link ids it fetched for the buyer.
+- **Late receipt:** one per proxy, over its verified pieces of all mirrors; `root` = the mirror
+  link id most recently fetched by that proxy for the buyer (within its `keep` window).
 - **Publishing** per link, by §6.3: a link's `ALIAS SAME` needs that link's own checksum match or own fetched block.
 - Non-resumable links: whole, from one proxy (§7).
 
@@ -474,9 +505,12 @@ One proxy, one file, budget for part of it:
   turn ([`Protocol.md`](../Protocol.md) §12.5). Its last `due` covers no piece beyond the
   budget (§3), so the buyer prepaid nothing it won't get today. Any other unused payment
   carries as in [`credit.md`](credit.md) §3.2: same day only.
-- **Proxy keeps** fetched pieces and their commitments under (link id, size) in its cache
-  (§10.1), **pinned** against eviction for `keep` days after the last paid piece (initial 7,
-  local; MAY go sooner, §10.1); after that until evicted. Store survives restarts.
+- **Proxy keeps** lightweight accounting metadata (signed `cv` commitments and uncovered-bytes
+  counters for late receipts, §6.2) for `keep` days after the buyer's last paid piece (initial 7,
+  local), surviving restarts. The cached blob itself is stored sparsely under `(link id, size)` in
+  the cache (§10.1) and is pinned only while actively served (not kept pinned indefinitely across
+  renewed single-piece buys); once idle, the blob stays in cache until LRU eviction (§10.1), so
+  evicting a large idle blob never blocks late receipts or new buyers.
 - **Buyer keeps** its pieces, commitments, link and the proxy's node ID; comes back at or after
   `resume_at` with a new queue entry: `FileRequest` with same `proxy.link`, its `have` bitmap
   (pieces from this proxy only, §7). Hold and bid anew: a hold lasts 6 h
@@ -541,7 +575,8 @@ claimed endpoint and relays checked, no record from a connection without observe
 hiding node can't proxy). `proxy` is signed under the connection's key; `Store.signer` ignored.
 `results` has one entry, for `source`; `proxy` belongs to it, as `links` do.
 
-**Storing node checks**, any failure → `REJECTED`:
+**Storing node checks**, missing `source` → `Error{MALFORMED}` (`Protocol.md` §10.3 step 3),
+any other failure → `REJECTED`:
 
 - `source` and `proxy` both present; `proxy.body` parses as a `Record` with `proxy` set and no
   other `Record` field from 2 on; `host` 1 to 253 bytes;
@@ -551,24 +586,29 @@ hiding node can't proxy). `proxy` is signed under the connection's key; `Store.s
 
 **Limits.** One record per publisher (node ID) and target; later `expires` is newer
 (§10.7 there). ≤ 4 *(initial)* from one publisher host address and ≤ 8 *(initial)* from one site
-([`ip-diversity.md`](ip-diversity.md) §1), site as in [`Protocol.md`](../Protocol.md) §10.8;
+per target, and ≤ 64 *(initial)* per host and ≤ 256 *(initial)* per site over all targets
+([`ip-diversity.md`](ip-diversity.md) §1, §2.4), site as in [`Protocol.md`](../Protocol.md) §10.8;
 further → `REJECTED`. An address exempt from site limits ([`ip-diversity.md`](ip-diversity.md)
 §1) is a site of its own. ≤ 64 *(initial)* records per target. **Full target:** a record of a
 publisher not held, from a site holding fewer records than the site holding most, replaces
-that site's least fresh record (freshness as §10.8 there), answered `STORED`; else `FULL`, held
-ones renewed. So eight sites can't lock out the rest by renewing. Storing node deletes a
+a record of the site holding most (breaking site ties by lowest `H("ed3k v1 page", secret ‖ site)`,
+evicting that site's oldest-stored record, tie → lower node ID), answered `STORED`; else `FULL`,
+held ones renewed. So eight sites can't lock out the rest by renewing. Storing node deletes a
 record at `expires`, the address with it.
 
 **Search.** `KadAnswer.sources` + `proxies`, one ad per source, paged as `sources`
 (`H("ed3k v1 page", secret ‖ node ID)`, [`Protocol.md`](../Protocol.md) §10.3); 64 fit one
 answer. Searcher checks `sources` as for `SOURCE`, drops an ad whose signature fails under its
-key (`KadAnswer.keys` by `Signed.key`, [`Protocol.md`](../Protocol.md) §10.7), whose `host` doesn't hash to the target, or whose signer's node ID isn't its source's.
+key (`KadAnswer.keys` by `Signed.key`, [`Protocol.md`](../Protocol.md) §10.7), whose `expires` is
+at or before now − 1 h, whose `host` length is outside 1–253 bytes or doesn't hash to the target,
+or whose signer's node ID isn't its source's.
 
 - Proxy publishes per hoster switched on, one ad per host name its resolver accepts for that
   hoster (each its own target); `expires` ≤ 24 h *(initial)*. Republishes before `expires`
   (a budget day may be longer), after each budget day starts, and on own `Peer` change as
   `SOURCE` records do, with the same wait ([`Protocol.md`](../Protocol.md) §10.4 **Own address
-  changed**); drops it (lets it expire) when the hoster is switched off or the budget is spent.
+  changed**), bumping `expires` by at least 1 s on mid-day updates so storing nodes do not answer
+  `OLDER`; drops it (lets it expire) when the hoster is switched off or the budget is spent.
 - Buyer looks up the link's host, ranks by `floor`, `quota`, `resumable`, own history. No
   asking of connected peers: premium per host is told only by the ad. Record values are claims; the `FileStatus` counts. Ads of
   many node IDs may be one operator: §7 cross-check picks proxies of different sites.
@@ -598,19 +638,20 @@ download or shared folders:
   `REFUSED{BUSY}`, so pinned blobs can't fill the disk. A file above the cap never fits:
   `REFUSED{TOO_LARGE}`, nothing evicted for it; cap in `ProxyAd.max_size` (§9).
 - **Eviction least recently used**, whole blobs: last use = fetched from the hoster, served to a
-  buyer, or served to an ed3k downloader (below). Evicted at the cap, never a **pinned** blob:
-  one with pieces within `keep` of a buyer's last paid piece (§8). A proxy MAY drop pinned blobs
-  sooner to make room for a new request: after unpinned ones, never one being fetched or served;
-  a returning buyer's `have` then gets fewer pieces, the §6.2 counter stays. Blobs it keeps alone at
-  the cap → new links refused (`REFUSED{BUSY}`) until one goes.
+  buyer, or served to an ed3k downloader (below). Blobs are stored as sparse files so partial
+  fetches do not allocate full file size on disk. Only blobs currently being served on an active
+  turn are pinned against eviction (preventing a buyer buying 1 piece every few days from pinning a
+  50 GiB blob indefinitely); lightweight accounting metadata (`cv`s and uncovered-bytes counters,
+  §8) is kept separately for `keep` days. Active pinned blobs alone at the cap → new links refused
+  (`REFUSED{BUSY}`) until a turn finishes.
 - **Cache hit**: a link whose blob is whole and has a root → after Check (§2, §4) `READY`, served
   with no hoster traffic, not counted in `sold` (§3). Partial blob → its pieces in `have` (§5); only missing
   ones fetched.
-- **Seeding.** A whole blob whose root the proxy computed from its own fetch is shared as an
+- **Seeding.** A whole blob whose root the proxy computed from its own fetch MAY be shared as an
   ordinary ed3k source under that root: `SOURCE` record, normal upload queue and rules,
-  bytes decrypted on read. User setting, initial on. The link stays held back unless a buyer set
-  `ProxyAsk.share` (§6.3); the root is published. Partial or rootless blobs go only to proxy
-  buyers of that link (§6.3 "Rootless pieces").
+  bytes decrypted on read. User setting, **initial off** (avoids unsolicited seeding liability;
+  §10.3). The link stays held back unless a buyer set `ProxyAsk.share` (§6.3); the root is
+  published. Partial or rootless blobs go only to proxy buyers of that link (§6.3 "Rootless pieces").
 - `CHANGED` (§8) drops the blob, seeded or not.
 - **Client view.** A client MAY show the store in a view of its own (e.g. a node of its
   shared-files tree): name as the hoster claims it, size, host, have, last use, pinned, seeded.
@@ -625,8 +666,10 @@ An extension or name filter doesn't protect the proxy's machine: the proxy never
 
 - **Hoster allow-list:** proxying is per hoster, switched on by the user (§2).
 - **Size cap** per file, local.
-- **Filter lists** ([`filter-list.md`](filter-list.md)) on name and link: `REFUSED{FILTERED}`.
-- Optional name-pattern deny list, local; none by default.
+- **Local deny lists:** operator-configured local policy on hoster link, file name, or verified
+  root (e.g. a local `Subject.FILE` blocklist; user-followed shared lists of
+  [`filter-list.md`](filter-list.md) do not cover links/names and do not automatically refuse
+  uploads): `REFUSED{FILTERED}`.
 
 ### 10.3 Risks not technical
 
@@ -687,9 +730,10 @@ An extension or name filter doesn't protect the proxy's machine: the proxy never
 - **Link carries no buyer identity.** Query and fragment stay in `canonical`
   ([`hoster.md`](hoster.md) §4), so a link may hold the buyer's session, referral or account
   token, tying the proxy's account to the buyer at the hoster. Buyer SHOULD NOT send a link
-  carrying its own login or session data; client SHOULD warn when it sees one. Proxy fetches
-  the link as sent, user info removed; `canonical` serves only the link id (it has no scheme or
-  port, so it can't be fetched).
+  carrying its own login or session data; client SHOULD warn when it sees one. Proxy rejects any
+  link containing userinfo, a non-expected scheme, or a non-default port (§4), and fetches the
+  validated link as sent; `canonical` serves only the link id (it has no scheme or port, so it
+  can't be fetched).
 - Kad learns which nodes proxy which hosts, at what floor, at which address; with seeding
   (§10.1), which roots the proxy holds.
 - Ledger sees an ordinary priority payment.

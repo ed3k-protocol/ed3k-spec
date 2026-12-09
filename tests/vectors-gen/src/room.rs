@@ -30,11 +30,11 @@ pub fn run(pk1: &[u8], pk2: &[u8], seed2: &[u8]) {
     let member_id = h("ed3k v1 node id", pk2)[..16].to_vec();
     let mpre = cat(&[b"ed3k v1 room proof", &name, &joiner, &peer, &minute]);
     let msig = sign(seed2, &mpre);
-    let proof_msg = cat(&[&fv(1, t / 60), &fb(2, &msig)]);
+    let proof_msg = cat(&[&fv(1, t / 60), &fm(2, &sigmsg(&msig))]);
 
     // generation and wrap (§3.2): moderator's ephemeral pair is (x, e)
     let g: Vec<u8> = (0..32u8).map(|i| 0x6b ^ i).collect();
-    let key_id = h("ed3k v1 room key id", &cat(&[&k, &g]))[..8].to_vec();
+    let key_id = h("ed3k v1 room key id", &cat(&[&k, &g]))[..16].to_vec();
     let k_post = h("ed3k v1 room generation", &cat(&[&k, &g]));
     let x = unhex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
     let e = x25519_base(&x);
@@ -46,17 +46,25 @@ pub fn run(pk1: &[u8], pk2: &[u8], seed2: &[u8]) {
     let wraps = cat(&[&member_id, &wrapped]);
     let drop = cat(&[&fv(1, gen), &fb(2, &key_id), &fv(3, t), &fb(4, &e), &fb(5, &wraps)]);
 
-    // sealed posts (§3): closed room under k_post, private room under k_data
+    // sealed posts (§3): closed room under k_post, private room under k_data; per-post k_msg derived from (k_post, member key, nonce)
     let nonce = unhex("000102030405060708090a0b");
     let text = cat(&[&fb(1, b"hello room")]);
-    let sealed = cat(&[&nonce, &chacha(&k_post, &nonce, &text)]);
-    let sealed_p = cat(&[&nonce, &chacha(&k_data, &nonce, &text)]);
+    let k_msg = h("ed3k v1 room post key", &cat(&[&k_post, pk2, &nonce]));
+    let k_msg_p = h("ed3k v1 room post key", &cat(&[&k_data, pk2, &nonce]));
+    let sealed = cat(&[&nonce, &chacha(&k_msg, &nonce, &text)]);
+    let sealed_p = cat(&[&nonce, &chacha(&k_msg_p, &nonce, &text)]);
     let post = cat(&[&fv(1, t), &fb(3, &sealed), &fv(4, gen), &fb(5, &key_id)]);
     let body = fm(5, &post);
     let ipre = cat(&[b"ed3k v1 room item", &name, &body]);
     let isig = sign(seed2, &ipre);
     let item = cat(&[&fb(1, &body), &fb(2, pk2), &fm(3, &sigmsg(&isig))]);
     let post_id = h("ed3k v1 room post", &cat(&[&name, pk2, &body]))[..16].to_vec();
+    if let Some(d) = std::env::args().nth(2) {
+        std::fs::write(format!("{d}/room_proof.bin"), &proof_msg).unwrap();
+        std::fs::write(format!("{d}/room_drop.bin"), &drop).unwrap();
+        std::fs::write(format!("{d}/room_post.bin"), &post).unwrap();
+        std::fs::write(format!("{d}/room_item.bin"), &item).unwrap();
+    }
 
     // private chat invite (§2.7): the second key is the invitee's member key, the sample key the author's
     let invite_msg = cat(&[&fb(1, pk1), &fb(2, id), &fb(3, &secret)]);
@@ -110,7 +118,7 @@ second key converted (Protocol.md §6.4):
 
 ```
 g           = {}
-key_id      = H(\"ed3k v1 room key id\", k ‖ g)[0..8) = {}
+key_id      = H(\"ed3k v1 room key id\", k ‖ g)[0..16) = {}
 k_post      = H(\"ed3k v1 room generation\", k ‖ g) = {}
 x member    = {}
 X25519      = X25519(x, x member) = {}
@@ -122,12 +130,15 @@ KeyDrop     = {{ gen = 1, key_id, issued = time, e, wraps = member ID ‖ wrap }
 ```
 
 **A sealed post** (room.md §2.5, §3). The text is the 10 ASCII bytes `hello room`, sealed with
-the sample nonce. A member signs the item with its member key:
+the sample nonce under per-post `k_msg = H(\"ed3k v1 room post key\", k_post ‖ member key ‖ nonce)`.
+A member signs the item with its member key:
 
 ```
 RoomText    = {}
-sealed      = {}      closed room, under k_post
-sealed      = {}      private room, under k_data
+k_msg       = {}      closed room, from k_post
+sealed      = {}      closed room, under k_msg
+k_msg       = {}      private room, from k_data
+sealed      = {}      private room, under k_msg
 RoomPost    = {{ sent = time, sealed, gen = 1, key_id }}
             = {}
 RoomBody    = {{ post }} = {} bytes
@@ -156,6 +167,6 @@ RoomText    = {{ text = \"Private chat invitation\", invite }}      ({} bytes)
         hx(&pj), hx(&pa),
         hx(&minute), mpre.len(), sig2(&msig), w(&hx(&proof_msg), 14), proof_msg.len(),
         hx(&g), hx(&key_id), hx(&k_post), hx(&mx_pub), hx(&ss), hx(&kw), hx(&wrapped), w(&hx(&drop), 14), drop.len(),
-        hx(&text), hx(&sealed), hx(&sealed_p), w(&hx(&post), 14), body.len(), ipre.len(), sig2(&isig), w(&hx(&item), 14), item.len(), hx(&post_id),
+        hx(&text), hx(&k_msg), hx(&sealed), hx(&k_msg_p), hx(&sealed_p), w(&hx(&post), 14), body.len(), ipre.len(), sig2(&isig), w(&hx(&item), 14), item.len(), hx(&post_id),
         w(&hx(&invite_msg), 14), invite_msg.len(), hx(&kwi), w(&hx(&invite), 14), invite.len(), itext.len(), hx(&h("ed3k v1 room post", &itext)[..16]));
 }

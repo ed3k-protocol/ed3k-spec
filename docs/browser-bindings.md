@@ -174,7 +174,7 @@ whether ordinary implementations accept the binding:
 - Per-binding Kad contacts, and a ruling on whether an address validated over WebRTC counts for
   the routing ID check (§6.3).
 - A message or field to carry session descriptions through relays (§3.2).
-- A capability bit; bit 21 is the next one free at the time of writing.
+- A capability bit; bit 24 is the next one free (`GATEWAY` took 22, `PROXY` took 23).
 
 ### 5.3 Suggested order
 

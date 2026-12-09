@@ -129,6 +129,18 @@ contract StakeTest is Base {
         L.burnForStake(UNIT, alice);
     }
 
+    function test_burnSlippageBounds() public {
+        fund(alice, 20);
+        vm.startPrank(alice);
+        vm.expectRevert(CreditLedger.TooLittle.selector);
+        L.burnForStake(10 * UNIT, alice, 10e18 + 1, STAKE_DELAY);
+        vm.expectRevert(CreditLedger.BadParam.selector);
+        L.burnForStake(10 * UNIT, alice, 10e18, STAKE_DELAY - 1);
+        uint256 id = L.burnForStake(10 * UNIT, alice, 10e18, STAKE_DELAY);
+        assertEq(id, 1);
+        vm.stopPrank();
+    }
+
     function test_burnRoundsDownToZeroIsRefused() public {
         fund(alice, 10);
         ops.setStake(L, 1, STAKE_DELAY); // 1 base unit per credit

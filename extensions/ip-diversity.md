@@ -64,7 +64,9 @@ leaves the counts first.
   new bucket (K, dialled-in share, these limits) is over a limit in that sense.
 - **Identity churn.** A host group whose contact was removed from the table for whatever reason
   (failed attempts, a `Hello` without `ROUTER` and `nat = 1`, `Protocol.md` §10.2, or a stricter
-  limit) is not admitted under another node ID for 1 h after removal. The same node ID is admitted again at once.
+  limit) — except contacts trimmed purely because of re-bucketing after the node's own address
+  change (`Protocol.md` §10.2) — is not admitted under another node ID for 1 h after removal. The
+  same node ID is admitted again at once.
   Removed host groups remembered with node ID for 1 h. While a contact is in the table,
   the host limit already keeps out a second node ID of its group. Slows an address walking the
   8 positions its key choice gives (`Protocol.md` §6.3). Refused, not banned (§5).
@@ -80,12 +82,13 @@ Two filters during a lookup (`Protocol.md` §10.4):
 1. **Per answer.** Of one `KadAnswer`'s contacts, in sent order (closest first), keep each only
    while the answer's limits hold; drop the rest, and any in the answerer's own host group. So
    one answer adds ≤ 4 contacts of one block to the candidates.
-2. **Per lookup.** Limits: 1 per host, 2 per site, R/2 per block: 2 per block for a search
-   (R = 4), 4 for a store (R = 8). A lookup without an operation uses a search's. Counted over
-   the current closest set (§2.3), not every node queried: a candidate isn't queried when set
-   members closer to the target than it already reach a limit for one of its groups. A queried,
-   not-yet-answered node counts as a member for this test. The candidate stays, queried later if
-   such a node fails.
+2. **Per lookup.** Applied independently per address family (matching `Protocol.md` §10.4's
+   per-family closest sets). Limits: 1 per host, 2 per site, R/2 per block: 2 per block for a
+   search (R = 4), 4 for a store (R = 8). A lookup without an operation uses a search's. Counted
+   over the family's current closest set (§2.3), not every node queried: a candidate isn't queried
+   when set members closer to the target than it already reach a limit for one of its groups. A
+   queried, not-yet-answered node counts as a member for this test. The candidate stays, queried
+   later if such a node fails.
 
 So a waypoint far from the target uses up nothing: it leaves the closest set as closer nodes
 answer; its groups' closest nodes are still queried.
@@ -120,7 +123,7 @@ Storing nodes limit publishers per target, refining the per-source-address reque
 | `ANON` records per target | 4 | 8 | — |
 | `NOTE` records per file target (`Protocol.md` §10.8) | 4 | 8 | — |
 | `KEYWORD` and `NOTE`: publishers counted per entry | 1 | 1 | — |
-| `FRIEND` records per target ([`friend.md`](friend.md) §4) | 8 | 16 | — |
+| `FRIEND` records per target ([`friend.md`](friend.md) §4) | 4 | 8 | — |
 | `PROXY` and `SVC` records per target ([`proxy.md`](proxy.md) §9, [`service.md`](service.md) §5.1) | 4 | 8 | — |
 | `MAIL` records per target ([`mail.md`](mail.md) §4) | 256 | 512 | — |
 | `MAIL` records held, over all targets ([`mail.md`](mail.md) §4) | 4,096 | 16,384 | — |
@@ -131,18 +134,21 @@ Storing nodes limit publishers per target, refining the per-source-address reque
 | `HEAD` and `HIDDEN` records held, over all targets ([`file-set.md`](file-set.md) §5.2, [`hidden-set.md`](hidden-set.md) §3) | 1,024 | 4,096 | — |
 | `GATE` records held, over all targets ([`hops.md`](hops.md) §4.3) | 64 | 256 | — |
 | `NAME` records held, over all targets ([`name.md`](name.md) §3.2) | 1,024 | 4,096 | — |
+| `PROXY` records per target ([`proxy.md`](proxy.md) §9) | 4 | 8 | — |
+| `PROXY` records held, over all targets ([`proxy.md`](proxy.md) §9) | 64 | 256 | — |
 
 - `SOURCE`: nodes behind one carrier-grade NAT address are distinct honest sources, hence host
   limit > 1. Each record still belongs to one authenticated node ID (`Protocol.md` §10.3).
 - `ANON`: record names no address, so counted on the address the `Store` came from
   ([`hops.md`](hops.md) §4.2).
-- `HEAD`/`HIDDEN`, `GATE`, `NAME` rows count over the node, not per target: each such kind holds
-  one record per target, target derived from a free key. A record counts at the
-  host and site of the `Store` that last stored it, renewal included, also one with `signer`. A
-  record replacing one held under the same target from the same host adds none. Beyond the
-  limit → `REJECTED`. The `MAIL` row over all targets counts as the per-target one: at the host
-  and site that first stored the record, until it expires. An index node, holding every target, bounds the other kinds over all
-  targets too (`Protocol.md` §11).
+- `HEAD`/`HIDDEN`, `GATE`, `NAME` and `PROXY` (over-all-targets) rows count over the node, not per
+  target: each such kind holds one record per target (or per hoster target for `PROXY`), target
+  derived from a free key or host name. A record counts at the host and site of the `Store` that
+  last stored it, renewal included, also one with `signer`. A record replacing one held under the
+  same target from the same host adds none. Beyond the limit → `REJECTED`. The `MAIL` row over
+  all targets counts as the per-target one: at the host and site that first stored the record,
+  until it expires. An index node, holding every target, bounds the other kinds over all targets
+  too (`Protocol.md` §11).
 - A record beyond a host or site limit of this table (the publishers-per-entry row is a count,
   not a limit) is answered `REJECTED`, not `FULL`. `FULL` says the target has no room
   (`Protocol.md` §10.8). An address limit says nothing about the target: no `spill` set for it, and
@@ -195,9 +201,9 @@ Per file's sources, at most this many connection attempts **failed or still pend
   record ([`hops.md`](hops.md) §4.3), also when a last hop dials it.
 - An address that would exceed a limit is not dialled; kept and tried in a later hour. Other
   addresses of that source MAY be dialled within their own limits.
-- A live stream ([`live.md`](live.md) §5.2), topic ([`pubsub.md`](pubsub.md) §5) and room
-  ([`room.md`](room.md) §5) each count as a file here; the over-all-files limit counts them with
-  files.
+- A live stream ([`live.md`](live.md) §5.2), topic ([`pubsub.md`](pubsub.md) §5), room
+  ([`room.md`](room.md) §5) and hoster proxy lookup ([`proxy.md`](proxy.md) §9) each count as a
+  file here; the over-all-files limit counts them with files.
 - Gates and addresses dialled for a node rather than a file (uploader's slot offer, chat,
   browse, friends) count in the over-all-files row. Only failed or pending attempts count, so a
   reached node is dialled without limit, also for a long chat.
@@ -311,6 +317,8 @@ Costs with limits in force, K = 10, R = 4 for a search, R = 8 for a store ("each
   network. A closest set needs 2 of the 8, so one /29 can hold a whole one, search or store.
 - Two blocks suffice in both families, as one block may hold half a set; stricter would shut out
   honest nodes sharing a provider (§6). One block alone holds ≤ half; the other half answers.
+  Note that a single dual-stack provider holding both an IPv4 `/16` and an IPv6 `/32` still counts
+  separately in each family's closest set (`Protocol.md` §10.4), holding at most half of each.
 - The limits remove the cheapest cases: a home /56 or /48, a single /32, a rented /24.
 - What remains is addressed by the key puzzle (`Protocol.md` §6.3), reserved, and disjoint paths
   (§5), unspecified.

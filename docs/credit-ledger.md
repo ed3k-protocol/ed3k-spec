@@ -70,7 +70,7 @@ contract that may come later. Until one exists, validators stay operators admitt
 - Two thirds of them set the conversion cap per address and day, the bootstrap period and the uploader's share within
   their bounds, the gas reward and sale, the gas grant for new
   addresses, the licensed values within their floors and bounds, and the license signer; they
-  revoke a license and clear a revoke ([`credit.md`](../extensions/credit.md) §6.6–6.8).
+  revoke a license and clear a revoke ([`credit.md`](../extensions/credit.md) §6.6–6.9).
 - **The license signer is a key outside the vote**, held by the site selling licenses. It
   cannot change a rule or move credits; it makes addresses licensed: mature sooner (age counted
   from activation), shorter

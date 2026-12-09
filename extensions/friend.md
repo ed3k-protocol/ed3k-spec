@@ -103,7 +103,9 @@ message FriendRequest {
 }
 ```
 
-`e`: X25519 key made for this one seal; only the asked node can open it.
+`e`: X25519 key made for this one seal; only the asked node can open it. The asked node's Ed25519
+key is converted to X25519 per `Protocol.md` §6.4 (strict Ed25519 key checks; refuse an all-zero
+X25519 shared secret).
 
 **Asking node** adds the link's key first, then stores the request under the current day's
 target; it stores it again every 4 h *(initial)* until it finds the other's record for it (§1 here) or 7 days
@@ -115,8 +117,9 @@ went unanswered.
 **Asked node** searches its request place at start, then every 30 min *(initial)*: previous,
 current and next day's targets, so an asker with a clock ahead is found.
 
-- Drops a request with any of: size not 384 bytes, tag fails, `len` above 322, `key` not 32 bytes, signature
-  fails under `key`, `text` above 96 bytes, or `issued` more than 7 days old or more than 1 h
+- Drops a request with any of: size not 384 bytes, tag fails, `len` above 322, `key` not 32 bytes
+  or equal to own key, signature fails under `key` (validated with `Protocol.md` §10.7 strict
+  Ed25519 rules), `text` above 96 bytes, or `issued` more than 7 days old or more than 1 h
   *(initial)* ahead of its clock.
 - Request from an already-added key: not shown (already friends); node MAY tell its user.
 - Rest shown to user, each key once: declined key not reshown while its request lasts; how long
@@ -177,10 +180,10 @@ record and request share one wire length:
 **Storing node** treats every `FRIEND` record like a source record (§10.3):
 
 - Connection-bound: one record per publisher per target; new replaces old.
-- Address limits first: at most 8 records per host, 16 per site
+- Address limits first: at most 4 *(initial)* records per host and 8 *(initial)* per site
   ([`ip-diversity.md`](ip-diversity.md) §1, §2.4) under one target, `REJECTED` beyond, before
   the target is looked at. Then at most 32 *(initial)* per target, `FULL` after. A link holder
-  thus needs several sites to lock the real node out of its place.
+  thus needs at least 4 sites (not 2) to fill a public open link's place.
 - Lifetime 5 h *(initial)*. Index node doesn't keep it past lifetime
   ([`Protocol.md`](../Protocol.md) §11), so a dropped friend or taken-back link stops finding
   the node.
@@ -203,13 +206,19 @@ record and request share one wire length:
 **Node that looks**
 
 1. Searches `FRIEND` at current and previous day's targets, merges answers: a false record
-   under today's must not hide the real one under yesterday's. Only if neither gives an opening
-   record: search next day (friend's clock may be ahead).
+   under today's must not hide the real one under yesterday's. Also searches next day's target
+   during the last hour before UTC midnight or if no record from current/previous day reaches the
+   peer (friend's clock may be ahead, and a stale/planted record on today must not block checking
+   tomorrow).
 2. Opens each record with `k_rec`; tag fails → dropped. An answer holds at most 32 `friends`
    (one target's records); ignore those beyond the first 32.
-3. Tries records by descending `issued`, each once, skipping `issued` more than 1 h *(initial)*
-   in the future, the clock tolerance of `Protocol.md` §10.7. A false `issued` costs one failed
-   dial, no more, as each is tried once. Dials directly, or via relays per §9.4 and §9.5.
+3. Validates every opened `FriendRecord.peer` with `Protocol.md` §10.3's `Peer` checks (`id` empty,
+   valid byte lengths, acceptable addresses per §8.2 (7) and (8), at most 2 relays per family;
+   failing records dropped). Tries remaining records by descending `issued`, each once, skipping
+   `issued` older than 48 h *(initial)* or more than 1 h *(initial)* in the future, the clock
+   tolerance of `Protocol.md` §10.7. A false `issued` costs one failed dial, no more, as each is
+   tried once. Dials directly, or via relays per §9.4 and §9.5, within
+   [`ip-diversity.md`](ip-diversity.md) §2.5 dial limits.
 4. **The handshake is the proof.** Node at that address must hold `key` (T1). Dial or handshake
    fails → record dropped, next tried. A record is unsigned for the same reason as a source record: no
    signature proves an address; dialling does.

@@ -27,8 +27,8 @@ message ChatAck { }
   it has taken the message.
 - Sent only to a peer whose `Hello` set `CHAT`; a node without it answers `Error{UNSUPPORTED}`.
 - Sender = node ID of the connection (T1); a message cannot be attributed to another node.
-- `text` MUST be 1 to 4,096 bytes of UTF-8. Empty or longer → `Error{MALFORMED}`; sender splits
-  longer text into several messages.
+- `id` MUST be non-zero (`id = 0` → `Error{MALFORMED}`). `text` MUST be 1 to 4,096 bytes of UTF-8.
+  Empty or longer → `Error{MALFORMED}`; sender splits longer text into several messages.
 - Whom to accept messages from is local policy. Refused message → `Error{DENIED}`, or `ChatAck`
   if the node does not want to reveal that the sender is blocked.
 - No captchas: the sender is an authenticated key the receiver can block, and the connection
@@ -44,16 +44,23 @@ message ChatAck { }
   `BUSY` waits that long before sending again, with the same `id`.
 - **Edit and retract.** A `Chat` with `edits` is sent, checked, acknowledged and remembered as any. It counts
   when receiver still holds the message `edits` names, from the same sender, with the same `subject` and no `edits`
-  itself, and took it at most 15 min (with `retract`: 1 h) *(initial)* before, by its own clock, live or by mail
-  alike; `MailHead.sent` ([`mail.md`](mail.md) §2) isn't used for that, it can be backdated. Else shown as any message: a text to be held is not hidden by a false
-  `edits`. Taken before its target: shown, then counts once target is taken. Of several, the last taken counts,
-  of those fetched by mail together the latest `MailHead.sent`; a retraction is final. `text` as in [`room.md`](room.md) §2.8: the
-  whole new text in one message, or a fixed line such as "Message deleted". Hides, doesn't erase.
+  itself, and within the edit window: for live messages, taken at most 15 min (with `retract`: 1 h)
+  *(initial)* before by the receiver's clock; when both target and edit arrived by mail
+  ([`mail.md`](mail.md) §2), `0 ≤ edit.sent − target.sent ≤ 15 min` (with `retract`: `1 h`)
+  *(initial)* using their validated `MailHead.sent` timestamps (preventing mail's 1 h store spread
+  and 30 min fetch interval from breaking edits while `mail.md` §2 bounds `sent`). Else shown as
+  any message: a text to be held is not hidden by a false `edits`. Taken before its target: shown,
+  then counts once target is taken. Of several, the last taken counts, of those fetched by mail
+  together the latest `MailHead.sent` (tie → lower `Chat.id`); a retraction is final. `text` as in
+  [`room.md`](room.md) §2.8: the whole new text in one message, or a fixed line such as "Message
+  deleted". Hides, doesn't erase.
 - Sender sends an edit only after target's `ChatAck`, or both by mail, and gives up resending an edit once it
   made a newer one of the same target: else an older one could be the last taken.
 - `edits` = own `id`, and `retract` without `edits`, are ignored. Receiver MAY refuse edits by local policy: shows them as any message.
-- Check order: `UNSUPPORTED`, `MALFORMED` (size of `text`, `subject`), its policy (`DENIED` or silent
-  `ChatAck`), a repeated (sender, `id`), then rate limit (`BUSY`).
+- Check order: `UNSUPPORTED`, `MALFORMED` (`id == 0`, size of `text`, `subject`), a repeated
+  `(sender, id)`, rate limit (`BUSY`, run before silent-`ChatAck` policy so a blocked sender cannot
+  probe > 20 msg/min to distinguish silent `ChatAck` from normal acceptance), then policy (`DENIED`
+  or silent `ChatAck`).
 - Every `Error{BUSY}` here carries a `retry_after` of at least 1 s, whole seconds
   rounded up.
 
@@ -72,14 +79,17 @@ message ChatAck { }
   or `DENIED` is not, so the retry with the same `id` is shown when taken. A sender with 1,024
   remembered `id`s younger than 10 min → `Error{BUSY}` with `retry_after` = time until the
   oldest is 10 min old; message not taken.
-- A receiver remembers `id`s of at most 256 *(initial)* senders. A sender's entry goes when its
-  newest `id` is 10 min old. A further sender's message → `Error{BUSY}` with `retry_after` =
-  time until the first entry can go, not taken, so no `id` is forgotten before its 10 min. Of
-  the 256, at most 16 *(initial)* are of one host address (IPv4 /32, IPv6 /64); a further
-  sender of that host → `Error{BUSY}` with `retry_after` = time until that host's first entry
-  can go. A friend ([`friend.md`](friend.md) §1) counts in neither: its entry is beyond the 256,
-  so strangers can't lock it out. A sender counts at the host address of the message that made its entry, until the
-  entry is gone.
+- A receiver remembers `id`s of at most 256 *(initial)* non-friend senders (separately from
+  [`market.md`](market.md) order senders, so stranger chat cannot starve market orders). Each
+  remembered `id` expires independently 10 min after it was taken, and a stranger sender entry's
+  reserved slot immunity MUST NOT be extended indefinitely past 10 min from its creation (or at
+  most 16 *(initial)* entries per host address and 32 *(initial)* per site,
+  [`ip-diversity.md`](ip-diversity.md) §1; over a host/site cap → `Error{BUSY}` with `retry_after`;
+  if all 256 slots are full with entries older than 10 min from creation, the oldest stranger slot
+  evicts rather than permanently locking out new strangers). A friend ([`friend.md`](friend.md)
+  §1) counts in none of these caps: its entry is beyond the 256, so strangers can't lock it out. A
+  sender counts at the host address and site of the message that made its entry, until the entry is
+  gone.
 
 ## 3. Open points
 

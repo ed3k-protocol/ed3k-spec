@@ -92,10 +92,12 @@ enum Verdict {
   only some.
 - A client follows at most 32 *(initial)* sets of lists and reads at most 64 *(initial)* list
   files per set, the first ones as above. List files read total at most 64 MiB *(initial)*,
-  counted by manifest `size`, and a list opened by hand by its file length. Lists count in the
-  order the user followed/opened them, kept across restarts; one that would go beyond is not
-  read. A list opened by hand is not one of the 32. A new version that would go beyond is not
-  read either: client keeps the old version. In both cases the client says so.
+  counted by verified downloaded file length (never trusting manifest `Member.size` alone; a list
+  file whose actual verified length exceeds 4 MiB or pushes the total over 64 MiB is rejected), and
+  a list opened by hand by its file length. Lists count in the order the user followed/opened them,
+  kept across restarts; one that would go beyond is not read. A list opened by hand is not one of
+  the 32. A new version that would go beyond is not read either: client keeps the old version. In
+  both cases the client says so.
 - A list file opened by hand, without a set, MAY be used; it has no author and no updates, and
   the client says so.
 - A user's own verdicts are their own list, kept by the client. A client MAY let the user
@@ -117,16 +119,21 @@ enum Verdict {
 - **Nothing is deleted.** A client MUST NOT delete a file, or stop a running download, because
   of a list; it tells the user.
 - **`GOOD` replaces no check.** A file is verified against its root as always; `GOOD` says only
-  that the list's author looked at it.
+  that the list's author looked at it. Because MD4 is collision-broken and `FileInfo.ed2k` is an
+  unverified claim, a client MUST ignore `GOOD` verdicts on `Subject.ED2K` and MUST match
+  `Subject.ED2K` verdicts only against verified `(root, ed2k)` pairings
+  ([`Protocol.md`](../Protocol.md) §14.4), never against unverified `FileInfo.ed2k` claims.
 - **Lists that disagree** (`GOOD` vs `FAKE`, `HARMFUL` or `SPAM`) are both shown: entry marked,
-  not hidden or refused, unless the user decided it. A client does not decide between them.
+  not hidden or refused, unless the user decided it — except that a `Subject.FILE` `HARMFUL` verdict
+  is NOT overruled by a `Subject.AUTHOR` `GOOD` verdict or any unverified claim. A client does not
+  decide between two equal-specificity verdicts.
 - **A list judges what is published, not who connects.** A client MUST NOT refuse a connection,
   Kad request or upload because of a list. A list holds no addresses.
-- **A storing node does not filter.** A node MUST NOT apply a followed list to records it
-  stores or returns for others. The searching node filters, for its own user; else a list many
-  nodes follow would decide what the whole network can find. An operator refusing entries of
-  its own choosing declines them ([`Protocol.md`](../Protocol.md) §10.3 **Declining**): a local
-  policy, not a list followed.
+- **Router storage vs local policy.** A client MUST NOT apply user-followed shared filter lists to
+  Kad records it stores or returns for others by default: the searching node filters for its own
+  user, else a few popular lists would govern the whole network. A router operator MAY still
+  configure a separate local policy to decline records via `DECLINED`
+  ([`Protocol.md`](../Protocol.md) §10.3).
 
 ---
 

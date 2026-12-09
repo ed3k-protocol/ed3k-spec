@@ -10,8 +10,9 @@ other codecs that were considered.
 actually sends, which are mostly under 1 KiB.
 
 The ratios below are expectations from the codecs' published behaviour on small inputs, not
-measurements on ed3k traffic. The dictionary does not exist yet (Appendix B); the comparison
-should be repeated on the message corpus that the dictionary is trained on.
+measurements on ed3k traffic. The dictionary is not built yet and may be added after version 1
+(Appendix B); until one is published every node announces `dict = 0`, and the comparison should be
+repeated on the message corpus that the dictionary is trained on.
 
 ## 1. What is being compressed
 
@@ -43,8 +44,9 @@ knowledge of typical messages gains a lot. That is what a dictionary provides.
 - **A frozen dictionary.** `ed3k-v1` (ID 1) can never change once deployed. A better one needs a
   new ID, and every node must ship both for as long as old senders exist. Nodes announce the
   highest ID they hold in `Hello` (§5.3), so a new dictionary needs no flag day.
-- **A corpus is needed first.** The dictionary has to be trained on real messages before the format
-  is frozen, so it depends on a working implementation.
+- **A corpus is needed first.** The dictionary has to be trained on real messages from a working
+  implementation and is therefore deferred — it may be added after version 1 without a flag day,
+  while nodes announce `dict = 0` in the meantime.
 
 ## 4. Required support, optional use
 
@@ -64,7 +66,7 @@ behaviour, not from measurements on shared files.
 - Some files gain a factor of 2 to 5: text, subtitles, source trees in uncompressed containers,
   database dumps, disk images, uncompressed executables, and file set manifests.
 - The decoder is required anyway (§5.3), so the cost is one field in `Block`.
-- A relay (§9.4) carries less for a compressed block.
+- A path hop ([`extensions/hops.md`](../extensions/hops.md)) carries less for a compressed block.
 
 ### 5.2 Constraints on the codec
 

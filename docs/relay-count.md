@@ -36,7 +36,7 @@ A third relay adds little. It helps only when two relays fail within one refresh
 |---|---|
 | Bytes in every `Peer` record of the node | 22 B listed with an IPv4 endpoint, 34 B with IPv6 |
 | Keep-alive | one small packet each way per 20 s |
-| Relay capacity | 1 of the at least 8 reservations a router offers |
+| Relay capacity | 1 of the recommended 8 reservations a router offers (min 1, §9.4) |
 
 - **Record size.** A `Peer` record without relays is about 50 B. It travels in Kad source
   records, in source exchange and in `FileRequest`, so the relay list is the larger part of a
@@ -72,7 +72,7 @@ A node that is not open in one family only lists both relays in that family: 44 
 
 The relay side differs more. A go-libp2p relay accepts 128 reservations by default
 (`MaxReservations`, `p2p/protocol/circuitv2/relay/resources.go`) and js-libp2p 15, where §9.4
-asks a router for at least 8. A libp2p relay is a service a node chooses to run; in ed3k every
+recommends at least 8 (min 1). A libp2p relay is a service a node chooses to run; in ed3k every
 reachable node is a relay, so the minimum is set low and the number of relays is large.
 
 ## 6. Open points

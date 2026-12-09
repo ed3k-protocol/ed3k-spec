@@ -135,13 +135,16 @@ Signature, made with the channel key, over
 The string is no prefix of the channel-file one (§1.2), nor vice versa.
 
 - Record ~150 bytes. A `LiveRecord` MUST NOT exceed 1 KiB; larger one dropped unread, not
-  forwarded, no miss for the sender.
+  forwarded, counting one miss for the sending neighbour (§6; closing the exchange after 3
+  *(initial)* oversized records).
 - `sigs` rules: `Protocol.md` §10.7.
 - Record accepted only with valid signature, else dropped, one miss for the sending neighbour
   (§6), taking one of the 20 places as a request outcome does.
 - **Limits.** A validly signed record is still invalid when `size` > 4 MiB, `init_size` >
-  256 KiB (§2.1), or `root` absent without `end`: dropped, not forwarded. No miss for sender:
-  channel key signed it, neighbour only passed it on.
+  256 KiB (§2.1), `root` is present with length ≠ 32 B (or absent without `end`), `init` is
+  present with length ≠ 32 B, `sealed` is set with `size < 12` (12 B nonce prefix), or `media` >
+  128 B / `codecs` > 256 B: dropped, not forwarded. No miss for sender: channel key signed it,
+  neighbour only passed it on.
 - **Order.** By `start`, then `seq`. Node ignores a record with `start` earlier than newest
   seen, or > 1 h *(initial)* ahead of its clock, so an old broadcast can't be played back into a
   running one.
@@ -248,8 +251,11 @@ message LiveGet {
   opened the other one closes it; the peer doesn't answer on it, resets it if still open 10 s
   *(initial)* later. No refusal, no miss, no loss (§6.2); the two count as one neighbour.
 - **Limits.** `LiveJoin` names ≤ 2 relays per family, at addresses acceptable in the network
-  (`Protocol.md` §8.2 (7)). `LiveState` carries ≤ 240 records and a `have` of ≤ 240 bits (30
-  bytes), the largest window. Above these: malformed, node closes the exchange.
+  (`Protocol.md` §8.2 (7)). `LiveState` carries ≤ 240 records, ≤ 32 *(initial)* `peers` (further
+  ignored), `media` ≤ 128 B, `codecs` ≤ 256 B, and a `have` of ≤ 240 bits (30 bytes), the largest
+  window (`first + bit` checked against `uint64` overflow). Above these: malformed, node closes
+  the exchange. A node rate-limits incoming `LiveState` frames per neighbour to at most 10 per
+  second *(initial)*, closing the exchange beyond.
 - `first` is the sender's choice; SHOULD be `seq` of the oldest record it holds within its
   window, so `have` stays within `window` bits. Receiver accepts any `first`, doesn't ask for a
   segment behind the window (§2.2).
@@ -264,8 +270,9 @@ Data is never pushed. Node asks a neighbour whose `have` shows the segment.
   answers `Block`s and `HashAnswer`s. No queue position
   (`FileStatus.rank`, `Protocol.md` §12.5): neighbour serves at once, or answers `Error{BUSY}`,
   `Error{NOT_FOUND}` or `Error{DENIED}` and closes the exchange.
-- `LiveGet` accepted only from a neighbour, i.e. while a live exchange with that node is open.
-  Else `Error{DENIED}`.
+- `LiveGet` accepted only from an admitted neighbour (while a live exchange with that node is open
+  and past admission) and only for a segment or init data currently inside the node's active
+  window. Else `Error{DENIED}` (or `Error{NOT_FOUND}` if outside the window).
 - Multi-block segment may be fetched from several neighbours at once, by block; how many, how
   split, which exchange asks for hash values: local policy.
 - **Init data** asked of a neighbour whose `have` shows a segment whose record names it.
@@ -273,8 +280,8 @@ Data is never pushed. Node asks a neighbour whose `have` shows the segment.
   segment has left its window since.
 - Node no longer wanting a segment resets the exchange. Own exchange per segment → a lost packet
   delays only its segment.
-- `Error{NOT_FOUND}` for a segment the neighbour's last `have` showed = a miss (§6), unless the
-  segment has left its window since.
+- `Error{NOT_FOUND}` for a segment the neighbour's last `have` showed, or a malformed `Block` or
+  `HashAnswer` on a segment exchange = a miss (§6), unless the segment has left its window since.
 - Bad block = that of `Protocol.md` §12.3, stream in place of file: node sends `BadBlock` on the
   segment's exchange, closes the live exchange, answers a `LiveJoin` of that node ID with
   `LIVE_BLOCKED` for 4 h *(initial)*, this stream only. Bans of `Protocol.md` §12.3 apply.
