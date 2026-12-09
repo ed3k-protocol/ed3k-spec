@@ -355,7 +355,7 @@ prev     = 32 zero bytes for ORDER; order id for the section after ORDER;
   `skip` more left out. Asker adds them by the rules above.
 - **State** = kind of the last section. Kinds marked *end* close the chain; nothing follows (except
   in `MODERATED` mode, where a timely `DISPUTE` by the other party may still follow `COMPLETE` or
-  `REFUND` before `escrow time over`, §4.3).
+  `REFUND` while `time` < escrow time over − 48 h *(initial)*, §4.3).
 - **Race**: two valid sections with the same `prev` (e.g. buyer `CANCEL` vs vendor `CONFIRM`, or
   `DISPUTE` vs `REFUND`/`FULFILL`), neither an equivocation:
   - if one is `DISPUTE` and the other is not `DISPUTE`, **`DISPUTE` always wins** regardless of
@@ -394,8 +394,8 @@ Allowed after the state; D = `DIRECT`, O = `OFFLINE`, M = `MODERATED`, none name
 | `CANCEL` | buyer | `ORDER`; `CONFIRM` (D, M); `PAYMENT` (O) | `MarketNote`; *end*. Receiver checks the state only; buyer MUST NOT sign it after `CONFIRM` once it paid on the coin: the end leaves no `REFUND` |
 | `FAILURE` | vendor | `ORDER`; `PAYMENT` (O) | `MarketNote`: order couldn't be processed; *end* |
 | `FULFILL` | vendor | `PAYMENT` (D, M); `CONFIRM` (O); `FULFILL` | `Fulfill`; at most 8 per chain (§4.2) |
-| `COMPLETE` | buyer | `FULFILL` | `Complete`; *end* (D, O; in M, vendor may still open `DISPUTE` before escrow time over) |
-| `REFUND` | vendor | `PAYMENT` (D, M); `CONFIRM` (O); `FULFILL` | `Payment`; *end* (D, O; in M, buyer may still open `DISPUTE` before escrow time over) |
+| `COMPLETE` | buyer | `FULFILL` | `Complete`; *end* (D, O; in M, vendor may still open `DISPUTE` while `time` < escrow time over − 48 h *(initial)*) |
+| `REFUND` | vendor | `PAYMENT` (D, M); `CONFIRM` (O); `FULFILL` | `Payment`; *end* (D, O; in M, buyer may still open `DISPUTE` while `time` < escrow time over − 48 h *(initial)*) |
 | `FINALIZED` | vendor | `FULFILL`, `DISPUTE`, `DISPUTE_UPDATE`, `RESOLUTION` (M only), `time` ≥ escrow time over | `Payment`; *end* |
 | `DISPUTE` | buyer or vendor | `PAYMENT`, `FULFILL` (either party), `REFUND` (buyer only), `COMPLETE` (vendor only) — all M only, `time` < escrow time over − 48 h *(initial)* | `MarketNote` |
 | `DISPUTE_UPDATE` | moderator | `DISPUTE`, `DISPUTE_UPDATE` | `MarketNote`: moderator has both chains |

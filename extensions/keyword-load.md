@@ -136,14 +136,16 @@ and `DECLINED` (keeping `REJECTED` in the denominator so a minority `FULL` canno
 - **declined:** none answered `STORED`, `OLDER` or `FULL`, ≥ 4 *(initial)* distinct nodes
   answered `DECLINED` or `REJECTED` (further nodes of §10.4 **Declined stores** included): L
   unchanged, stored again at next refresh (§10.8 **Publisher**)
-- **stay:** otherwise (including 0 remaining answers, only `BUSY`, or fewer than 4 declining or
-  rejecting): L unchanged
+- **stay:** otherwise (including 0 remaining answers, only `BUSY`, fewer than 4 declining or
+  rejecting, or `REJECTED` preventing `placed`/`full`): L unchanged
 
 A refresh:
 
 1. If L > 0, store at level L − 1 first. If placed, set L to L − 1 and stop.
-2. Store at level L. If placed, stop. If stay, keep L and stop (if 0 nodes answered at all, retry
-   after 10 min *(initial)* as in §10.4; if held back by `REJECTED`, retry at next refresh).
+2. Store at level L. If placed, stop. If declined, keep L and stop until the next refresh. If stay,
+   keep L and stop (if none answered `STORED`, `OLDER` or `FULL` and 0 nodes answered, only `BUSY`,
+   or fewer than 4 declined or rejected, retry after 10 min *(initial)* as in §10.8 **Publisher**;
+   otherwise retry at next refresh).
 3. If full, set L to L + 1 and repeat step 2, up to level 15.
 4. If level 15 is full, give up until the next refresh.
 

@@ -1527,7 +1527,7 @@ Entry = one (node ID, endpoint) pair; a dual-stack node gives two entries at two
 family's buckets are by distance to the node's own routing ID of that family (§6.3); when that routing ID
 changes with an address change, the family's entries are re-bucketed under the new one: placed
 again oldest first (time of insertion) under the bucket, dialled-in and diversity limits; one
-that no longer fits is removed, its host group then under the identity churn rule
+that no longer fits is removed without placing its host group under the identity churn rule
 ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.1). A node
 enters a family's table only if it set `ROUTER` and its `Hello` on an **outbound** connection of
 that family says `nat = 1`. A contact learned otherwise, from a `KadAnswer` or a dial-in

@@ -110,8 +110,7 @@ Verification = one Argon2id run, so rules keep cost under verifier's control:
   whose value leaves the accepted epochs while connection stays open is not puzzle-verified
   until next connection; requests still served.
 - **The newest authenticated value counts.** A new value received in an authenticated QUIC `Hello`
-  or AEAD-authenticated datagram `ANSWER` ([`kad-datagram.md`](kad-datagram.md) §2.4) that fails →
-  not puzzle-verified, even if an older value of the same site was valid.
+  that fails → not puzzle-verified, even if an older value of the same site was valid.
 
 Lookup meeting 10 to 20 routers for the first time: roughly 0.4 to 2 s of one core total. Warm
 node pays close to nothing.

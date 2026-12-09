@@ -33,7 +33,7 @@ places; where this note differs from it, the code was followed.
 | Transport | uTP over UDP, own obfuscation, own channel encryption | QUIC with TLS 1.3, obfuscation layer (§4) |
 | Node ID | SHA-256 of an EC key, folded to 128 bits; not bound to the address | BLAKE3 of an Ed25519 key; routing ID bound to the address (§6.3) |
 | Kad messages | a stream and a handshake per queried node | one request/answer exchange per node (§10.3) |
-| Record kinds | free: a path and a payload, handled by scripts | fixed: 17 kinds in version 1 (§10.3), each with the checks of the document that defines it |
+| Record kinds | free: a path and a payload, handled by scripts | fixed: 18 kinds in version 1 (§10.3), each with the checks of the document that defines it |
 | Peers find each other | by identity and a rendezvous area in the DHT; data runs through relay nodes | by address; relays carry signalling only (§9.4) |
 | File hash | SHA-256 tree, 256 KB leaves, top 12 levels kept | BLAKE3 tree, 256 KiB blocks, all levels (§7) |
 | Multi-file | cross hash over a set, list fetched from peers or the DHT | manifest file (extension) |

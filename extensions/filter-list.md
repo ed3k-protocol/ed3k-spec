@@ -129,11 +129,11 @@ enum Verdict {
   decide between two equal-specificity verdicts.
 - **A list judges what is published, not who connects.** A client MUST NOT refuse a connection,
   Kad request or upload because of a list. A list holds no addresses.
-- **Router storage vs local policy.** A client MUST NOT apply user-followed shared filter lists to
-  Kad records it stores or returns for others by default: the searching node filters for its own
-  user, else a few popular lists would govern the whole network. A router operator MAY still
-  configure a separate local policy to decline records via `DECLINED`
-  ([`Protocol.md`](../Protocol.md) §10.3).
+- **A storing node does not filter.** A node MUST NOT apply a followed list to records it
+  stores or returns for others. The searching node filters, for its own user; else a list many
+  nodes follow would decide what the whole network can find. An operator refusing entries of
+  its own choosing declines them ([`Protocol.md`](../Protocol.md) §10.3 **Declining**): a local
+  policy, not a list followed.
 
 ---
 
