@@ -2321,7 +2321,10 @@ nodes. Version 1 bounds that:
   answered `DECLINED`, further nodes included: refused, offered again at next refresh. No node
   answered, only `BUSY`, or fewer declining: neither stored nor refused, offered again after
   10 min *(initial)*. (`REJECTED` counts, so it makes a store refused by the rule above;
-  [`extensions/keyword-load.md`](extensions/keyword-load.md) §3 ignores it instead.)
+  [`extensions/keyword-load.md`](extensions/keyword-load.md) §3 ignores it instead.) A dual-stack
+  publisher judges each family's closest set apart: the record is stored only when stored in every
+  family it runs the lookup in, else judged by the answers of the families that did not store it
+  (offered again by the rules above; the other family is stored again too, a renewal).
 
 **Searcher**
 
