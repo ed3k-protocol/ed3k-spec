@@ -1,6 +1,6 @@
 # Extension: key puzzle (`key-puzzle`)
 
-**Status:** draft 0.1 (2026-10-11). Not implemented. Not part of wire version 1; reserved for a network upgrade.
+**Status:** draft 0.2 (2026-12-10: per-family enforcement scope and density-triggered local activation, §4, §6; 0.1 2026-10-11). Not part of wire version 1; reserved for a network upgrade.
 **Extends:** [`Protocol.md`](../Protocol.md) §6.3. § = this document unless a document is named.
 **Capability:** bit 7, `PUZZLE`. Field 9 of `Hello`.
 
@@ -111,6 +111,13 @@ Verification = one Argon2id run, so rules keep cost under verifier's control:
   until next connection; requests still served.
 - **The newest authenticated value counts.** A new value received in an authenticated QUIC `Hello`
   that fails → not puzzle-verified, even if an older value of the same site was valid.
+- **Per-family scope and local anomaly activation.** Enforcement applies independently per address
+  family (IPv4 and IPv6). Before a family's fixed enforcement date (§6), a node with `PUZZLE`
+  enabled MAY activate local enforcement on an affected family when its routing table hits the
+  symmetric site (`/24` / `/48`), block (`/16` / `/32`) or churn thresholds of
+  [`ip-diversity.md`](ip-diversity.md) §7.1, leaving the other family unaffected unless global
+  record-store pressure (≥ 85%) escalates both, and scoping enforcement to flagged dense groups
+  (or dialled-in contacts) until ≥ 50% of distinct unaffected blocks carry puzzle-verified routers.
 
 Lookup meeting 10 to 20 routers for the first time: roughly 0.4 to 2 s of one core total. Warm
 node pays close to nothing.
@@ -150,8 +157,12 @@ Network rule (`Protocol.md` §16), two steps:
 
 1. **Announce.** Implementing nodes set `PUZZLE`, generate and send solutions. Nothing
    enforced; nodes w/o the bit treated as before.
-2. **Enforce.** From a date fixed in the specification, §4 applies. Routers w/o valid solution
-   become leaves to upgraded nodes.
+2. **Enforce.** From a date fixed in the specification (which MAY be set per address family, e.g.
+   IPv6 before IPv4 given [`ip-diversity.md`](ip-diversity.md) §7), §4 applies to that family.
+   Routers w/o valid solution become leaves to upgraded nodes in that family. Local anomaly
+   activation (§4, [`ip-diversity.md`](ip-diversity.md) §7.1) enforces incoming/table contacts only
+   and does not require clearing the node's own `ROUTER` bit (§5) before step 2's date for that
+   family.
 
 Nonce search → step 2 changes nobody's node ID; credits, friends, source records survive the
 upgrade. `n` and Argon2id parameters raised the same way (new value and date). Nodes can search

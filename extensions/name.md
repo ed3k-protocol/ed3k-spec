@@ -686,13 +686,17 @@ parts of its visitors: comments, posts, uploads.
   this CSP instead:
 
   ```
-  sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'
+  sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'self'
   ```
 
   `sandbox` without `allow-same-origin`/`allow-scripts`: a part's document opened on its own, or
   in a frame, gets an opaque origin, runs no script, reads no cookie or storage of the site,
-  submits no form. A visitor's HTML or SVG never runs as the site. The site's own pages read part
-  files same-origin (`fetch`, `<img>`, `<video>`) as data.
+  submits no form. A visitor's HTML or SVG never runs as the site. Fetch directives omit `'self'`
+  because an opaque origin cannot match `'self'` (and cross-site subresource fetches fail §6.2),
+  so a standalone or framed part uses only inline `data:` images and `'unsafe-inline'` styles;
+  `frame-ancestors 'self'` still matches the response URL's origin so the site's own pages can
+  embed a part in a sandboxed frame, and the site's own pages read part files same-origin
+  (`fetch`, `<img>`, `<video>`) under §6.3's CSP.
 - **Owner's care** *(informative)*: a page that puts part text into its own document as HTML runs
   it as the site; render as text, or into a sandboxed frame.
 - **Fetching.** Exception to `multi-author-set.md` §3.5 "MUST NOT download unless the user chose":

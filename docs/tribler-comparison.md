@@ -71,7 +71,7 @@ seeder's only hop.
 | Network diversity | none in the code | hops in different sites, should be different blocks (§2.1) |
 | Who may relay | any peer with the `RELAY` flag. Every Tribler sets it by default. NATed peers too, reached through IPv8 hole punching | a `ROUTER`, or a leaf behind a cone NAT (symmetric: only between two `ROUTER`s), reached by a punch; never first hop or gate (§2.5) |
 | Handshake per hop | ephemeral × ephemeral ‖ static × ephemeral X25519, HMAC auth | the same pattern: `ss1` static, `ss2` ephemeral; the answer sealed under `ss1` proves the hop. All hops in one build, not one extend each (§2.2) |
-| Layer cipher | ChaCha20-Poly1305 per layer, 8-byte explicit counter + 16-byte tag: **24 B per layer per cell** | ChaCha20 without a tag, running over the stream (§2.3) |
+| Layer cipher | ChaCha20-Poly1305 per layer, 8-byte explicit counter + 16-byte tag: **24 B per layer per cell** | chained wide-block BLAKE3 TSPRP on 1,024 B cells, 16 B zero tag + 2 B length: **18 B total per cell**, constant across 1–3 hops (§2.3) |
 | What a link carries | UDP cells, nothing resent along the way. uTP end to end repairs loss | one reliable QUIC exchange per link and stream (§2.4) |
 | Cap on path length | `relay_early`: at most 8 extends per circuit, counted at each relay | 3, by the format: a build holds 3 records (§2.2, §4.1 below) |
 | Identity of a hidden sharer | a new seeder key **per swarm** | one anonymous key per node (§1) |
@@ -101,7 +101,9 @@ rendezvous point (for a seeder) sees both the user's address and what it fetches
 says the same of 1 hop in ed3k. A client SHOULD NOT start at 1 and call it anonymous.
 
 **A tag on every layer.** Tribler pays 24 B per layer per cell for it (72 B at 3 hops, on cells
-of about 1.4 KB). This confirms the cost listed in §7 *Alternatives*.
+of about 1.4 KB). `hops` avoids per-hop expansion by using fixed 1,024 B chained wide-block cells
+with a single 16 B zero tag + 2 B length (18 B total regardless of hop count, §2.3), closing both
+silent tagging and position leakage (§7 *Alternatives*).
 
 ## 4. Worth a look
 

@@ -1,6 +1,6 @@
 # Extension: IP diversity limits (`ip-diversity`)
 
-**Status:** draft 0.2 (2026-10-13). Not implemented. **Required in version 1.**
+**Status:** draft 0.3 (2026-12-10: per-family routing-table density thresholds and `key-puzzle` anomaly trigger, §7.1; 0.2 2026-10-13). **Required in version 1.**
 **Extends:** [`Protocol.md`](../Protocol.md) §6.3, §10.2, §10.3 and §10.4. § = this document unless a document is named.
 **Capability:** none. Each node applies the limits to what it accepts; nothing on the wire changes.
 
@@ -323,10 +323,46 @@ Costs with limits in force, K = 10, R = 4 for a search, R = 8 for a store ("each
 - What remains is addressed by the key puzzle (`Protocol.md` §6.3), reserved, and disjoint paths
   (§5), unspecified.
 
+### 7.1 Routing-table density and per-family key-puzzle trigger
+
+IPv6 is the weaker family above, while dual-stack families are counted independently (§1). When
+[`key-puzzle.md`](key-puzzle.md) is active in announce mode (before its fixed enforcement date,
+`key-puzzle.md` §6), a node MAY activate local key-puzzle enforcement per address family when that
+family's routing table shows abnormal concentration or churn, using symmetric site (IPv4 `/24`,
+IPv6 `/48`) and block (IPv4 `/16`, IPv6 `/32`) fill ratios against the §2.1 table limits (10 / site,
+20 / block):
+
+- **Minimum table size:** density ratios apply only while the family holds at least **20** *(initial)*
+  non-exempt contacts (avoids false triggers on small or bootstrapping tables, §6).
+- **Dense groups:** a **dense site** holds ≥ **5** *(initial)* contacts (≥ 50% of the 10-contact
+  table site limit); a **dense block** holds ≥ **10** *(initial)* contacts (≥ 50% of the 20-contact
+  table block limit).
+- **Per-family activation:** any of the following triggers enforcement for **that family alone**
+  (never penalising the clean other family):
+  1. Contacts in dense sites ≥ **40%** *(initial)* of the family's non-exempt contacts.
+  2. Contacts in dense blocks ≥ **50%** *(initial)* of the family's non-exempt contacts.
+  3. Active (unexpired) removed host groups in the 1 h churn memory (§2.1) for that family ≥ **64**
+     *(initial)*.
+- **Cross-family escalation:** enforcement escalates to **both** families only when at least one
+  family anomaly is active AND global record-store usage reaches ≥ **85%** *(initial)* of the node's
+  store budget (`store_bytes_max`).
+- **Pre-adoption eclipse guard:** if < **50%** *(initial)* of distinct non-dense blocks in the
+  triggered family hold a puzzle-verified contact (`key-puzzle.md` §4), local activation scopes
+  puzzle checks to contacts in flagged dense sites/blocks (plus dialled-in contacts under high churn
+  or cross-family store escalation), leaving honest non-`PUZZLE` routers in unaffected blocks
+  untouched. Once ≥ 50% of distinct non-dense blocks hold a puzzle-verified contact, full-family
+  enforcement applies.
+- **Hysteresis:** once triggered, a family stays enforced for at least **1 h** *(initial)* and
+  releases only once dense-site share < **25%**, dense-block share < **30%**, and active family
+  churn hosts < **32** (cross-family store escalation releases after its 1 h cooldown once store
+  usage < **70%** or no family anomaly remains). Flagged dense sites/blocks remain scoped through
+  the cooldown so evicted clusters cannot re-enter unverified.
+
 ## 8. Open points
 
-- All numbers untested against a real address distribution; block limits especially to be
-  checked against the largest provider's share once a network can be measured.
+- All numbers untested against a real address distribution; block limits and §7.1 density/churn
+  thresholds especially to be checked against the largest provider's share once a network can be
+  measured.
 - Whether the IPv6 block should be /29 instead of /32: would bind the usual registry allocation, at
   the price of grouping more unrelated customers.
 - Whether bucket limits should be looser while a table is small (§6). Drafted, left out for

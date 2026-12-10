@@ -438,8 +438,19 @@ k          = H("ed3k v1 hop", ss1 ‖ ss2 ‖ e ‖ f ‖ node key)
            = 9903bea8a1e5f2dfc053bf0fd268d18ed9b2b222c28a8f884c659ac77ea09620
 k_out      = 8426c27cc34b7c52cdaa8e8a710d0948c2684f0dd662b6788a609dffe96a0680
 k_in       = 098de99f8d9fc72089113d45daabf5c5f61fb1d35f6fad9ebc46bccdf5c687ac
-k_ctrl_out = 85979609a186185cd57481c1181268f652811b2d7e9175d555f2c08014337b88
-k_ctrl_in  = 2c9117669c4b0796f1caca271548edf00468802c6be8a67ea3c3fb5ac2c74d6e
+```
+
+Directional cell keys (`k_h ‖ k_f ‖ k_s = H("ed3k v1 hop cell", k_dir)`, 96 bytes):
+
+```
+k_out:
+  k_h = b6ccb2eb5e4c244df55c8cd6fb04e5d9bcfeea83c216dd50d321718efc1ba4d4
+  k_f = 1c7f04590a17b04d5947b4c177c0518e4c07e97b53c9cb08cd35f6ccba9b2423
+  k_s = 12e168691d2ee0b429df525e1dd2763f1c159fa7745f5ae5295a9a0ad842b9b2
+k_in:
+  k_h = a0138211bc246e3fc9a49896d15fd639ea079aae857bb050a8e4aae290d4c8d8
+  k_f = 215cd886b39de784043e3179256d62b8dc612a3b3a646e73b377cbbb81bb7c79
+  k_s = 0d006a5d832c8554134692799888cd1d08fc5c989a09a767ae4bf7f0f647878e
 ```
 
 Build keys and one slot (hops.md §2.2, §2.3). The record sits in slot `1` (`aad = 01`), says
@@ -477,22 +488,28 @@ forward  slot 2 (nonce 000000000000000000000002) = 9a54f1077c693421e5948d6cf0f55
 backward slot 2 (nonce 000000010000000000000002) = 63975400e4625cccae56f831a23cf09f
 ```
 
-First 16 bytes of a layer's key stream (ChaCha20, nonce `00000000` ‖ stream number, counter 0):
+Chained 1,024-byte wide-block cells (hops.md §2.3). Stream 0 under `k_out`: cell 0 carries an empty
+`HopGate` request frame (`3a 00`, `len = 2`) with initial `chain = 0x00³²`, producing `chain ← S₀`;
+cell 1 carries `"hi"` (`68 69`, `len = 2`) under `chain = S₀`. Stream 5 under `k_in`: cell 0 carries
+`"ed3k"` (`65 64 33 6b`, `len = 4`) with initial `chain = 0x00³²`:
 
 ```
-k_out, stream 0 (nonce 000000000000000000000000) = b781a9ebd2b6f21b72ad91eb9016350c
-k_in,  stream 0                                  = e19180f27614e216058b93c5fd2b6c2b
-k_out, stream 5 (nonce 000000000000000000000005) = c2a45231d8cd935606c3a0e036879def
-```
+k_out, stream 0, seq 0 (data = 3a00, chain = 00…00):
+  S₀           = 4d2e5bcd4d38aa53b160a8e43ca44dd1070ea2acbea9e25df72f626f9db377d5
+  C[0..32)     = 3e530da878638009ea5e1e67223d91b9097f85efbc62b3853a02248475e6e2a9
+  C[32..64)    = 67064d3c632eaa076d5fc1837af91359da4f43e3cc6b97f609fc1125ea370947
+  C[992..1024) = 6140bb59539a549d7f2f6119914c1a22f61fe49cb13da3fa17d4e0ab242a3c75
+  BLAKE3(C)    = ea2bfb3bb73b3cbf8d439c3a13ef5dde1b6dca9abd4b6581ffd47299628436b2
 
-Authenticated last-hop control record (hops.md §2.3) for an empty `HopGate` request frame (`3a 00`,
-tag 58, length 0) on control stream 0, `seq` 0, `dir` `00` under `k_ctrl_out`:
+k_out, stream 0, seq 1 (data = 6869, chain = S₀):
+  S₁           = 68e7556224b056494cdeb19945635ecb6e7843709e0c6ad805d94a37e09efb5a
+  C[0..32)     = 70e8094e1a504876cc7c0fadd2663b2d0b8055d493a1d30cb387e63d85c74a69
+  BLAKE3(C)    = 00abe7ef70327d2277df7f40cdc38a99324d05dae78e8c0377f9ba2309950503
 
-```
-nonce       = 000000000000000000000000      stream 0 ‖ seq 0
-aad         = 000000000000000000            stream 0 ‖ dir 00
-ctrl record = len(4) ‖ ChaCha20-Poly1305(k_ctrl_out, nonce, 3a00, aad)      (22 bytes)
-            = 00000012df7cd2d480a1cfbf2fe29bb272d0a1a174c8
+k_in, stream 5, seq 0 (data = 6564336b, chain = 00…00):
+  S₀           = ec54c912048dce1fe2e3c95e404c4e480a76cf604f72008bac10c8e453e36966
+  C[0..32)     = 7d6342dcff0c95c7486558c1663fa9ff88f3ac1b117cf9b3a9ee6eb5f5256993
+  BLAKE3(C)    = fdd01c2c04920ae5157eb8a35f811777631b3de7264bc29a0c09444da081035b
 ```
 
 ## Hop session (hops.md §3.2 and §3.3)

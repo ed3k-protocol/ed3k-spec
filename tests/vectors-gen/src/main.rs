@@ -268,16 +268,100 @@ fn main() {
     }
     let kh = h("ed3k v1 hop", &cat(&[&ss1, &ss2, &e, &f, &pk1]));
     let (ko, ki) = (h("ed3k v1 hop out", &kh), h("ed3k v1 hop in", &kh));
-    let (kco, kci) = (h("ed3k v1 hop ctrl out", &kh), h("ed3k v1 hop ctrl in", &kh));
-    println!("ss1 {}\nss2 {}\nk {}\nk_out {}\nk_in {}\nk_ctrl_out {}\nk_ctrl_in {}", hx(&ss1), hx(&ss2), hx(&kh), hx(&ko), hx(&ki), hx(&kco), hx(&kci));
-    for (key, sn) in [(&ko, 0u64), (&ki, 0), (&ko, 5)] { let n = cat(&[&[0u8; 4], &sn.to_be_bytes()]); println!("keystream stream {sn}: {}", hx(&chacha(key, &n, &[0u8; 16]))); }
-    // last-hop control record (hops.md §2.3): HopGate{} frame (tag 58 = 0x3a, len 0 = 0x00) on stream 0, seq 0, dir 0x00
-    let gate_frame = [58u8, 0u8];
-    let ctrl_nonce = [0u8; 12]; // stream 0 (8 B) ‖ seq 0 (4 B)
-    let ctrl_aad = [0u8; 9];    // stream 0 (8 B) ‖ dir 0x00 (1 B)
-    let ctrl_ct = aead_aad(&kco, &ctrl_nonce, &ctrl_aad, &gate_frame);
-    let ctrl_rec = cat(&[&(ctrl_ct.len() as u32).to_be_bytes(), &ctrl_ct]);
-    wrap("ctrl record (HopGate req, stream 0, seq 0)", &ctrl_rec);
+    println!("ss1 {}\nss2 {}\nk {}\nk_out {}\nk_in {}", hx(&ss1), hx(&ss2), hx(&kh), hx(&ko), hx(&ki));
+    let cell_keys = |k_dir: &[u8; 32]| -> ([u8; 32], [u8; 32], [u8; 32]) {
+        let mut out = [0u8; 96];
+        blake3::Hasher::new_derive_key("ed3k v1 hop cell").update(k_dir).finalize_xof().fill(&mut out);
+        (out[..32].try_into().unwrap(), out[32..64].try_into().unwrap(), out[64..].try_into().unwrap())
+    };
+    let feistel_fwd = |kf: &[u8; 32], u: [u8; 32]| -> [u8; 32] {
+        let (mut a, mut b): ([u8; 16], [u8; 16]) = (u[..16].try_into().unwrap(), u[16..].try_into().unwrap());
+        let round = |r: u8, x: &[u8; 16]| -> [u8; 16] {
+            let mut h = blake3::Hasher::new_keyed(kf);
+            h.update(&[r]); h.update(x);
+            h.finalize().as_bytes()[..16].try_into().unwrap()
+        };
+        for (i, byte) in round(0, &b).iter().enumerate() { a[i] ^= byte; }
+        for (i, byte) in round(1, &a).iter().enumerate() { b[i] ^= byte; }
+        for (i, byte) in round(2, &b).iter().enumerate() { a[i] ^= byte; }
+        for (i, byte) in round(3, &a).iter().enumerate() { b[i] ^= byte; }
+        let mut s = [0u8; 32]; s[..16].copy_from_slice(&a); s[16..].copy_from_slice(&b); s
+    };
+    let feistel_inv = |kf: &[u8; 32], s: [u8; 32]| -> [u8; 32] {
+        let (mut a, mut b): ([u8; 16], [u8; 16]) = (s[..16].try_into().unwrap(), s[16..].try_into().unwrap());
+        let round = |r: u8, x: &[u8; 16]| -> [u8; 16] {
+            let mut h = blake3::Hasher::new_keyed(kf);
+            h.update(&[r]); h.update(x);
+            h.finalize().as_bytes()[..16].try_into().unwrap()
+        };
+        for (i, byte) in round(3, &a).iter().enumerate() { b[i] ^= byte; }
+        for (i, byte) in round(2, &b).iter().enumerate() { a[i] ^= byte; }
+        for (i, byte) in round(1, &a).iter().enumerate() { b[i] ^= byte; }
+        for (i, byte) in round(0, &b).iter().enumerate() { a[i] ^= byte; }
+        let mut u = [0u8; 32]; u[..16].copy_from_slice(&a); u[16..].copy_from_slice(&b); u
+    };
+    let cell_enc = |k_dir: &[u8; 32], stream: u64, seq: u64, chain: &[u8; 32], plain: &[u8; 1024]| -> ([u8; 1024], [u8; 32]) {
+        let (kh, kf, ks) = cell_keys(k_dir);
+        let t = cat(&[&stream.to_be_bytes(), &seq.to_be_bytes(), chain]);
+        let mut h0 = blake3::Hasher::new_keyed(&kh); h0.update(&[0u8]); h0.update(&t); h0.update(&plain[32..]);
+        let mut u = [0u8; 32]; let d0 = h0.finalize();
+        for i in 0..32 { u[i] = plain[i] ^ d0.as_bytes()[i]; }
+        let s = feistel_fwd(&kf, u);
+        let mut mask = [0u8; 992];
+        let mut xof = blake3::Hasher::new_keyed(&ks); xof.update(&s); xof.update(&u); xof.finalize_xof().fill(&mut mask);
+        let mut c = [0u8; 1024];
+        for i in 0..992 { c[32 + i] = plain[32 + i] ^ mask[i]; }
+        let mut h1 = blake3::Hasher::new_keyed(&kh); h1.update(&[1u8]); h1.update(&t); h1.update(&c[32..]);
+        let d1 = h1.finalize();
+        for i in 0..32 { c[i] = s[i] ^ d1.as_bytes()[i]; }
+        (c, s)
+    };
+    let cell_dec = |k_dir: &[u8; 32], stream: u64, seq: u64, chain: &[u8; 32], ct: &[u8; 1024]| -> ([u8; 1024], [u8; 32]) {
+        let (kh, kf, ks) = cell_keys(k_dir);
+        let t = cat(&[&stream.to_be_bytes(), &seq.to_be_bytes(), chain]);
+        let mut h1 = blake3::Hasher::new_keyed(&kh); h1.update(&[1u8]); h1.update(&t); h1.update(&ct[32..]);
+        let mut s = [0u8; 32]; let d1 = h1.finalize();
+        for i in 0..32 { s[i] = ct[i] ^ d1.as_bytes()[i]; }
+        let u = feistel_inv(&kf, s);
+        let mut mask = [0u8; 992];
+        let mut xof = blake3::Hasher::new_keyed(&ks); xof.update(&s); xof.update(&u); xof.finalize_xof().fill(&mut mask);
+        let mut p = [0u8; 1024];
+        for i in 0..992 { p[32 + i] = ct[32 + i] ^ mask[i]; }
+        let mut h0 = blake3::Hasher::new_keyed(&kh); h0.update(&[0u8]); h0.update(&t); h0.update(&p[32..]);
+        let d0 = h0.finalize();
+        for i in 0..32 { p[i] = u[i] ^ d0.as_bytes()[i]; }
+        (p, s)
+    };
+    let pack_cell = |data: &[u8]| -> [u8; 1024] {
+        let mut p = [0u8; 1024];
+        p[16..18].copy_from_slice(&(data.len() as u16).to_be_bytes());
+        p[18..18 + data.len()].copy_from_slice(data);
+        p
+    };
+    let (koh, kof, kos) = cell_keys(&ko);
+    let (kih, kif, kis) = cell_keys(&ki);
+    println!("k_out cell keys:\n  k_h {}\n  k_f {}\n  k_s {}", hx(&koh), hx(&kof), hx(&kos));
+    println!("k_in  cell keys:\n  k_h {}\n  k_f {}\n  k_s {}", hx(&kih), hx(&kif), hx(&kis));
+    // Stream 0, cell 0: HopGate{} frame (3a 00), then cell 1: "hi" (68 69), under k_out
+    let p0 = pack_cell(&[0x3a, 0x00]);
+    let (c0, s0) = cell_enc(&ko, 0, 0, &[0u8; 32], &p0);
+    let (p0_dec, s0_dec) = cell_dec(&ko, 0, 0, &[0u8; 32], &c0);
+    assert_eq!(p0_dec, p0); assert_eq!(s0_dec, s0);
+    println!("cell out stream 0 seq 0: S {} C[0..32] {} C[32..64] {} C[992..1024] {} blake3 {}",
+        hx(&s0), hx(&c0[..32]), hx(&c0[32..64]), hx(&c0[992..]), hx(blake3::hash(&c0).as_bytes()));
+    let p1 = pack_cell(b"hi");
+    let (c1, s1) = cell_enc(&ko, 0, 1, &s0, &p1);
+    let (p1_dec, s1_dec) = cell_dec(&ko, 0, 1, &s0, &c1);
+    assert_eq!(p1_dec, p1); assert_eq!(s1_dec, s1);
+    println!("cell out stream 0 seq 1: S {} C[0..32] {} blake3 {}",
+        hx(&s1), hx(&c1[..32]), hx(blake3::hash(&c1).as_bytes()));
+    // Stream 5, cell 0: "ed3k" under k_in
+    let pin = pack_cell(b"ed3k");
+    let (cin, sin) = cell_enc(&ki, 5, 0, &[0u8; 32], &pin);
+    let (pin_dec, sin_dec) = cell_dec(&ki, 5, 0, &[0u8; 32], &cin);
+    assert_eq!(pin_dec, pin); assert_eq!(sin_dec, sin);
+    println!("cell in  stream 5 seq 0: S {} C[0..32] {} blake3 {}",
+        hx(&sin), hx(&cin[..32]), hx(blake3::hash(&cin).as_bytes()));
 
     println!("\n== live");
     let stream = h("ed3k v1 live", &cat(&[&pk1, b"sid1"]))[..16].to_vec(); assert_eq!(hx(&stream), "d6c1deaa5cf816f5f5430d7dd6c0e59a");

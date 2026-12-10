@@ -1,6 +1,6 @@
 # Extension: anonymous paths (`hops`)
 
-**Status:** draft 0.2 (2026-12-09: 0-hop holds per virtual path, §2.6; `symmetric` leaves as middle hops, §2.5; friends as entry hops, §2.1; own traffic hidden from hop answers, §5. 2026-11-09: leaves as hops, §2.5; path built in one message, §2.2; deniable 0 hops, §2.6; 0.1 2026-10-12). Not implemented. Optional in wire version 1. **The key agreement and ciphers of §2.3 and §3.2 are a first design and need review by professionals before anyone relies on them.**
+**Status:** draft 0.3 (2026-12-10: 1,024 B chained wide-block authenticated cells replacing stream XOR + `k_ctrl`, §2.3–§2.4; 0.2 2026-12-09: 0-hop holds per virtual path, §2.6; `symmetric` leaves as middle hops, §2.5; friends as entry hops, §2.1; own traffic hidden from hop answers, §5; 2026-11-09: leaves as hops, §2.5; path built in one message, §2.2; deniable 0 hops, §2.6; 0.1 2026-10-12). Optional in wire version 1. **The key agreement and ciphers of §2.3 and §3.2 need review by professionals before anyone relies on them.**
 **Extends:** [`Protocol.md`](../Protocol.md) §2, §5.1, §9.4, §9.5, §10.1, §10.3 and §10.7. § = this document unless a document is named.
 **Capability:** bit 14, `ANON`; bit 15, `HOP`. Message types 26, 27, 29 to 34 and 39 (28 unused). Record kinds 11 and 12. One field in `Record`, one in `Store`, one in `KadRequest`, one in `Relay`, four in `KadAnswer`.
 **Required of every `ROUTER`:** storing and returning the record kinds `ANON` and `GATE`, and accepting `signer` in a `Store` (§4). The rest is optional.
@@ -234,10 +234,9 @@ ss1          = X25519(x, converted node key of the hop)         the hop computes
 kr ‖ ka ‖ kb = H("ed3k v1 hop build", ss1 ‖ e ‖ node key of the hop)          96 bytes
 ss2          = X25519(x, f)                                     the hop computes X25519(y, e)
 k            = H("ed3k v1 hop", ss1 ‖ ss2 ‖ e ‖ f ‖ node key of the hop)      32 bytes
-k_out        = H("ed3k v1 hop out", k)                          for bytes that move away from the owner
-k_in         = H("ed3k v1 hop in", k)                           for bytes that move towards the owner
-k_ctrl_out   = H("ed3k v1 hop ctrl out", k)                     last-hop AEAD control frames, owner → last hop
-k_ctrl_in    = H("ed3k v1 hop ctrl in", k)                      last-hop AEAD control frames, last hop → owner
+k_out        = H("ed3k v1 hop out", k)                          for cells that move away from the owner
+k_in         = H("ed3k v1 hop in", k)                           for cells that move towards the owner
+k_h ‖ k_f ‖ k_s = H("ed3k v1 hop cell", k_dir)                  96 bytes per direction (k_dir = k_out or k_in)
 ```
 
 **A slot**, 256 B (at index `s` ∈ `{0, 1, 2}`):
@@ -286,46 +285,66 @@ unused slots per §2.2 step 5.
 - Owner MUST NOT use one `e` for two hops. `kr`, `ka` each seal one message, `kb` runs over one
   build. Hop deletes `kr ‖ ka ‖ kb` after answering, `y` and `k` when path ends.
 
-**Layers.** Every path stream (§2.4) is encrypted once per hop, in each direction:
+**Cells.** Every path stream (§2.4) carries fixed **1,024-byte cells**, encrypted once per hop in
+each direction with a chained wide-block tweakable strong PRP (HCTR2-style over keyed BLAKE3),
+starting at the first byte after `HopCreated` on control stream 0, after `HopStream` in the
+opener's direction on any other stream, and after the link's status frame (§2.4) in the other. At
+last hop that covers every control frame (`HopGate`, `HopConnect`, `HopOk`, `HopLookup`,
+`HopLookupAnswer`, `Error`) and all bulk stream bytes alike, with constant 18 B overhead per cell
+regardless of path length (no hop learns its place from cell size).
+
+Plaintext cell at the endpoints (owner and last hop), 1,024 B:
 
 ```
-ChaCha20(key = k_out or k_in of the hop, nonce = 0x00000000 ‖ stream number(8, big-endian), counter from 0)      RFC 8439
+plain = tag(16) ‖ len(2, big-endian) ‖ data(len) ‖ zero(1,006 − len)
 ```
 
-Key stream runs over the whole stream in that direction. On control stream, stream number is 0,
-and every hop's layer starts, counter at 0, at the first byte after `HopCreated` on each link; on
-any other stream a layer starts at the first byte after `HopStream` in the opener's direction,
-and at the first byte after the link's status frame (§2.4) in the other. At last hop that is the
-first byte of the status frame of `HopConnect`, or of the `HopLookupAnswer`.
+where `tag` is 16 zero bytes (`0x00¹⁶`), `1 ≤ len ≤ 1,006`, and all `1,006 − len` trailing padding
+bytes are zero.
 
-- Away from owner: owner applies the last hop's layer first and the first hop's last; each hop
-  removes its own.
-- Towards owner: each hop adds its own; owner removes all.
-- **There is no tag on a stream layer.** The next hop can't notice a hop changing bytes; it's
-  noticed at the end: a session checks every record (§3.3), build records/answers are sealed per
-  slot above, and every control frame exchanged with the last hop is AEAD-authenticated below.
-- **Last-hop control frames.** Inside the path's stream layers, every control frame between owner
-  and last hop — `HopGate` requests/answers and `Error`s on control stream 0 after `HopCreated`;
-  the opening `HopConnect` or `HopLookup` frame on an owner-opened stream; and the last hop's reply
-  frame (`HopOk` or `Error` on `HopConnect`, `HopLookupAnswer` or `Error` on `HopLookup`) — is
-  wrapped in an authenticated control record:
+Each hop keeps per stream and direction a 64-bit cell counter `seq` (from 0) and a 32-byte chaining
+state `chain` (from `0x00³²`). Split a 1,024-byte cell into `L(32) ‖ R(992)` and form the 48-byte
+tweak `T = stream number(8, big-endian) ‖ seq(8, big-endian) ‖ chain(32)`. Define the 256-bit inner
+4-round Luby–Rackoff Feistel PRP `P(k_f, a ‖ b)` on `a(16) ‖ b(16)` using
+`F(r, x) = BLAKE3_keyed(k_f, r(1) ‖ x(16))[0..16)`:
 
 ```
-ctrl record = len(4, big-endian) ‖ ChaCha20-Poly1305(k_ctrl, nonce, frame_bytes, aad)
-nonce       = stream_number(8, big-endian) ‖ seq(4, big-endian)
-aad         = stream_number(8, big-endian) ‖ dir(1)
+P(a, b):     a ⊕= F(0, b); b ⊕= F(1, a); a ⊕= F(2, b); b ⊕= F(3, a)
+P⁻¹(a, b):   b ⊕= F(3, a); a ⊕= F(2, b); b ⊕= F(1, a); a ⊕= F(0, b)
 ```
 
-  `k_ctrl` = last hop's `k_ctrl_out` (`dir = 0x00`) from owner to last hop, `k_ctrl_in` (`dir =
-  0x01`) from last hop to owner. `seq` counts from 0 per stream and direction (`0` for
-  `HopConnect`/`HopLookup` and its single reply frame; `0, 1, …` on control stream 0). `len` =
-  ciphertext length including the 16-byte tag, `16 ≤ len ≤ 1,048,608` (one `Protocol.md` §5.1 frame
-  plus tag). On a `HopConnect` stream, raw session bytes follow immediately after the `HopConnect`
-  and `HopOk` control records without control-record wrapping (§3.2–§3.3 authenticate them end to
-  end). An invalid `len`, a failing tag, or an unparseable frame inside the record MUST close the
-  entire path at once.
-- A stream MUST be closed before 256 GiB have passed in one direction, the cipher's limit for one
-  nonce.
+One hop's wide-block cell transform `E` (encrypt) and `E⁻¹` (decrypt) under `k_h ‖ k_f ‖ k_s`:
+
+```
+E(L ‖ R):    U   = L ⊕ BLAKE3_keyed(k_h, 0x00 ‖ T ‖ R)               32 B
+             S   = P(k_f, U)                                         32 B
+             C_R = R ⊕ BLAKE3_keyed_XOF(k_s, S ‖ U)[0..992)          992 B
+             C_L = S ⊕ BLAKE3_keyed(k_h, 0x01 ‖ T ‖ C_R)             32 B
+             output C_L ‖ C_R;  chain ← S;  seq ← seq + 1
+
+E⁻¹(C_L ‖ C_R):
+             S   = C_L ⊕ BLAKE3_keyed(k_h, 0x01 ‖ T ‖ C_R)           32 B
+             U   = P⁻¹(k_f, S)                                       32 B
+             R   = C_R ⊕ BLAKE3_keyed_XOF(k_s, S ‖ U)[0..992)        992 B
+             L   = U ⊕ BLAKE3_keyed(k_h, 0x00 ‖ T ‖ R)               32 B
+             output L ‖ R;  chain ← S;  seq ← seq + 1
+```
+
+- **Away from owner (`k_out`):** owner packs plaintext cell(s) and applies `E` of the last hop
+  first through the first hop last; each hop buffers until 1,024 B arrive and applies `E⁻¹`. Last
+  hop checks `tag == 0x00¹⁶`, `1 ≤ len ≤ 1,006`, and all `1,006 − len` padding bytes are `0`
+  (constant-time), then delivers `data(len)`.
+- **Towards owner (`k_in`):** last hop packs plaintext cell(s) and applies `E`; each earlier hop
+  buffers 1,024 B and applies `E`; owner applies `E⁻¹` from first hop to last hop, checks `tag`,
+  `len`, and zero padding, and delivers `data(len)`.
+- **Authentication and tagging resistance.** By encode-then-encipher over a tweakable strong PRP,
+  flipping any bit in a cell randomizes the entire 1,024 B cell after the next honest hop and
+  permanently diverges that hop's `chain ← S` for every subsequent cell on the stream (blocking
+  both silent tagging and multi-cell tagging across control and bulk payloads alike). A cell
+  failing `tag`, `len`, or zero-padding verification, a stream half-closed with a partial cell
+  (`0 < pending < 1,024 B`) at an endpoint, or an unparseable control/status frame MUST close the
+  entire path at once (an intermediate hop half-closed mid-cell resets that stream).
+- A stream MUST be closed before 2²⁸ cells (256 GiB) have passed in one direction.
 
 ### 2.4 Streams
 
@@ -340,13 +359,13 @@ message HopStream {           // type 32. First frame of an exchange between two
 message HopOk {}              // type 39. Status frame: accepted, raw bytes follow
 ```
 
-- After `HopStream` exchange carries unframed bytes, in layers, until closed. Like `Block`,
+- After `HopStream` exchange carries 1,024-byte cells (§2.3) until closed. Like `Block`,
   `HopConnect` and `HopJoin` (§3.1), it's a message followed by raw bytes (`Protocol.md` §5.1).
 - **Status frame.** First in the other direction of an exchange starting with `HopStream`:
-  one frame, before any raw byte, `HopOk` or an `Error`. Neighbour that received the
+  one frame, before any cell byte, `HopOk` or an `Error`. Neighbour that received the
   `HopStream` sends it, without a layer, as soon as it accepted or refused for itself; it doesn't
   wait for the next link. The opening neighbour reads it and doesn't pass it on. After `HopOk`
-  come stream bytes, in layers. An opener with no status frame 10 s *(initial)* after
+  come 1,024-byte cells (§2.3). An opener with no status frame 10 s *(initial)* after
   `HopStream` or `HopJoin`, or 30 s *(initial)* after `HopConnect` (§3.1), resets exchange.
 - A hop receiving `HopStream` opens an exchange on the path's other side with that link's `path`
   value and same `number`, and copies both ways. Half-close and reset are passed on. A hop
@@ -365,9 +384,8 @@ message HopOk {}              // type 39. Status frame: accepted, raw bytes foll
   transport no longer count. Exchange flow control carries this back to sender. Nothing is
   acknowledged twice, nothing dropped.
 - A path carries ≤ 64 *(initial)* streams at a time.
-- What last hop does with a stream is told by its first frame (in a control record, §2.3): `HopConnect` (§3.1) or
-  `HopLookup` (§4.1). Another type → `Error{UNSUPPORTED}`, in a control record inside the layers, and that stream is
-  closed; a bad control-record tag or unparseable frame closes path (§2.3).
+- What last hop does with a stream is told by its first frame (carried in the stream's authenticated cells, §2.3): `HopConnect` (§3.1) or
+  `HopLookup` (§4.1). Another type → `Error{UNSUPPORTED}` (or path close) and stream closed; an invalid cell or unparseable frame closes path (§2.3).
 
 ### 2.5 Leaf hops
 
@@ -553,7 +571,7 @@ are, like `HopStream`, followed by raw bytes.
 | After | Sent by | `HopOk` when | `Error` |
 |---|---|---|---|
 | `HopStream` | neighbour that received it, on that link, without a layer | it accepted stream for itself | §2.4 |
-| `HopConnect` | last hop, on stream towards owner. The frame is in a control record inside the path's layers (§2.3) | `node` answered its `HopJoin` with `HopOk` | `NOT_FOUND` when `node` can't be reached within 10 s *(initial)*, 20 s *(initial)* when it punches; `MALFORMED` for a `node` §2.2 refuses; `DENIED` for a `node` in its own site (§2.1); `BUSY` without `retry_after` above a dial limit (§5); else the `Error` `node` gave, unchanged |
+| `HopConnect` | last hop, on stream towards owner, in authenticated 1,024 B cells (§2.3) | `node` answered its `HopJoin` with `HopOk` | `NOT_FOUND` when `node` can't be reached within 10 s *(initial)*, 20 s *(initial)* when it punches; `MALFORMED` for a `node` §2.2 refuses; `DENIED` for a `node` in its own site (§2.1); `BUSY` without `retry_after` above a dial limit (§5); else the `Error` `node` gave, unchanged |
 | `HopJoin` | node that received it, without a layer | with a gate value: its path neighbour answered the `HopStream` with `HopOk`. Without one: at once. At 0 hops held as §2.6 says | `NOT_FOUND` for an unknown gate value; `BUSY` with `retry_after` above 0 above the limit; a failed stream on path is a reset |
 
 Last hop reads the status frame of the `HopJoin` it sent and doesn't copy it: owner gets the one of
@@ -965,7 +983,7 @@ was run. Broader comparison: [`docs/neoloader-comparison.md`](../docs/neoloader-
 |---|---|---|
 | **A binding over Tor or I2P** | large crowd, years of study | a dependency; streams only for Tor, which asks not to be used for bulk transfer; a separate network |
 | **One exchange for all streams of a path**, with a multiplexer | fewer exchanges per link | one lost packet holds every stream; flow control must be rewritten |
-| **A tag on every layer** | a changed byte is noticed at the next hop | 16 bytes per record and hop, and records instead of a running stream |
+| **A tag on every layer** (per-hop AEAD) | a changed byte is noticed at the next hop | 16–24 bytes per cell and hop (leaks hop count or wastes bandwidth); chained wide-block cells (§2.3) pay 18 B total per 1,024 B cell regardless of hop count |
 | **Lookups walked by owner**, one session per node | last hop reads less | 8 to 12 sessions through path per lookup |
 | **Gates in every source record**, with no `GATE` record | one lookup less | every source record re-stored when a gate changes |
 | **Signed entries in `anon`** | a false entry is seen without a session | ~100 bytes per source instead of 16 |
@@ -977,12 +995,12 @@ was run. Broader comparison: [`docs/neoloader-comparison.md`](../docs/neoloader-
 
 ## 8. Open points
 
-- **Review of the cryptography** (§2.3, §3.2, §3.3). Key agreement follows the pattern Tor uses
-  for its hops, the session a signed key exchange, but the text here is new.
-- Stream layers themselves have no per-hop tag (build slots, last-hop control frames `HopGate` /
-  `HopConnect` / `HopLookup` / `HopLookupAnswer`, and end-to-end sessions are all AEAD-authenticated,
-  §2.3 and §3.3). Whether per-hop tagged or wide-block stream layers are needed against active
-  end-to-end tagging attacks stays open for the cryptographic review.
+- **Review of the cryptography** (§2.3, §3.2, §3.3). Key agreement follows Tor's pattern, stream
+  cells follow the HCTR2 / Counter Galois Onion chained wide-block pattern over keyed BLAKE3, and
+  the session uses a signed key exchange; all need formal review.
+- Colluding first and last hops can still perform destructive timing/teardown correlation (a limit
+  of every low-latency onion design, §6); chained wide-block cells (§2.3) close silent tagging,
+  control-plane oracles, and multi-cell tagging across both control and bulk payloads.
 - **The build record is not forward secret** (§2.3): sealed under the hop's node key alone. Forward
   secrecy for it needs the hop's fresh key first, i.e. one hop at a time, which a hop can count.
   To revisit with the review.

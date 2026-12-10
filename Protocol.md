@@ -3285,6 +3285,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Diversity, closest set | as the lookup ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.3) |
 | Diversity, per host / site / block: whole routing table | 1 / 10 / 20 |
 | Diversity: host group whose contact was removed is not admitted under another node ID for; removed host groups remembered for | 1 h; 1 h |
+| Diversity: per-family `key-puzzle` anomaly trigger (min contacts; dense site / block; site / block share; churn hosts; store pressure; unaffected-block adoption; cooldown; release site / block / churn / store) | 20; 5 / 10; 40% / 50%; 64; 85%; 50%; 1 h; 25% / 30% / 32 / 70% ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §7.1) |
 | Diversity: `SOURCE` records per file and `LIVE` and `SUB` records per target, `ANON` records per target, `KEYWORD` and `NOTE` publishers counted per entry, per host / site | 8 / 32, 4 / 8, 1 / 1 |
 | Diversity, over all targets, per host / site: `HEAD` and `HIDDEN` records held, `GATE` records held, `NAME` records held, `MAIL` records held, `PROXY` records held | 1,024 / 4,096, 64 / 256, 1,024 / 4,096, 4,096 / 16,384, 64 / 256 |
 | Diversity: failed or pending dials per file and hour (source endpoints of both families, relays and gates), per host / site / block; per host and hour over all files | 2 / 4 / 8; 8 |
