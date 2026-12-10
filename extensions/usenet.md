@@ -155,12 +155,13 @@ Member held as byte ranges (`Protocol.md` §14.4); decoded article = range at th
 `=ypart` line says.
 
 **Article is checked, not verified.** yEnc CRC-32 per part finds damage, proves nothing. Article passes
-only if: `=yend` carries `size` and the required CRC (`pcrc32` on a multi-part article, `crc32` on a
-single-part article) matching the decoded bytes; its decoded length equals `=yend size`; for a
-single-part article, `=yend size` equals `=ybegin size`; for a multi-part article (`=ybegin` with
-`part=` or `total=`), a `=ypart` line (glued, §2, or own) is present with decimal `begin`, `end`
-satisfying `1 ≤ begin ≤ end ≤ =ybegin size` and decoded length equal to `end − begin + 1`. Anything
-else fails like a failed CRC-32. Passing decoded
+only if: `=yend` carries `size` and its decoded length equals it; the CRC that covers the article
+(`pcrc32` on a multi-part article; `crc32`, else `pcrc32`, on a single-part one), when present, is
+hex and matches the decoded bytes (some posters send none: absence is not failure); for a multi-part
+article (`=ybegin` with `part=` > 1 or `total=` > 1), a `=ypart` line (glued, §2, or own) is present
+with decimal `begin`, `end` satisfying `1 ≤ begin ≤ end ≤ =ybegin size` and decoded length equal to
+`end − begin + 1`. `=ybegin` fields before `name=` win; `size=` after `name=` is read when none comes
+before. Malformed `part=`/`total=` count as absent. Anything else fails like a failed CRC-32. Passing decoded
 article is *checked*: client MUST NOT show its bytes in a `have` bitmap or send them to an ed3k
 node until they pass under the member's root ([`alias.md`](alias.md) §5 rule 5).
 

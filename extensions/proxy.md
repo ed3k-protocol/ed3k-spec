@@ -96,7 +96,7 @@ Terms: **piece** = 4 MiB aligned file range, **block** = 256 KiB ([`Protocol.md`
   *(initial)* → proxy ends it like a late payment. Only time counts in which paid, fetched bytes
   wait for the buyer: not waiting for hoster, payment or hold, nor the proxy's own upload limit. I.e. any time
   queued bytes don't go out and no upload grant is awaited; a slow line counts as a slow reader. Proxy may refuse such files above a max size of
-  its choice (initial 1 GiB) → `REFUSED{TOO_LARGE}`; at most 1 *(initial)* such link reserved
+  its choice (initial 8 GiB) → `REFUSED{TOO_LARGE}`; at most 1 *(initial)* such link reserved
   at a time (§3, queued entries included), further → `REFUSED{BUSY}` unless it displaces a queued
   one (§3). Only while fetched from
   the hoster: a whole blob from the store is sent with `resumable` = true, an ordinary proxy
@@ -228,9 +228,10 @@ message PieceCommit {
   Checks per hoster per minute *(initial)* across all buyers; beyond → `REFUSED{LIMIT}`. Link
   checks of [`hoster.md`](hoster.md) §3 (those of [`http-source.md`](http-source.md) §5) apply to
   `ProxyAsk.link` before Check; furthermore, `ProxyAsk.link` MUST carry no userinfo and MUST use
-  the resolver's expected scheme and default port for that hoster (e.g. `https` with default port
-  443), preventing scheme/port-colliding URLs from evicting the `(link_id, size)` cache or
-  downgrading hoster credentials over cleartext HTTP. Any URL failing these checks →
+  `http` or `https` with that scheme's default port (80, 443), preventing port-colliding URLs from
+  evicting the `(link_id, size)` cache. Many hosters still hand out `http` links; the resolver
+  fetches through the hoster's own login flow, so the link's scheme carries no account
+  credentials. Any URL failing these checks →
   `REFUSED{FILTERED}` (or `Error{MALFORMED}` for invalid syntax); host not resolving →
   `REFUSED{NO_RESOLVER}`. A resolver used for proxying MUST enforce `http-source.md` §5 connect-IP
   and redirect checks on every request it makes (a resolver unable to do so MUST NOT be used for
@@ -649,8 +650,8 @@ download or shared folders:
   ones fetched.
 - **Seeding.** A whole blob whose root the proxy computed from its own fetch MAY be shared as an
   ordinary ed3k source under that root: `SOURCE` record, normal upload queue and rules,
-  bytes decrypted on read. User setting, **initial off** (avoids unsolicited seeding liability;
-  §10.3). The link stays held back unless a buyer set `ProxyAsk.share` (§6.3); the root is
+  bytes decrypted on read. User setting, **initial on** (a whole blob is then an ordinary shared
+  file, same liability as any share; §10.3). The link stays held back unless a buyer set `ProxyAsk.share` (§6.3); the root is
   published. Partial or rootless blobs go only to proxy buyers of that link (§6.3 "Rootless pieces").
 - `CHANGED` (§8) drops the blob, seeded or not.
 - **Client view.** A client MAY show the store in a view of its own (e.g. a node of its
@@ -731,7 +732,7 @@ An extension or name filter doesn't protect the proxy's machine: the proxy never
   ([`hoster.md`](hoster.md) §4), so a link may hold the buyer's session, referral or account
   token, tying the proxy's account to the buyer at the hoster. Buyer SHOULD NOT send a link
   carrying its own login or session data; client SHOULD warn when it sees one. Proxy rejects any
-  link containing userinfo, a non-expected scheme, or a non-default port (§4), and fetches the
+  link containing userinfo, a scheme other than `http`/`https`, or a non-default port (§4), and fetches the
   validated link as sent; `canonical` serves only the link id (it has no scheme or port, so it
   can't be fetched).
 - Kad learns which nodes proxy which hosts, at what floor, at which address; with seeding
