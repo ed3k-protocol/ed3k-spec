@@ -2215,8 +2215,9 @@ whichever key signed it. A record replaces the held one only when newer: `HEAD`,
 signed kind the later `expires` is newer. Valid record not newer than the held one → `OLDER`,
 nothing changes — **with one exception**: if a direct `Store` (no `Store.signer`) presents a valid
 record matching a held record previously stored via `Store.signer` (same publisher and equal
-`expires` or bytes), the storing node credits the direct connection's site to `sites`, updates the
-kept record's site to that direct connection's site (subject to per-site limits), and answers
+`expires` or bytes; equal bytes for kinds with their own order), the storing node credits the
+direct connection's site to `sites`, updates the kept record's site to that direct connection's
+site (subject to per-site limits; where §10.8 places records, by its rule 1), and answers
 `STORED`, so a third party racing ahead with `Store.signer` cannot suppress a publisher's site
 count. Also holds for a record a third party re-stores with `signer`: an older copy never replaces
 a newer one. `Error{MALFORMED}` is for a request that doesn't parse or breaks a
@@ -2278,9 +2279,8 @@ nodes. Version 1 bounds that:
   2,000 *(initial)* from one publisher site
   ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §1). Record for a further file of
   that key or site → `REJECTED`. A file counts for a key and a site while a kept record of it
-  has that publisher and site, and for at least `kind lifetime / 2` (12 h *(initial)* for 24 h
-  kinds) from its store time even if it expires earlier (so short-`expires` records cannot recycle
-  quota). Record keeping its file under the same publisher and site, or
+  has that publisher and site, and for at least `kind lifetime / 2` from its store time even if
+  it expires earlier (so short-`expires` records cannot recycle quota). Record keeping its file under the same publisher and site, or
   same site by rule 2, adds no file to that site; rule 2 adds one to the new publisher key; rule
   1 from another site adds one to that site. So a renewal by rule 1 from a site at its limit,
   holding no record of that file, is `REJECTED`; the kept record stays as it was, with its site,
@@ -2745,8 +2745,12 @@ created. `HashRequest` → `Error{MALFORMED}` when `count` is 0, `first + count`
   together; `Error{BUSY}` beyond. A new stream doesn't renew the count. Uploader MUST also enforce
   per-host (64,000 *(initial)* values/min per IPv4 /32 or IPv6 /64), per-site (256,000 *(initial)*
   values/min per /24 or /48), and a local global cap on hash values served across all node IDs and
-  files (`Error{BUSY}` beyond; private addresses in named networks exempt as in §4.6). Values not
+  files (`Error{BUSY}` beyond; private addresses in named networks exempt as in §4.6). The global
+  cap SHOULD admit at least 32,000 *(initial)* values per minute, one full request. Values not
   held (as a partial source may not) → `Error{NOT_FOUND}`. Neither closes the stream.
+- `BUSY` for a limit above SHOULD carry `retry_after`: when the request would fit. A downloader
+  SHOULD NOT repeat a refused request unchanged: it asks that source again with a lower `count`
+  (e.g. half), the rest of the values from other sources.
 - A `HashAnswer` whose `cvs` or `proof` length differs from what the request calls for, or not
   leading to the root: discarded; downloader closes the stream, doesn't use the node as a
   source of that file for 4 h *(initial)*. Not a bad block; counts towards no ban.
@@ -3301,7 +3305,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Keyword: minimum length (protocol / suggested default), keywords published per file | 2 bytes / 3 bytes, 40 |
 | Signed record: maximum size, clock tolerance | 1 KiB, 1 h |
 | Block, piece **(wire)** | 256 KiB, 4 MiB |
-| Hash exchange: block values per request max, per node ID and file within 24 h max, per host / per site per minute; answer awaited | 32,000, 2 × the blocks of the file, 64,000 / 256,000; 30 s |
+| Hash exchange: block values per request max, per node ID and file within 24 h max, per host / per site per minute, global cap per minute min; answer awaited | 32,000, 2 × the blocks of the file, 64,000 / 256,000, 32,000; 30 s |
 | Outstanding block ranges; hung-disk read timeout (§12.2) | 16; 45 s |
 | Block compression: least saving, blocks skipped after miss | 1/8, 15 |
 | Bad block, protocol fault or failed `HashAnswer`: source not used for that file | 4 h |
