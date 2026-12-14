@@ -890,7 +890,7 @@ message RoomText {
   bytes  reply_to = 2;        // 16 B post id; absent = none
   RoomMedia media = 3;        // a file: media or, with RoomInfo.files, another small file   room.md §2.6; absent = none
   bytes  invite = 4;          // 384 B: e(32) ‖ ChaCha20-Poly1305(kw, 0, len(2) ‖ RoomInvite ‖ zeros)   room.md §2.7; absent = none
-  bytes  edits = 5;           // 16 B id of the author's own post this one changes; checked when used   room.md §2.8; absent = none
+  bytes  edits = 5;           // 16 B id of the author's own post this one changes, or a moderator takes back; checked when used   room.md §2.8; absent = none
   bool   retract = 6;         // with `edits`: that post is taken back
 }
 message RoomInvite {          // sealed in RoomText.invite                     room.md §2.7

@@ -1,6 +1,6 @@
 # Extension: rooms (`room`)
 
-**Status:** draft 0.3 (2026-11-18: media, other small files, owner-set history, §2.6, §4.6; 2026-11-29: listed and recommended rooms, §5.1, §5.2; private chat invites, §2.7; 2026-12-01: edits and retractions, §2.8). Optional in wire version 1.
+**Status:** draft 0.3 (2026-11-18: media, other small files, owner-set history, §2.6, §4.6; 2026-11-29: listed and recommended rooms, §5.1, §5.2; private chat invites, §2.7; 2026-12-01: edits and retractions, §2.8; 2026-12-14: a moderator's retractions, §2.8). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.3 and §13, [`chat.md`](chat.md), [`pubsub.md`](pubsub.md) §2 and §5, [`live.md`](live.md) §10. § = this document unless a document is named.
 **Capability:** bit 19, `ROOM`. Message types 42, 43, 66 and 67. `ed3k:room` links. Room list file format (§5.1).
 **Required of every `ROUTER`:** nothing. Rooms use record kind `SUB` of [`pubsub.md`](pubsub.md) §5, which every `ROUTER` already stores.
@@ -190,7 +190,7 @@ message RoomInfo {
 - **`listed`** reads, never fails: 0 in a room with a secret; more than `issued` + 30 days *(initial)* reads
   as that. Owner sets it and, while room stays listed, signs a new room info before half of it passed.
 - **Changes take effect at once.** A key dropped from `mods` signs nothing more that counts, and
-  its admits, bans, lifts and `KeyDrop`s stop counting (§2.2, §2.3, §3.2); one arriving later is
+  its admits, bans, lifts, `KeyDrop`s and retractions of others' posts stop counting (§2.2, §2.3, §3.2, §2.8); one arriving later is
   dropped, as from any non-moderator (§4.4). Owner dropping a moderator re-admits members it
   wants kept and re-bans those it wants out. Member ID added to `banned` is banned as by §2.3,
   with no end.
@@ -313,7 +313,7 @@ message RoomText {
   bytes  reply_to = 2;        // 16 B id of the post this one answers; absent = none
   RoomMedia media = 3;        // a file shown or offered with the post (§2.6); absent = none
   bytes  invite = 4;          // 384 B, an invite to a private chat for one member (§2.7); absent = none
-  bytes  edits = 5;           // 16 B id of the author's own post this one changes (§2.8); absent = none
+  bytes  edits = 5;           // 16 B id of the author's own post this one changes, or a moderator takes back (§2.8); absent = none
   bool   retract = 6;         // with `edits`: that post is taken back, not changed
 }
 ```
@@ -450,6 +450,10 @@ An author MAY change the text of its own post, or take it back, with a further p
   has no valid-length `edits` itself, and `sent` is 0 to `edit_secs` (with `retract`: `retract_secs`) after
   the target's, by the room info held. No room info, or absent → 900 and 3,600, the suggested values. Owner
   MAY set others; at 0 none counts.
+- **A moderator's retraction** counts for any member's post, at any time, also where `retract_secs` is 0: its author
+  is in `mods` of the room info held, target's author is the same or not in `mods`, `sent` ≥ the target's. Rest as above; an
+  edit of another's post never counts. Counts only while that holds: moderator dropped (§2.1) or banned (§2.3) → target shown
+  again. Owner does it with its member key, listed in `mods`; for a moderator's post it drops that moderator first.
 - **Checked when used, never as content**: any other length of `edits`, and `retract` without `edits`, is
   ignored. **Target not held** (not arrived, or left history first): not shown, `media` neither fetched nor
   served (§4.6); judged again once target arrives. Target held but it doesn't count: shown as any post.
@@ -457,9 +461,9 @@ An author MAY change the text of its own post, or take it back, with a further p
   id), marked edited; its `sent`, place, `reply_to` and `media` stay. `reply_to` and `media` of an edit aren't used.
 - **A retraction that counts is final**: target shows as taken back, whatever edits come. Its `media` is
   neither shown, fetched nor served (§4.6).
-- Client signs it with the target's member key, never another: that would link both. Key gone → no edit.
+- Client signs it with the target's member key, never another: that would link both. Key gone → no edit. A moderator signs with its own.
 - A moderator's client SHOULD show posts not shown by this section as a count per author, with invites (§2.7).
-- Once it counted, a reader MAY let it count for good: owner shortening a window needn't bring text back.
+- Once it counted, a reader MAY let it count for good, except a moderator's of another's post: owner shortening a window needn't bring text back.
 - `text` stays required (§2.5), for clients predating this, which show a further post: an edit carries the
   whole new text, ≤ 4,096 B, one post; a retraction a fixed line such as "Message deleted".
 - **Hides, doesn't erase.** Nodes keep and pass on both posts as they arrived, in a room with a secret also ones that can't
@@ -1003,7 +1007,7 @@ Request and answer ([`Protocol.md`](../Protocol.md) §5.2) between friends ([`fr
 | **A member that passes nothing on** | Neighbours have others; mesh keeps 2 to 4 per node. Diversity limits raise the cost of surrounding a member |
 | **Send bad items** | One per attacker node; that node is then refused as neighbour of every room for 24 h (§4.4) |
 | **Fill the room's Kad target** with records of non-member nodes | Wasted dials, limited as for false sources ([`ip-diversity.md`](ip-diversity.md) §2.5) |
-| **A moderator turns against room** | Can admit, ban other members and hand keys to whom it wants, until owner drops it from `mods`; its admits, bans and `KeyDrop`s then stop counting (§2.1, §3.2). Can't ban owner's other moderators. Owner key can change everything |
+| **A moderator turns against room** | Can admit, ban other members, take back their posts and hand keys to whom it wants, until owner drops it from `mods`; its admits, bans, `KeyDrop`s and retractions then stop counting (§2.1, §2.8, §3.2). Can't ban owner's other moderators. Owner key can change everything |
 | **Owner key is taken** | Nothing helps; no successor key (§11) |
 | **Flood media** | Author rate (§4.4) × `media_max`; each uploader's media budget (§4.6) bounds what it sends; clients limit fetches per room and hour (§6) |
 | **A file that attacks the decoder** | Client decodes by bytes, few formats, capped size (§6); showing can be off |
@@ -1015,7 +1019,7 @@ Request and answer ([`Protocol.md`](../Protocol.md) §5.2) between friends ([`fr
 | **Invite spam** (§2.7) | `invites` off by default; one open invite per author, 16 in all; mute; author rate; moderators ban. New member keys cost nothing: a flooded user turns `invites` off |
 | **Flood the history with hidden invite posts** | Moderators see a count per author (§2.7); author rate; moderators ban |
 | **Change an old post** by a back-dated edit (§2.8) | Ends with history; shown as edited; only the author's own posts; both posts held as signed |
-| **Change or take back another's post** | Same author required (§2.8) |
+| **Change or take back another's post** | Same author required, or a moderator to take it back (§2.8) |
 | **Copy or replay an invite** | Author and room are in `kw`; post id known, `sent` ≤ 24 h, a declined room isn't asked about again |
 | **Invite to learn a node's address** | Accepting shows it, as any room does its neighbours; user is told; anonymous key for those who hide |
 | **Two moderators start a generation at once** | Every node takes the same one; if it wraps a key one of them banned, that one starts another (§3.2) |
@@ -1100,7 +1104,6 @@ Protocol doesn't limit room size, except admits of 1,024 keys in a closed room (
   ([`live.md`](live.md) §12).
 - **All listed rooms without a word**: index nodes ([`live.md`](live.md) §11 option 3).
 - **Paid rooms**, a fourth scope kind in [`subscription.md`](subscription.md) §2.
-- A moderator removing one post rather than an author.
 - Closed room larger than 1,024 members.
 - A generation needs a moderator online (§3.2). Whether any member may start one when moderators
   are away long.
