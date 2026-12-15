@@ -27,7 +27,7 @@ node holding them is online**, for anyone with a news account.
 | Kind of post | Members posted | Article list, manifest | Records |
 |---|---|---|---|
 | **Open post** | files as shared, plain bytes, real names | public; manifest = canonical post set ([`usenet.md`](usenet.md) §3) | `ALIAS` `nzb`, `nzb-file`, `MEMBER`, as [`usenet.md`](usenet.md) §6 |
-| **Sealed post** | sealed members of a hidden set, nameless | sealed members of the same set (§3.2) | none: the set's own `HIDDEN` record leads to the list (§3.2) |
+| **Sealed post** | sealed members of a hidden set, nameless | list: sealed member of the same set; manifest: sealed as [`hidden-set.md`](hidden-set.md) §4.1 (§3.2) | none: the set's own `HIDDEN` record leads to the list (§3.2) |
 
 - A **post** = one Usenet post = one article list. A set too large or not flat enough for one post is
   split (§2.3); its manifest names every post (§3.1).
@@ -125,7 +125,8 @@ message Posted {
 ### 3.2 Sealed post
 
 - Members posted are the set's sealed members; article list = an ordinary article list, itself
-  shared as a **sealed member of the same set**, like the manifest.
+  shared as a **sealed member of the same set**. The manifest is no member (it can't list itself):
+  sealed as [`hidden-set.md`](hidden-set.md) §4.1, shared as such.
 - The sealed manifest names it in `posted` (§3.1), `list` and `list_size` those of the sealed
   list. Reader opens the list after download ([`hidden-set.md`](hidden-set.md) §4.2).
 - No canonical post set, no `ALIAS`, no `MEMBER` record: message IDs would lead from Kad to the
@@ -152,7 +153,7 @@ Message-ID = "<" ‖ base32(id[0..20)) ‖ "@" ‖ base32(id[20..25)) ‖ ">"
 | Encoding | as §2.1; `name` = first 16 characters of `r` in base32; repair files none |
 | Try `i` | poster starts with 0. Server answers that the ID exists (`441` with a duplicate reason, or `STAT` finds an article it didn't post) → next try. Four failed → no head articles; post still made |
 | Reader | asks `STAT id(r, 0, 1)`, then tries 1 to 3; first part's `=ybegin total=` gives the count. Every part checked as [`usenet.md`](usenet.md) §4, the whole file verified under `r` before use |
-| Size | manifest ≤ 4 MiB, list ≤ 32 MiB: ≤ 48 head articles per post |
+| Size | manifest ≤ 4 MiB, list ≤ 32 MiB: ≤ 49 head articles per post (6 + 43) |
 
 - **Found from a root alone:** a reader with an `ed3k:file` link to a post set, or a
   `MEMBER` record naming one, fetches manifest and list from its news server when no ed3k node

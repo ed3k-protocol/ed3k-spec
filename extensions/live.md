@@ -1,6 +1,6 @@
 # Extension: live streams (`live`)
 
-**Status:** draft 0.1 (2026-10-11). Not implemented. Optional in wire version 1.
+**Status:** draft 0.1 (2026-12-15: a hidden broadcaster's `start` and `ANON` lifetime, §1.1, §5; 2026-10-11). Not implemented. Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.3, §12 and §13. A section number (§) that exists in this document refers to this document; `Protocol.md` is named where its section of the same number is meant. §7.2 is a section of `Protocol.md`.
 **Capability:** bit 11, `LIVE`. Message types 19 to 21. Record kind 6.
 **Required of every `ROUTER`:** storing and returning the record kind `LIVE` (§5). The rest is optional.
@@ -36,7 +36,9 @@ stream = H("ed3k v1 live", key ‖ id)[0..16)
 - Channel key SHOULD be its own key, not the node's identity key ([`Protocol.md`](../Protocol.md) §6.1): channel then
   outlasts the node, can be broadcast from another node, link doesn't name broadcaster's node ID.
 - At most one **broadcast** per channel at a time, named by its `start`: Unix time in seconds it
-  began. A later broadcast has a later `start`.
+  began. A later broadcast has a later `start`. Broadcaster hiding its clock (the anonymous node,
+  [`hops.md`](hops.md) §1 **Clock**): `start` = its reading under the channel key, last `start` + 1 s
+  when not later.
 
 ### 1.2 The channel file
 
@@ -142,8 +144,8 @@ The string is no prefix of the channel-file one (§1.2), nor vice versa.
   (§6), taking one of the 20 places as a request outcome does.
 - **Limits.** A validly signed record is still invalid when `size` > 4 MiB, `init_size` >
   256 KiB (§2.1), `root` is present with length ≠ 32 B (or absent without `end`), `init` is
-  present with length ≠ 32 B, `sealed` is set with `size < 12` (12 B nonce prefix), or `media` >
-  128 B / `codecs` > 256 B: dropped, not forwarded. No miss for sender: channel key signed it,
+  present with length ≠ 32 B, or the segment is sealed (private channel, §10.2, or `epoch` set,
+  [`subscription.md`](subscription.md) §7.1) with `size` < 12 (12 B nonce prefix): dropped, not forwarded. No miss for sender: channel key signed it,
   neighbour only passed it on.
 - **Order.** By `start`, then `seq`. Node ignores a record with `start` earlier than newest
   seen, or > 1 h *(initial)* ahead of its clock, so an old broadcast can't be played back into a
@@ -163,8 +165,8 @@ The string is no prefix of the channel-file one (§1.2), nor vice versa.
   the last segment's, and `root`, `size`, `ms`, `init` and `init_size` absent.
 - For one `seq`, a record w/o `root` loses against one with a `root`; of two without, the first
   verified is kept: the rule above can't compare absent roots.
-- Record carries no wall-clock time of the segment: `seq` gives order, a time stamp would only
-  expose the broadcaster's clock.
+- Record carries no time of the segment besides `start`: `seq` gives order, a time stamp per
+  segment would expose the broadcaster's clock (`start` is rounded where it hides it, §1.1).
 
 ### 2.3 Formats
 
@@ -354,7 +356,8 @@ Node in a stream, broadcaster included, publishes a record of kind `LIVE` (6) un
   stream knowledge for that.
 - **A node under its anonymous key** ([`hops.md`](hops.md) §1) stores an `ANON` record under
   `stream` (or §10.4's target) instead of `LIVE`, via a `HopLookup` ([`hops.md`](hops.md) §4),
-  `expires` ≤ 10 min *(initial)* ahead, every 5 min, once it holds a segment. Viewer setting
+  `expires` ≤ 15 min *(initial)* ahead (its reading + 15 min, [`hops.md`](hops.md) §1 **Clock**;
+  `ANON`'s 5 h limit holds it), every 5 min, once it holds a segment. Viewer setting
   `ANON` also searches kind `ANON` there, reaches those nodes via their gates. Broadcaster under its anonymous key is found only by viewers setting `ANON`;
   its `ANON` records count for "on air" below.
 

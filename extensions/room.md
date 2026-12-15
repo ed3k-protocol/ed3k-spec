@@ -1,6 +1,6 @@
 # Extension: rooms (`room`)
 
-**Status:** draft 0.3 (2026-11-18: media, other small files, owner-set history, §2.6, §4.6; 2026-11-29: listed and recommended rooms, §5.1, §5.2; private chat invites, §2.7; 2026-12-01: edits and retractions, §2.8; 2026-12-14: a moderator's retractions, §2.8). Optional in wire version 1.
+**Status:** draft 0.3 (2026-11-18: media, other small files, owner-set history, §2.6, §4.6; 2026-11-29: listed and recommended rooms, §5.1, §5.2; private chat invites, §2.7; 2026-12-01: edits and retractions, §2.8; 2026-12-14: a moderator's retractions, §2.8; 2026-12-15: member key clock, §1.1; older generation's window, §3.2). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.3 and §13, [`chat.md`](chat.md), [`pubsub.md`](pubsub.md) §2 and §5, [`live.md`](live.md) §10. § = this document unless a document is named.
 **Capability:** bit 19, `ROOM`. Message types 42, 43, 66 and 67. `ed3k:room` links. Room list file format (§5.1).
 **Required of every `ROUTER`:** nothing. Rooms use record kind `SUB` of [`pubsub.md`](pubsub.md) §5, which every `ROUTER` already stores.
@@ -65,6 +65,14 @@ private channels ([`live.md`](live.md) §10). Showing admission follows the pass
   (§4.2).
 - Client stores a private member key like a password: whoever has it posts as that member, and
   in a closed room reads what it reads.
+- **Clock.** Every time a member key signs (`Presence.issued`/`expires`, `RoomPost.sent`; a
+  moderator's `Admit`, `Ban` `issued`/`until`, `KeyDrop.issued`) follows [`hops.md`](hops.md) §1
+  **Clock**, with a shift per member key: exact skew would tie the key to its node and to its other
+  rooms. Strictly later than its last: own post's `sent`; presence; admit and ban/lift per
+  `(member, signer)`, so a lift never ties its ban. An edit or retraction never before its target's
+  (§2.8); a moderator's retraction of another's post: §2.8. Times sent by the node itself
+  (`RoomJoin.since`, `RoomProof.minute`) and room key's (`RoomInfo.issued`, owner hiding) follow it
+  as the node's (anonymous) key does. Shown time: §6.
 
 ### 1.2 Names
 
@@ -451,7 +459,9 @@ An author MAY change the text of its own post, or take it back, with a further p
   the target's, by the room info held. No room info, or absent → 900 and 3,600, the suggested values. Owner
   MAY set others; at 0 none counts.
 - **A moderator's retraction** counts for any member's post, at any time, also where `retract_secs` is 0: its author
-  is in `mods` of the room info held, target's author is the same or not in `mods`, `sent` ≥ the target's. Rest as above; an
+  is in `mods` of the room info held, target's author is the same or not in `mods`, `sent` ≥ the target's. Moderator signs
+  `sent` = max(its reading, target's `sent`) (§1.1) and doesn't count it as its last: a target dated ahead mustn't drag its
+  later posts ahead. Rest as above; an
   edit of another's post never counts. Counts only while that holds: moderator dropped (§2.1) or banned (§2.3) → target shown
   again. Owner does it with its member key, listed in `mods`; for a moderator's post it drops that moderator first.
 - **Checked when used, never as content**: any other length of `edits`, and `retract` without `edits`, is
@@ -565,7 +575,8 @@ wrap     = ChaCha20-Poly1305(kw, nonce = 12 zero bytes, g)                 RFC 8
 - **A member posts under current generation**, only when holding its key. A member knowing a
   current generation whose key it lacks posts nothing and waits for a wrap (below).
 - **A post of an older generation** is dropped without fault when its `sent` is more than 2 min
-  *(initial)* after the `issued` of the earliest held `KeyDrop` of current generation.
+  *(initial)* + 300 s ([`hops.md`](hops.md) §1 **Clock** margin: author's and moderator's shifts
+  differ) after the `issued` of the earliest held `KeyDrop` of current generation.
   `sent` is the author's claim, so this only ends late posts of honest members; a removed member
   is stopped by its ban, or by the admit it no longer has (§2.5), whatever `sent` it writes.
 - **A post ahead of node.** Post of current or higher `gen` whose `gen` and `key_id` no
@@ -727,7 +738,7 @@ RoomProof.sigs = signatures by the member key (`Protocol.md` §10.7) over
 - Both node IDs of proof are those of the authenticated connection
   ([`Protocol.md`](../Protocol.md) §6.2). Proof useless on another connection; admit useless
   without the private member key.
-- `minute` = sender's clock; receiver refuses a proof more than 10 min *(initial)* off its own.
+- `minute` = sender's clock (reading of [`hops.md`](hops.md) §1 **Clock** under an anonymous key); receiver refuses a proof more than 10 min *(initial)* off its own.
 - Node passes on an admit shown at a join as an item, so room learns of members admitted
   since.
 - **While exchange lasts.** Node closes exchange of a neighbour whose key it learns is
@@ -982,7 +993,9 @@ Request and answer ([`Protocol.md`](../Protocol.md) §5.2) between friends ([`fr
   bytes are no format it shows is handled as a file.
 - Client shows a member by nick plus part of its member ID, so same-nick members are told apart;
   marks moderators' posts.
-- Posts shown in `sent` order; a post whose `sent` is far from arrival time MAY be marked.
+- Posts shown in `sent` order; a post whose `sent` is far from arrival time MAY be marked. `sent` is
+  rounded and shifted (§1.1), so a client MAY show posts taken live at, and in order of, arrival by
+  its own clock, and its own posts at the time written. Mark only beyond ~5 min.
 - A client MAY hide posts of a member ID that a followed filter list names as `AUTHOR`
   ([`filter-list.md`](filter-list.md)). A list doesn't stop it passing those posts on, nor
   taking that member as neighbour ([`filter-list.md`](filter-list.md) §3).

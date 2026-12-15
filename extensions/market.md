@@ -340,6 +340,8 @@ prev     = 32 zero bytes for ORDER; order id for the section after ORDER;
 - `ORDER`'s `time` = `Order.issued`; when the vendor first takes it, ≤ its clock + 1 h *(initial)*,
   and ≥ its clock − 1 h online, or within 1 h *(initial)* of `MailHead.sent` by mail (mail.md §2
   bounds `sent`). A moderator checks only the order of `time`s. Every later `time` ≥ the `time` before it and ≤ receiver's clock + 1 h *(initial)*.
+  A party whose key hides its clock ([`hops.md`](hops.md) §1 **Clock**) signs `time` = max(its reading, the `time` before it);
+  `ORDER.issued` = max(its reading, `updated` of the profiles it quotes): rounding never puts it below another party's exact time.
 - Receiver appends a section only when: signature valid (`Protocol.md` §10.7 rules), `key` is
   the party the kind allows (table §4.3), kind allowed after the state before it for the order's
   `method`, `time` as above, `prev` = chain hash of a held section (order id for the second).

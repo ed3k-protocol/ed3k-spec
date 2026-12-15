@@ -1,6 +1,6 @@
 # Extension: anonymous paths (`hops`)
 
-**Status:** draft 0.3 (2026-12-10: 1,024 B chained wide-block authenticated cells replacing stream XOR + `k_ctrl`, §2.3–§2.4; 0.2 2026-12-09: 0-hop holds per virtual path, §2.6; `symmetric` leaves as middle hops, §2.5; friends as entry hops, §2.1; own traffic hidden from hop answers, §5; 2026-11-09: leaves as hops, §2.5; path built in one message, §2.2; deniable 0 hops, §2.6; 0.1 2026-10-12). Optional in wire version 1. **The key agreement and ciphers of §2.3 and §3.2 need review by professionals before anyone relies on them.**
+**Status:** draft 0.3 (2026-12-15: clock of the anonymous key, §1; 2026-12-10: 1,024 B chained wide-block authenticated cells replacing stream XOR + `k_ctrl`, §2.3–§2.4; 0.2 2026-12-09: 0-hop holds per virtual path, §2.6; `symmetric` leaves as middle hops, §2.5; friends as entry hops, §2.1; own traffic hidden from hop answers, §5; 2026-11-09: leaves as hops, §2.5; path built in one message, §2.2; deniable 0 hops, §2.6; 0.1 2026-10-12). Optional in wire version 1. **The key agreement and ciphers of §2.3 and §3.2 need review by professionals before anyone relies on them.**
 **Extends:** [`Protocol.md`](../Protocol.md) §2, §5.1, §9.4, §9.5, §10.1, §10.3 and §10.7. § = this document unless a document is named.
 **Capability:** bit 14, `ANON`; bit 15, `HOP`. Message types 26, 27, 29 to 34 and 39 (28 unused). Record kinds 11 and 12. One field in `Record`, one in `Store`, one in `KadRequest`, one in `Relay`, four in `KadAnswer`.
 **Required of every `ROUTER`:** storing and returning the record kinds `ANON` and `GATE`, and accepting `signer` in a `Store` (§4). The rest is optional.
@@ -48,6 +48,31 @@ own node ID (`Protocol.md` §6.1). Everything it does through a path it does und
   never sets `ROUTER`, `RELAY` or `HOP`.
 - A node MAY take a new anonymous key at any time; it then loses its queue places and what
   uploaders remember of it.
+- **Clock.** Exact clock skew ties a key to the node key, whose connections and records show it.
+  Applies to every **hidden key**, i.e. a key kept apart from the node key: the anonymous key,
+  every key a node signs with under it (a channel's notices, [`pubsub.md`](pubsub.md) §4.2; a
+  room it owns), room member keys ([`room.md`](room.md) §1.1), mailbox keys other than the node
+  key ([`mail.md`](mail.md) §2), posting keys ([`multi-author-set.md`](multi-author-set.md)),
+  hidden-set keys ([`hidden-set.md`](hidden-set.md)), visitor keys ([`name.md`](name.md) §6.6),
+  filter-list author keys ([`filter-list.md`](filter-list.md)), anonymous credit keys
+  ([`credit.md`](credit.md) §9.1).
+  - **Reading** r = `floor((now − shift) / 30) × 30` *(initial)*: rounded down, never ahead of
+    the clock. Every Unix time signed or sent under the key SHOULD come from r: a point in time
+    (`issued`, `sent`, `start`, `created`, `time`, `since`, `minute`, `day`, epoch) = r, or r / 60
+    etc.; an end (`expires`, `until`, `deadline`) = r + its span. Never `now`.
+  - `shift` = 30 to 270 s *(initial)*, **one per signing key**, never shared: a shared shift ties
+    the keys. Kept with the key; derived from its private key (e.g.
+    `H("ed3k v1 clock shift", seed)`) so a key moved to another node keeps it; never from public data. New key,
+    new shift.
+  - **Strictly later.** Where a time must be later than the key's last of the same kind
+    (`Gates.issued`, a presence, an own post's `sent`, ban/admit per member, `expires` of a record
+    replacing its own one, `Protocol.md` §10.7 **Newer**), it is last + 1 s when r gives none
+    later. Node keeps `last` per kind with the key, across restarts.
+  - **Build `time`** (§2.3) travels on the node key's connection: own shift drawn anew per build,
+    never a key's shift (that would tie it to the key's records).
+  - **Margin.** r lags the clock by 30 to 299 s. A check with tolerance T leaves T − 300 s for
+    real skew (10 min ones: 5 min). Receivers check nothing new, except where two hidden keys'
+    times are compared, which allows 300 s more ([`room.md`](room.md) §3.2).
 
 **One machine, two nodes.** The same machine MAY be a hop under its node key (a `ROUTER`, or a
 leaf of §2.5) and share and download under its anonymous key. A hiding node SHOULD be a hop
@@ -250,7 +275,7 @@ seal(k, m, s)          = ChaCha20-Poly1305(k, nonce 0, m, aad = s(1))        RFC
 | Body bytes | Field | |
 |---|---|---|
 | 0 | `end` | 1 = hop is last hop, 0 = pass on |
-| 1–8 | `time` | Unix seconds, big-endian, when owner made the build |
+| 1–8 | `time` | Unix seconds, big-endian, when owner made the build; rounded, own shift per build (§1 **Clock**) |
 | 9–43 | `next` | length(1) ‖ compact node of 22 or 34 B, zero-padded to 34. Length 0 when `end` = 1 |
 | 44–183 | `relays` | 4 × (length(1) ‖ compact node zero-padded to 34): relays of `next` (§3.1, §2.5), ≤ 2 per family; length 0 = none |
 | 184–191 | | zero |

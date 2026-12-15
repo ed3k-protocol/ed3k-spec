@@ -431,8 +431,8 @@ Test deployment on Avalanche Fuji (chain ID 43113): content
 
 - ≤ 2,048 blocks *(initial)* per `eth_getLogs`; all reads for one verification MUST be pinned to
   the same final block number across providers (eliminating multi-provider height drift and
-  reorg mismatches). If `media` holds multiple `"ed3k"` pairs, take the first valid one (or last
-  updated per `updateMedia`).
+  reorg mismatches). If `media` holds multiple `"ed3k"` pairs, take the first valid one
+  (`updateMedia` rewrites a pair in place, so it stays first).
 - Client using a remote node SHOULD ask two independent providers for a read it acts on, and
   SHOULD send RPC via the user-configured proxy, if any.
 - Local chain node: nothing more needed.

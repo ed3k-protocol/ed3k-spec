@@ -1,6 +1,6 @@
 # Extension: room gateway (`gateway`)
 
-**Status:** draft 0.3 (2026-12-04: `GwHold.admit`, §3.1; 0.2 of 2026-11-26, from proposal 0.2 of 2026-11-20). Implemented (packmule). Optional in wire version 1.
+**Status:** draft 0.3 (2026-12-15: `since` as room.md's, clocks, §2, §3.1; 2026-12-04: `GwHold.admit`, §3.1; 0.2 of 2026-11-26, from proposal 0.2 of 2026-11-20). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`room.md`](room.md) §2, §2.4, §4.1, §4.2, §4.5; [`Protocol.md`](../Protocol.md) §2, §5.1. § = this document unless a document is named.
 **Capability:** bit 22, `GATEWAY`. Message types 64 `GwRequest`, 65 `GwEvent` (first two-byte tags). Fields in `RoomItem`, `Presence`, `RoomJoin`, `RoomState`.
 **Test vectors:** [`tests/vectors-v1.md`](../tests/vectors-v1.md), *Room gateway*.
@@ -32,7 +32,7 @@ phone keeps its keys:
   events, all on that exchange. Closing it ends the session, not the account.
 - **Account = phone's node key** (the connection's key, T1).
   - First `hello` of a new account carries a key puzzle (§1.1).
-  - `limits`: `rooms_max` (16 *(initial)*, = room.md `ROOMS_MAX`), `rate` (posts per minute, 20
+  - `limits`: `rooms_max` (16 *(initial)*, = room.md §4.5 room limit), `rate` (posts per minute, 20
     *(initial)*, = room.md §4.4 author rate).
 - A gateway MAY drop accounts unused for 30 days *(initial)*: `GwEvent{bye}` if connected.
 
@@ -83,7 +83,7 @@ message GwHold {              // also renews: a hold of a held room replaces del
   bytes  k = 3;               // 32 B, private and closed room (room.md §1.2); never `s`
   GwDelegation delegation = 4;
   string nick = 5;            // at most 64 B, for delegated presence
-  uint64 since = 6;           // phone's last post time of this room; history after it follows
+  uint64 since = 6;           // phone's own clock when it last had this room, as RoomJoin.since (room.md §4.3); 0 = never
   RoomItem admit = 7;         // closed or `moderated` room: member's admit (room.md §2.2), if it has one   §3.1
   bool   invites = 8;         // `invites` of the delegated presence (room.md §2.7)
 }
@@ -117,7 +117,7 @@ message GwLimits {
 | Request | Answer (`GwEvent` with `re`) |
 |---|---|
 | `hello` | `limits` |
-| `hold` | `room`, `items`: room info, admits, bans, presences, KeyDrops, history after `since` |
+| `hold` | `room`, `items`: room info, admits, bans, presences, KeyDrops, held posts with `sent` ≥ `since` minus 1 h (room.md §4.3) |
 | `release` | empty; gateway leaves room unless another account holds it |
 | `post` | empty, or `error` |
 | `since` | `room`, `items`: held posts with `sent` ≥ `time` minus 1 h (room.md §4.3) |
@@ -178,6 +178,12 @@ oldest-`issued`, matching `Admit` cap): phone moving to another gateway voids th
 renewing at the new one (a superseded delegation is dropped without fault, and a direct
 member-signed `Presence` with higher `issued` supersedes an older delegated presence). A ban of
 the member ends every delegation of it. Phone renews at every connect.
+
+**Clock.** `GwDelegation.issued` is signed by the member key: [`hops.md`](hops.md) §1 **Clock**,
+strictly later than the member's last delegation. Gateway signs delegated presences by its own
+clock. A phone's direct presence after a delegation has `issued` = max(its reading, latest
+delegated presence `issued` it holds + 1 s) (it holds them from `members`), else the waking phone's
+presence is older and dropped.
 
 ### 3.2 What it lets the gateway do
 

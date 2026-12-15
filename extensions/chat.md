@@ -51,7 +51,8 @@ message ChatAck { }
   and 30 min fetch interval from breaking edits while `mail.md` §2 bounds `sent`). Else shown as
   any message: a text to be held is not hidden by a false `edits`. Taken before its target: shown,
   then counts once target is taken. Of several, the last taken counts, of those fetched by mail
-  together the latest `MailHead.sent` (tie → lower `Chat.id`); a retraction is final. `text` as in
+  together the latest `MailHead.sent` (tie → lower `Chat.id`; a sender hiding its clock signs each
+  `sent` later than its last, [`hops.md`](hops.md) §1 **Clock**, so its own edits don't tie); a retraction is final. `text` as in
   [`room.md`](room.md) §2.8: the whole new text in one message, or a fixed line such as "Message
   deleted". Hides, doesn't erase.
 - Sender sends an edit only after target's `ChatAck`, or both by mail, and gives up resending an edit once it

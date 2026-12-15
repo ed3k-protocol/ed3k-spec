@@ -822,7 +822,7 @@ A name in a zone is as public as a set's `id`. Zones with names only some can fi
 | A global name | nothing when pinned; else a `NameQuery` to online friends and one claims lookup |
 | A name from the web | one DNS query and one HTTPS fetch, outside ed3k |
 | Records per zone | one per name plus apex, stored by owner and by those who opened it, once per 24 h |
-| Claims | one per vouched name and publisher, ≈ 120 B, 2 h before its end (7 days; 24 h until 2026-12-20) |
+| Claims | one per vouched name and publisher, ≈ 120 B, stored again 2 h before its end (7 days); every 20 h while 24 h (until 2026-12-20) |
 | Trust added | none the user did not choose: own names, lists, friends, a domain. Network's count shown as such |
 
 ---
@@ -852,7 +852,6 @@ A name in a zone is as public as a set's `id`. Zones with names only some can fi
 - Delegations for keys of sets, live channels, rooms (bits of `Delegation.scope`), closing the
   successor-key open point there ([`file-set.md`](file-set.md) §10).
 - Lost or taken root key: successor statement signed in advance, kept offline.
-- was: Hidden and paid sets as websites: their origin, how the local server gets keys (§6.7).
 - Parts of a hidden set as a website (`multi-author-set.md` §7).
 - Whether `NameQuery` should also carry names under a key, for a friend's petnames of zones.
 - All numbers are first values.

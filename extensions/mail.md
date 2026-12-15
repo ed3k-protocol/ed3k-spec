@@ -103,7 +103,9 @@ Signed layout:
 ```
 
 `to` = recipient's mailbox key; `reply` = 0xFF when absent. `to` in the signature: recipient
-can't reseal a signed message to a third key and pass it off as sent there.
+can't reseal a signed message to a third key and pass it off as sent there. `sent` from a key
+other than the node key follows [`hops.md`](hops.md) §1 **Clock**: its exact clock would tie the
+key to the node.
 
 **Recipient**, per record:
 
@@ -121,7 +123,7 @@ can't reseal a signed message to a third key and pass it off as sent there.
    short-TTL orphan buffer (24 h *(initial)*, at most 1,024 parts / 1 MiB, oldest dropped first)
    so unauthenticated `index > 0` floods can never evict verified in-progress messages.
 4. All `count` parts present → payload = `data` in `index` order. Drops message when length ≠
-   `size` or BLAKE3 hash of payload ≠ `head.hash`.
+   `size` or `H("ed3k v1 mail payload", payload)` ≠ `head.hash`.
 5. Shows / hands on each (`from`, `msg`) once. Remembers delivered (`from`, `msg`) 10 days:
    longer than the `sent` window plus clock allowance, so a late copy is never shown twice.
 

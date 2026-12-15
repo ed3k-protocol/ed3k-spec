@@ -302,11 +302,11 @@ consumer:  bound = spent before its first open paid stream there
 - **Void bid:** a session asking a call and closing before its first payment, or whose first
   call goes `UNPAID`, counts as a void bid of [`credit.md`](credit.md) §5.2, together with file
   bids at that provider. A later late payment ends the session only.
-- **Midnight:** closing receipt and new-day receipt as [`credit.md`](credit.md) §3.1 while in a
+- **Midnight** (an anonymous credit key's by its reading, [`credit.md`](credit.md) §9.1): closing receipt and new-day receipt as [`credit.md`](credit.md) §3.1 while in a
   paid session; "a new day inside a turn" of §3.2 there, with `charged` restarting at 0.
 - **Settling:** as [`credit.md`](credit.md) §6.2. Provider settles once unsettled `spent` reaches
   75 % *(initial)* of the hold it read, and before `until` as for any payment.
-- **The share.** Settlement passes `uploaderShare()` ([`credit.md`](credit.md) §6.2 step 1) of
+- **The share.** Settlement passes `uploaderSharePct()` percent ([`credit.md`](credit.md) §6.2 step 1) of
   `spent` to the provider and burns the rest. Provider sets `price` = what it wants per unit ÷
   share, as read from the ledger; re-read at each republish (§5.3).
 - **Decay.** A provider paid only for services mints nothing (`kib` stays 0), so it is never
@@ -333,7 +333,7 @@ offer's `price` in [`subscription.md`](subscription.md) §3.
   provider's (`offer` says).
 - **Proof:** `SvcOpen.account` + `account_sig` over
   `"ed3k v1 svc account" ‖ provider node ID(16) ‖ consumer node ID(16) ‖ day(4)`; consumer node ID =
-  the connection's, day = Unix time / 86,400 by the consumer's clock, provider accepts today ±1.
+  the connection's, day = Unix time / 86,400 by the consumer's clock (its reading, [`hops.md`](hops.md) §1 **Clock**, under an anonymous key), provider accepts today ±1.
   So a signature seen elsewhere spends nothing.
 - **Buying:** client opens `<pay_url>?svc=<svc>&acct=<balance key, base32>` (`&` instead of `?` if
   `pay_url` has a query; base32 as [`Protocol.md`](../Protocol.md) §13.2) in the browser. Page

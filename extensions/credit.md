@@ -1,6 +1,6 @@
 # Extension: credits (`credit`)
 
-**Status:** draft 0.3 (2026-11-29; 2026-12-01: settle waits, §6.2). Implemented in part (packmule: receipts, bids, holds, relay, stake; 2026-11). Optional in wire version 1. **Ledger contract ([`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol)) compiles with solc 0.8.37 and passes unit, fuzz and invariant tests ([`tests/contracts`](../tests/contracts/README.md), 2026-10-18). Stake token of §6.7 ([`contracts/StakeToken.sol`](../contracts/StakeToken.sol)) and the ledger's burn pass their own unit, fuzz and invariant tests (2026-10-27). Neither audited; numbers not simulated against an attack model; chain of the public network deployed (§7.1). Licenses, conversion cap and gas grant (§6.6–§6.8) in the contract, unit- and fuzz-tested (`tests/contracts/test/License.t.sol`, 2026-11-29).**
+**Status:** draft 0.3 (2026-11-29; 2026-12-01: settle waits, §6.2; 2026-12-15: anonymous credit key's clock, §9.1). Implemented in part (packmule: receipts, bids, holds, relay, stake; 2026-11). Optional in wire version 1. **Ledger contract ([`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol)) compiles with solc 0.8.37 and passes unit, fuzz and invariant tests ([`tests/contracts`](../tests/contracts/README.md), 2026-10-18). Stake token of §6.7 ([`contracts/StakeToken.sol`](../contracts/StakeToken.sol)) and the ledger's burn pass their own unit, fuzz and invariant tests (2026-10-27). Neither audited; numbers not simulated against an attack model; chain of the public network deployed (§7.1). Licenses, conversion cap and gas grant (§6.6–§6.8) in the contract, unit- and fuzz-tested (`tests/contracts/test/License.t.sol`, 2026-11-29).**
 **Extends:** [`Protocol.md`](../Protocol.md) §2, §5.1, §12.1 and §12.5. § = this document unless a document is named.
 **Capability:** bit 16, `CREDIT`. Message types 35 to 37. One field in `FileRequest`, one in `FileStatus`.
 **Needs:** JSON-RPC access to a credit-ledger node (§7). The ledger is its own chain, outside ed3k.
@@ -786,7 +786,9 @@ function holdOf(address payer, address payee) external view returns (uint256 amo
   `Hold(address payer,address payee,uint256 amount,uint256 nonce,uint256 deadline)`, domain and
   65 bytes as for a receipt (§3). `nonce` MUST be above every nonce the payer used for that payee
   before (`holdNonces(payer, payee)`), so holds for different uploaders land in any order; not
-  necessarily the next number, so ms time serves, no read needed. Refused after
+  necessarily the next number, so ms time serves, no read needed (an anonymous credit key, §9.1:
+  max(its reading × 1000, last nonce + 1), [`hops.md`](hops.md) §1 **Clock**; it lands on the public
+  ledger). Refused after
   `deadline` (unix seconds). A signer SHOULD set it at most 10 min *(initial)* ahead: how long a
   relay can keep a hold back.
 - `holdOf` returns both values as stored. Reader compares `until` with the time: a hold protects
@@ -1226,6 +1228,8 @@ with a credit address of its own:
 - The **anonymous credit address** belongs to the anonymous key. It MUST NOT be used outside a
   path, and the node's other credit address MUST NOT be used inside one.
 - Replaced when the anonymous key is, not more often (see the table).
+- Its times follow [`hops.md`](hops.md) §1 **Clock**: receipt `day` and the midnight of §3.1 by its
+  reading, `holdFor` `nonce` and `deadline` (§6.5) from it.
 - **No transfer between the two addresses,** either direction, via no third address the node
   controls; the ledger shows every transfer for good. A client MUST NOT make one on its own and
   MUST warn a user who does.

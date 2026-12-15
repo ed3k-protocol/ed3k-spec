@@ -1,6 +1,6 @@
 # Extension: publish and subscribe (`pubsub`)
 
-**Status:** draft 0.1 (2026-10-12). Not implemented. Optional in wire version 1.
+**Status:** draft 0.1 (2026-12-15: a hidden broadcaster's clock, §4.2; 2026-10-12). Not implemented. Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.3, §13, [`file-set.md`](file-set.md) §5; [`live.md`](live.md). § = this document unless a document is named.
 **Capability:** bit 12, `PUBSUB`. Message types 22 and 23. Record kind 7. One field in `Record`.
 **Required of every `ROUTER`:** storing and returning the record kind `SUB` (§5). The rest is optional.
@@ -250,7 +250,9 @@ The table's three time conditions (`issued`, both `expires` ones) are time check
 failing notice dropped, no neighbour fault.
 
 - Broadcaster sends a notice at start, every 5 min *(initial)* while running, one with `end` when
-  over. Each has strictly later `issued` than the previous, so none tie. A cut it may resume
+  over. Each has strictly later `issued` than the previous, so none tie. Sent by the anonymous
+  node: `issued`, and the broadcast's `start` ([`live.md`](live.md) §1.1), follow
+  [`hops.md`](hops.md) §1 **Clock**, shift of the channel key. A cut it may resume
   ([`live.md`](live.md) §4) is not over: no `end`; notices stop and run out.
 - Notice says a broadcast runs; peers still found via `LIVE` ([`live.md`](live.md) §5); no proof
   any peer is reachable.

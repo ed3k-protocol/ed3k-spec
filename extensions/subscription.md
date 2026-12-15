@@ -412,7 +412,7 @@ sigs = signatures by holder (`Protocol.md` §10.7) over
 
 - Both node IDs from the authenticated connection ([`Protocol.md`](../Protocol.md) §6.2). Proof
   useless on another connection; pass useless without the private holder key.
-- `minute` = sender's clock. Receiver refuses a proof > 10 min *(initial)* off its clock. The
+- `minute` = sender's clock (its reading under an anonymous key, [`hops.md`](hops.md) §1 **Clock**). Receiver refuses a proof > 10 min *(initial)* off its clock. The
   minute makes a proof evidence of a connection at a time (§5.3).
 - **Receiver checks**, in order: pass signature under `key`; `issued` ≤ 1 h ahead of its clock
   (§5); `scope` ∈ `scopes`; `key` = publisher or issuer of its held offer; pass covers the current
@@ -564,7 +564,9 @@ KeyAnswer.private_proof  = H("ed3k v1 paid private answer", k ‖ requester's no
 - Answer = key of the newest epoch that the pass covers, not above the current epoch, whose
   `(season.seq, epoch)` is newer than `(have_seq, have − 1)` (or any covered key when `have` = 0 or
   `season.seq > have_seq`), and held or computable, of that epoch's season (§4.2). In an epoch's last 10 %, at most 10 min
-  *(initial)*, the next epoch counts as current, so keys spread before needed.
+  *(initial)*, the next epoch counts as current, so keys spread before needed. A holder or
+  broadcaster under a hidden key ([`hops.md`](hops.md) §1 **Clock**) takes current epoch and that
+  window by its reading: its exact switch moment would show its clock.
 - Never more than the pass covers. A node holding only later keys of the season computes the
   covered one (§4.1).
 - **Expired pass.** A viewer pass no longer covering the current epoch is still answered: newest

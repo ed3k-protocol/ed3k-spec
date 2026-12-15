@@ -68,7 +68,8 @@ refused, head `REJECTED`.
   `required` guards against one bad co-owner, not the owner.
 - **`seq` of co-owners.** Co-owners don't see each other's latest head before publishing.
   *(local)* Each uses `seq` = max(own last `seq` + 1, Unix time in seconds), so the latest
-  publish wins by time. Two in the same second tie on `seq`; §1.3 order (lower `root`) decides,
+  publish wins by time; with posting keys hiding their clock ([`hops.md`](hops.md) §1 **Clock**,
+  `seq` from the reading) only publishes ≥ ~5 min apart. Two in the same second tie on `seq`; §1.3 order (lower `root`) decides,
   and the other's change waits for its next version. With `required` > 1 the cosigners agree on
   one `seq` outside ed3k.
 
@@ -417,7 +418,7 @@ certificate ties key to name wherever shown.
 - Push: new part reaches followers at next check; a parts topic needs the exchange named in
   section 6. A website open in the browser checks every 10 min ([`name.md`](name.md) §6.5).
 - More than 1,024 parts per target.
-- Hidden sets ([`hidden-set.md`](hidden-set.md)) with co-owners, mounts or parts: not defined.
+- Hidden sets ([`hidden-set.md`](hidden-set.md)) with mounts or parts: not defined. With co-owners: refused ([`hidden-set.md`](hidden-set.md) §4.1).
 - Whether an issuer should be able to revoke a certificate before it expires.
 - Whether an author should be able to sign with a second key on behalf of its part, as a
   co-owner does for a set.

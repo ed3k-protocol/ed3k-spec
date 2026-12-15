@@ -134,7 +134,6 @@ Storing nodes limit publishers per target, refining the per-source-address reque
 | `HEAD` and `HIDDEN` records held, over all targets ([`file-set.md`](file-set.md) §5.2, [`hidden-set.md`](hidden-set.md) §3) | 1,024 | 4,096 | — |
 | `GATE` records held, over all targets ([`hops.md`](hops.md) §4.3) | 64 | 256 | — |
 | `NAME` records held, over all targets ([`name.md`](name.md) §3.2) | 1,024 | 4,096 | — |
-| `PROXY` records per target ([`proxy.md`](proxy.md) §9) | 4 | 8 | — |
 | `PROXY` records held, over all targets ([`proxy.md`](proxy.md) §9) | 64 | 256 | — |
 
 - `SOURCE`: nodes behind one carrier-grade NAT address are distinct honest sources, hence host
