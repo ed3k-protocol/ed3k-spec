@@ -331,7 +331,7 @@ message Block {               // type 8; followed by `size` raw bytes outside th
 
 message HashRequest {         // type 9
   uint64 first = 1;           // first block index                             Protocol.md §12.4
-  uint32 count = 2;           // number of blocks; at most 32,000
+  uint32 count = 2;           // number of blocks; at most 32,000, while queued 1,024
 }
 
 message HashAnswer {          // type 10

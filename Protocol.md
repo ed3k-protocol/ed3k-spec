@@ -443,11 +443,14 @@ A node MUST limit the new connections it accepts from one peer.
 
 - **Only completed handshakes count.** Address then validated, key proven (T1, T3), so a forged
   source address cannot get another node banned. A resumed connection counts as new. Nothing
-  counted, nobody banned, on packets before that point. Every completed handshake counts in both
+  counted, nobody banned, on packets before that point. Except as said below, every completed handshake counts in both
   rows, also one then closed with `BUSY` by a rule of this section: a peer retrying against a
   full host budget or open-connection limit uses up its node-ID budget too.
 - During a ban, the node closes a handshake of that node ID once the key is known. Open
   connections of a banned node ID are closed.
+- **Wait after `BUSY`.** A node whose connection was closed with `BUSY` MUST NOT dial that peer
+  again, at any address, sooner than 30 s *(initial)* later; wait doubles each time, up to 10 min
+  *(initial)*; a connection open 60 s *(initial)* resets it. Keeps it clear of the ban above.
 - **Host address never banned for its budget.** Several nodes share one address behind a
   carrier-grade NAT or in one /64, and a ban would lock all out for what one did. Connection
   beyond the address budget: closed with `BUSY` once its handshake completes; ones already open
@@ -480,14 +483,21 @@ A node MUST limit the new connections it accepts from one peer.
   passed since it lost: exchanges the peer opened on it before it knew can still be on their way.
   A file stream (§12.1) on the losing connection is moved at once by its downloader: it opens a
   file stream for the same file on the kept connection, a replacement keeping position or slot
-  (§12.5), which closes the old one. A losing connection still open 60 s *(initial)* after it
-  lost is closed with `CLOSED`, its exchanges void.
+  (§12.5), which closes the old one. Every other exchange meant to stay open (live, topic, room,
+  gateway) is likewise opened anew on the kept connection at once, by the node
+  that opened it and by no other: the extensions' rule "of two by the same node, the newer" then
+  picks the new one; where an extension has no such rule, its opener closes the old one once the
+  new one is answered. Room media streams follow their room exchange; a service session
+  ([`extensions/service.md`](extensions/service.md) §3.1): once its open calls end, consumer closes
+  it and opens a new one there. A leaf repeats its `Relay{reserve = true}` there (§9.4). A path of
+  [`extensions/hops.md`](extensions/hops.md) can't move: its owner builds another. A losing
+  connection still open 60 s *(initial)* after it lost is closed with `CLOSED`, its exchanges void.
 - **Peer restarted, own connection open.** A connection arriving from a peer while this node holds
   its own outbound connection to it in that family, open ≥ 5 s *(initial)*, may come from a peer
   that lost state; the simultaneous-dial rule above would keep the dead one. So the node probes its
   old connection with a QUIC PING as under **Same opener twice** (below): no ACK or other QUIC
   packet within 5 s *(initial)* → old one closed, its exchanges void, new one kept; else the rule
-  above decides.
+  above decides. New one served meanwhile. The check of a dialled-in contact (§10.2) arrives so too.
 - **Same opener twice.** A node that lost state (restart) dials again while the peer still holds
   the old connection: two of one family with one opener, which it MUST NOT open while it holds
   one. Peer serves the new one once authenticated (QUIC handshake done, key proven, §4.1) and
@@ -1107,10 +1117,12 @@ A report counts only if all hold:
 - Names a public address. Not counted: report of a private, loopback, link-local or unique-local
   address, or from a peer reached at one.
 
-In a named network a private address is its own site: sites of unasked connections (below),
-§9.3 and §9.4 are host addresses (IPv4 /32, IPv6 /128). Reports never count from one (above). Likewise a private address's host address is IPv4 /32 and IPv6 /128
-wherever ed3k counts per host address: reservations of §9.4, punch and `PROBE` limits of §9.5,
-extensions. §9.4's site limit then does not bind (site = host).
+In a named network a private address is its own host address, site and block (IPv4 /32, IPv6 /128)
+wherever ed3k counts or tells apart by one of them and doesn't exempt it
+([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §1): unasked connections (below), §9.3,
+reservations of §9.4, punch and `PROBE` limits of §9.5, offline (§10.2), stored records (§10.8),
+index nodes (§11), extensions. §9.4's site and block limits then do not bind (site = block = host).
+Reports never count from one (above).
 
 **The lead.** An endpoint has the lead when ≥ 3 *(initial)* counted reports name it and at least
 twice as many as any other endpoint. Only an endpoint with the lead is adopted as own. So one
@@ -1133,8 +1145,8 @@ endpoint adopted last to another, also through a time without one, is an observe
 
 **Retention while quiet.** Once an endpoint (or address) is adopted in a family, a quiet node that
 opens no new outbound connections for 60 min keeps its last adopted endpoint and routing ID until
-another endpoint takes the lead, **Address moved** fires after a local signal, or the node goes
-offline (§10.2). Reports aging out do not drop it, nor do new reports while no other endpoint has
+another endpoint or address takes the lead, **Address moved** fires after a local signal, or the node goes
+offline (§10.2). Reports aging out do not drop it, nor do new reports while no other endpoint or address has
 the lead (e.g. the first one or two after the quiet time, naming another endpoint). A `ROUTER` still refreshes its view through §10.2 maintenance connections.
 
 While no endpoint has the lead, a node adopts its own socket's address and port where no NAT can
@@ -1260,7 +1272,8 @@ over a limit → `Error{BUSY}`), without taking a second leaf slot; neither conn
 other. Slot ends when the last holding connection closes or returns it. A forwarded `Punch`
 (§9.5) goes over the connection that reserved last and is still open, and over the other when
 that fails (exchange cannot be opened, or fails within the 5 s of §9.5 step 2). A timeout is not
-retried.
+retried. A leaf moving its reservation off a losing duplicate connection (§4.6) reserves on the
+kept one the same way, but without a limit check: same family, same slot.
 
 **Listing.** The list says how an initiator reaches the relay, not which family the punch uses
 (`Punch` carries both endpoints). A leaf MUST list a relay in `relays4` (resp. `relays6`) only
@@ -1603,7 +1616,9 @@ connection the contact opened. Before inserting it into a routing-table bucket, 
 an outbound connection to its observed endpoint (address and port, not its `Hello` port, §5.5) and
 verify `ROUTER` and `nat = 1` in its `Hello`, proving the contact is genuinely reachable; if an
 inbound connection from that peer already exists, the node opens this one-off outbound verification
-check regardless of §4.6's one-connection preference (closing the duplicate once verified). At most
+check regardless of §4.6's one-connection rule. Which of the two then stays is decided as for a
+simultaneous dial (§4.6), on both sides alike; the node doesn't close the check connection on its own
+account, else both could go. At most
 half a bucket, 5 of K = 10 *(initial)*, may be dialled-in; a further one is not inserted. The
 *dialled-in* mark stays while in the table, also after the outbound verification. Opening
 connections to a node is the cheapest way into its table; contacts found by own lookups are not
@@ -2576,7 +2591,7 @@ uploader answers `Error{DENIED}`, closes the file stream. Queue entry kept 30 mi
   `DENIED`.
 - A block of a piece uploader doesn't hold isn't sent; it sends a `FileStatus` with its
   `have` at once, outside the 1 per 5 min limit (§12.5), and the range is no longer
-  outstanding. An uploader unable to read a block of a piece its `have` holds, or not within 45 s *(initial)*
+  outstanding. An uploader unable to read a block of a piece its `have` holds, or not within 15 s *(initial)*
   (hung disk), first clears that piece from `have`, then does the same; an unchanged `have` would leave the
   range outstanding. Set again once readable.
 - **When a slot is taken away** (`FileStatus` with `rank` above 0), all outstanding ranges are
@@ -2589,9 +2604,11 @@ uploader answers `Error{DENIED}`, closes the file stream. Queue entry kept 30 mi
   arrives: one that crossed the `FileStatus` is neither served nor an offence. To avoid an
   already in-flight `FileRequest` (or 30-min `ping` reply) prematurely clearing that barrier, the
   uploader MUST keep ignoring crossing `BlockRequest`s until it reads a `FileRequest` that arrived
-  after every packet carrying that `FileStatus` was acknowledged at the transport layer. A
-  `FileRequest` sent before the downloader read the `FileStatus` can still arrive later when resent
-  after loss; a crossing `BlockRequest` read after it is then refused as above (`DENIED`, entry
+  in or after the packet completing the acknowledgement of all stream bytes of that `FileStatus`
+  (in whichever packets they were sent or resent). Should the answer arrive before that
+  acknowledgement, the barrier ends once the bytes are acknowledged and a later `FileStatus` with
+  `rank` = 0 was sent. A `FileRequest` sent before the downloader read the `FileStatus` can still
+  arrive later, e.g. when resent after loss; a crossing `BlockRequest` read after it is then refused as above (`DENIED`, entry
   kept). Rare; accepted. With a new slot ranges are counted from zero.
 
 ### 12.3 `Block`
@@ -2716,7 +2733,7 @@ message BadBlock {            // type 38, downloader → uploader, on the file s
 ```protobuf
 message HashRequest {
   uint64 first = 1;           // first block index
-  uint32 count = 2;           // number of blocks; at most 32,000 (1,000 KiB of values)
+  uint32 count = 2;           // number of blocks; at most 32,000 (1,000 KiB of values), while queued 1,024
 }
 
 message HashAnswer {
@@ -2760,8 +2777,10 @@ file of size 0 has the root of the empty input, no block and no hash exchange; c
 created. `HashRequest` → `Error{MALFORMED}` when `count` is 0, `first + count` exceeds n,
 `count` exceeds its limit, or n is at most 1.
 
-- `HashRequest` sent on the file stream, at any `rank`, one at a time. Unanswered within 30 s
-  *(initial)* → failed; downloader asks another source for those values. One arriving while
+- `HashRequest` sent on the file stream, at any `rank`, one at a time. Failed when,
+  before its answer is whole, no byte arrives on the stream for 30 s *(initial)* or 10 min
+  *(initial)* passed since it was sent (32,000 values take ~2 min at 9 KiB/s, after up to 4 MiB of
+  blocks asked before); downloader asks another source for those values. One arriving while
   one is unanswered → `Error{BUSY}` (doesn't close the stream); a downloader whose request timed
   out sends no further `HashRequest` on that stream.
 - While the downloader is queued (`rank` above 0) a `HashRequest` asks for at most 1,024
@@ -2898,12 +2917,12 @@ kept 30 min *(initial)* for downloader to come back, then removed.
   waiting.
 - A slot with no outstanding range for 30 s *(initial)* is taken away. In a priority turn the 30 s don't run while
   uploader owes a `due` ([`extensions/credit.md`](extensions/credit.md) §5.2).
-- Ranges outstanding and no byte of a `Block` arriving for 60 s *(initial)*, time held back by downloader's own
-  limit not counted: downloader SHOULD close the stream and ask other sources for the ranges; a
-  living connection (§4.1), `FileStatus` or hashes are no progress. It MAY open a new stream within the hold
+- Ranges outstanding and no new byte of a `Block`, or of a `HashAnswer` it asked for, arriving for 20 s *(initial)*,
+  time held back by downloader's own limit not counted: downloader SHOULD close the stream and ask other sources for the ranges; a
+  living connection (§4.1) or `FileStatus` is no progress. It MAY open a new stream within the hold
   below; else entry kept 30 min, as after a lost connection. Same for short and media slots, w/o hold or entry. In a turn with a `price`
   ([`extensions/credit.md`](extensions/credit.md) §5.2; legal payment waits add up to 10 min) or on a
-  hoster proxy stream 15 min *(initial)*; after 60 s downloader MAY ask the ranges elsewhere too, stream kept.
+  hoster proxy stream 15 min *(initial)*; after 20 s downloader MAY ask the ranges elsewhere too, stream kept.
 - A slot outlives its stream only by a hold: when downloader closes or resets the stream
   holding its slot, or uploader answers the `FileRequest` on a `SlotOffer` exchange with
   `NOT_FOUND`, uploader holds the slot 30 s *(initial)* for a new file stream, then takes it
@@ -3075,7 +3094,7 @@ characters). Holds for every link here and in the extensions.
     2⁶⁴ − 1;
   - `ed3k:node` link has no `id`, no `ep`, or two `ep` of one family;
   - `ep` not `ip:port` or `[ip6]:port` as the template shows, has port 0 or above 65535, a port
-    or an IPv4 octet with a leading zero (`0` itself allowed), holds an
+    or an IPv4 octet with a leading zero (an octet `0` itself is allowed), holds an
     IPv4-mapped IPv6 address, or has an address §8.2 (7) does not accept (and (8) when the node
     using the link is in a named network; a link names no network, so a reader not yet knowing the
     network applies this check when it uses the link).
@@ -3339,8 +3358,8 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Keyword: minimum length (protocol / suggested default), keywords published per file | 2 bytes / 3 bytes, 40 |
 | Signed record: maximum size, clock tolerance | 1 KiB, 1 h |
 | Block, piece **(wire)** | 256 KiB, 4 MiB |
-| Hash exchange: block values per request max (while queued), per node ID and file within 24 h max (`cvs` only), per host / per site per minute, global cap per minute min; answer awaited | 32,000 (1,024), 2 × the blocks of the file, 64,000 / 256,000, 32,000; 30 s |
-| Outstanding block ranges; hung-disk read timeout (§12.2) | 16; 45 s |
+| Hash exchange: block values per request max (while queued), per node ID and file within 24 h max (`cvs` only), per host / per site per minute, global cap per minute min; request failed after no byte on stream for / in all | 32,000 (1,024), 2 × the blocks of the file, 64,000 / 256,000, 32,000; 30 s / 10 min |
+| Outstanding block ranges; hung-disk read timeout (§12.2) | 16; 15 s |
 | Block compression: least saving, blocks skipped after miss | 1/8, 15 |
 | Bad block, protocol fault or failed `HashAnswer`: source not used for that file | 4 h |
 | 2 bad blocks within 24 h: ban of node ID, of host address | 24 h, 1 h |
@@ -3357,9 +3376,10 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Slot: data per turn, shortest turn (whichever ends later), longest turn | 16 MiB, 1 min, 1 h |
 | Slot: rate aimed at per slot; time of one turn then | 9 KiB/s to 5 MiB/s; 1–30 min |
 | Slot: held without stream (old stream closed, or `NOT_FOUND`), taken away when no range is outstanding for | 30 s, 30 s |
-| Slot: stream closed by downloader when ranges are outstanding and nothing arrives for; in a priority turn or hoster proxy stream | 60 s; 15 min |
+| Slot: stream closed by downloader when ranges are outstanding and nothing arrives for; in a priority turn or hoster proxy stream | 20 s; 15 min |
 | Later `FileRequest` for sources answered max; sources per `FileStatus` max | 1 per 10 min; 50 |
 | New connections accepted per minute: per node ID, per host address | 10, 30 |
+| Redial of a peer after its `BUSY` close; open time that resets wait | 30 s doubling up to 10 min; 60 s |
 | Open connections with peers at one host address / in one site, max | 64 / 256 |
 | Ban after exceeding connection budget: node ID; host address (further connection is refused instead) | 24 h; none |
 | Same opener twice: old connection replaced when silent after new handshake for | 5 s |

@@ -3,7 +3,7 @@
 Every value below was computed with the reference BLAKE3 implementation (the `blake3` crate,
 1.8.7: `derive_key` for `H`, keyed XOF for the mask stream, the `hazmat` chaining values for
 the tree) and a bitwise CRC32C. An implementation that reproduces them has the derivations of
-`Protocol.md` §4.3, §5.3, §6.1, §6.3, §6.4, §10.1, §10.7, §12.3, §12.4 and §14.2 right, and those of the
+`Protocol.md` §4.3, §5.3, §6.1, §6.3, §6.4, §7.4, §10.1, §10.7, §12.3, §12.4 and §14.2 right, and those of the
 extensions named in the headings. Ed25519 signatures were made with `ed25519-dalek` 2.2.0 and pass its
 `verify_strict`, except the five of the section on rejected signatures, which it rejects; X25519 and the key conversion are `curve25519-dalek` 4.1.3, ChaCha20 and
 ChaCha20-Poly1305 the `chacha20` 0.9 and `chacha20poly1305` 0.10 crates, SHA-1, SHA-256 and
@@ -21,7 +21,8 @@ The values from the second routing ID on, the edge cases of the tokeniser, the r
 signatures and forms, the whole datagrams and everything after the first tree are printed by the generator in
 [`vectors-gen/`](vectors-gen/) (`tok.py`, then `cargo run --release -- words.txt`). The
 sections from the version 2 torrent on, and those after the live segment record, are its
-output as it stands.
+output as it stands. The eD2K hashes (§7.4) are not from the generator; they were checked with a
+separate RFC 1320 MD4 in Python.
 
 ## Sample inputs
 

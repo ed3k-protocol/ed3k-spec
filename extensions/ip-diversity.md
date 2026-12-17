@@ -1,6 +1,6 @@
 # Extension: IP diversity limits (`ip-diversity`)
 
-**Status:** draft 0.3 (2026-12-10: per-family routing-table density thresholds and `key-puzzle` anomaly trigger, §7.1; 0.2 2026-10-13). **Required in version 1.**
+**Status:** draft 0.4 (2026-12-17: private addresses outside §2, closest set defined, §1, §2.3; 0.3 2026-12-10: per-family routing-table density thresholds and `key-puzzle` anomaly trigger, §7.1; 0.2 2026-10-13). **Required in version 1.**
 **Extends:** [`Protocol.md`](../Protocol.md) §6.3, §10.2, §10.3 and §10.4. § = this document unless a document is named.
 **Capability:** none. Each node applies the limits to what it accepts; nothing on the wire changes.
 
@@ -27,9 +27,9 @@ Every public address belongs to three groups; a limit counts contacts per group.
   empty, `Protocol.md` §4.3) **exempt** from every limit of §2, as from the routing ID check
   (`Protocol.md` §6.3). Public network: not exempt, but never contacts there, so no limit meets
   them. `100.64.0.0/10` is neither private nor global unicast; exempt nowhere.
-- Where a private address is counted per host address in a named network (relay reservations,
-  punch and `PROBE` limits), the host is the IPv4 /32 or IPv6 /128, not the /64 (`Protocol.md`
-  §9.2).
+- Wherever else ed3k counts or tells apart by host, site or block, in `Protocol.md` or an extension,
+  and doesn't exempt private addresses, one in a named network is its own host, site and block:
+  IPv4 /32 or IPv6 /128, not the /64 (`Protocol.md` §9.2).
 - LAN peer ([`lan-discovery.md`](lan-discovery.md)): no Kad contact, stores no record; no limit
   here counts it, in any network.
 - Addresses `Protocol.md` §8.2 rejects (Teredo, 6to4, documentation, multicast): never contacts,
@@ -100,8 +100,8 @@ unasked", and not towards the minimum of answers M (`Protocol.md` §10.4).
 ### 2.3 Closest set
 
 Closest set = R closest queried nodes that answered and may hold a closest-set slot
-(`Protocol.md` §10.4: `Hello` in that family with `ROUTER` and `nat = 1`; for a version-1 kind
-also `responsible`), within the per-lookup limits of §2.2. R = 4 for a search, 8 for a store
+(`Protocol.md` §10.4: `Hello` in that family with `ROUTER` and `nat = 1`, any active network-upgrade
+requirement met (`Protocol.md` §16); for a version-1 kind also `responsible`), within the per-lookup limits of §2.2. R = 4 for a search, 8 for a store
 (`Protocol.md` §10.4). The one definition; exists from the first answer, changes as the lookup runs.
 
 - Answered nodes taken closest first; a node is left out when those taken before reach a limit
