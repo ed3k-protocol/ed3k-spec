@@ -271,7 +271,7 @@ salt(8) ‖ mask( magic(4) ‖ kp(1) ‖ pad(pad_len) ‖ body )
 
 | Field | Meaning |
 |---|---|
-| `salt` | 8 random bytes in clear, fresh per datagram (resent datagram re-masked under new salt). `salt[0]` MUST NOT be `0xE3`, `0xE4`, `0xE5`, `0xC5`, `0xD4`, `0xA3` or `0xB2` (re-roll): eD2K/eMule UDP plaintext headers, so a legacy node at a stale address won't parse a stray ed3k datagram as one. Receiver does not check it |
+| `salt` | 8 random bytes in clear, fresh per datagram (resent datagram re-masked under new salt). `salt[0]` MUST NOT be `0xE3`, `0xE4`, `0xE5`, `0xC5`, `0xD4`, `0xA3` or `0xB2` (re-roll): eD2K/eMule UDP plaintext headers, so a legacy node at a stale address won't parse a stray ed3k datagram as one. ed3k decoding (§4.5) does not check it; a socket shared with eD2K routes on it (§14.1) |
 | `magic` | `0x65 0x33 0x6B 0x01` (`"e3k"`, version 1). Checked after unmasking |
 | `kp` | bits 7-6 `kind`, bits 5-0 `pad_len` (0–63) |
 | `pad` | `pad_len` random bytes |
@@ -356,8 +356,10 @@ keystream). Enough because a `DATA` datagram holds one packet (above); a multi-p
     datagrams and drop duplicates before handing them to QUIC.
   - Anyone knowing both addresses can fill the 4 places with forged pieces, so a sender whose
     handshake got no answer after 2 *(initial)* fragmented attempts sends the next unsplit.
-    Attempts counted per connection and long-header packet type, never reset: 3rd flight of a
-    type and all later go unsplit. An arriving datagram is not an answer (a path dropping
+    Attempt = one flight: the datagrams QUIC sends at once carrying that packet type, first
+    sending or resend. A datagram counts under the type of its first long-header packet (others
+    coalesced after it don't count). Attempts counted per connection and type, never reset: 3rd
+    flight of a type and all later go unsplit. An arriving datagram is not an answer (a path dropping
     fragments can still carry other packets).
 - `DATA` datagrams SHOULD carry `pad_len = 0` once the packet exceeds 256 bytes; smaller ones
   SHOULD be padded randomly. A `DATA` datagram whose QUIC datagram is at maximum size MUST carry
@@ -441,7 +443,9 @@ A node MUST limit the new connections it accepts from one peer.
 
 - **Only completed handshakes count.** Address then validated, key proven (T1, T3), so a forged
   source address cannot get another node banned. A resumed connection counts as new. Nothing
-  counted, nobody banned, on packets before that point.
+  counted, nobody banned, on packets before that point. Every completed handshake counts in both
+  rows, also one then closed with `BUSY` by a rule of this section: a peer retrying against a
+  full host budget or open-connection limit uses up its node-ID budget too.
 - During a ban, the node closes a handshake of that node ID once the key is known. Open
   connections of a banned node ID are closed.
 - **Host address never banned for its budget.** Several nodes share one address behind a
@@ -454,8 +458,8 @@ A node MUST limit the new connections it accepts from one peer.
   ≤ 256 *(initial)* with peers in one site
   ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §1). A further connection from
   there is closed with `BUSY` once its handshake completes. Both directions count, but only
-  accepted ones are closed: dialling beyond the limits is local policy. Such a connection still
-  counts in the rows above. Private addresses exempt where exempt from the host-address row
+  accepted ones are closed: dialling beyond the limits is local policy. Such a closed connection
+  still counts in both rows above. Private addresses exempt where exempt from the host-address row
   (below). A node with `INDEX` capability MAY use wider limits.
 - An address ban, caused only by bad blocks (§12.3), drops that address's datagrams that would
   start a new flow while it lasts.
@@ -474,6 +478,16 @@ A node MUST limit the new connections it accepts from one peer.
   one whose client (its opener) has the lower node ID compared as unsigned bytes, open nothing new
   on the other, and close it with `CLOSED` once no exchange is open on it and ≥ 5 s *(initial)*
   passed since it lost: exchanges the peer opened on it before it knew can still be on their way.
+  A file stream (§12.1) on the losing connection is moved at once by its downloader: it opens a
+  file stream for the same file on the kept connection, a replacement keeping position or slot
+  (§12.5), which closes the old one. A losing connection still open 60 s *(initial)* after it
+  lost is closed with `CLOSED`, its exchanges void.
+- **Peer restarted, own connection open.** A connection arriving from a peer while this node holds
+  its own outbound connection to it in that family, open ≥ 5 s *(initial)*, may come from a peer
+  that lost state; the simultaneous-dial rule above would keep the dead one. So the node probes its
+  old connection with a QUIC PING as under **Same opener twice** (below): no ACK or other QUIC
+  packet within 5 s *(initial)* → old one closed, its exchanges void, new one kept; else the rule
+  above decides.
 - **Same opener twice.** A node that lost state (restart) dials again while the peer still holds
   the old connection: two of one family with one opener, which it MUST NOT open while it holds
   one. Peer serves the new one once authenticated (QUIC handshake done, key proven, §4.1) and
@@ -512,7 +526,7 @@ before any raw byte. An extension adding such a message says so here; a node not
 answers `Error{UNSUPPORTED}` and closes the exchange (§5.2), so following bytes are never read
 as frames.
 
-A frame header does not parse when `tag` or `len` is a varint > 10 bytes, `len` is above 1 MiB
+A frame header does not parse when `tag` or `len` is a varint > 10 bytes or above 2⁶⁴ − 1 (10th byte above 1), `len` is above 1 MiB
 (§5.2), or the exchange ends inside it. An exchange ending, or reset, before a frame's first
 byte holds no header: it failed (§5.2); connection stays open. A varint longer
 than its value needs is accepted (§0).
@@ -717,6 +731,9 @@ No user hash, key or signature in `Hello`: the transport already delivered and v
 (T1), and the node ID is computed from it.
 
 - `agent` and `nick` at most 64 bytes each; longer makes the `Hello` malformed.
+- `observed`, `ep4` or `ep6` of a wrong length makes the `Hello` malformed (§0). One of right
+  length at an address not acceptable (§8.2 (7), and (8) in a named network; also port 0, an
+  IPv4-mapped address, `fe80::/10`) reads as absent; the `Hello` stands.
 - A `nat` above 3 reads as 0.
 - A receiver ignores capability bits this version reserves or does not define.
 - `ep4`/`ep6` are what the node advertises. Absent → nothing advertised in its family, the
@@ -958,6 +975,11 @@ Comparison with alternatives: [`docs/hash-comparison.md`](docs/hash-comparison.m
 it is the eD2K identity, letting a dual-protocol client resolve an eD2K link on ed3k and download
 one file from both networks at once.
 
+eD2K hash as eMule computes it: parts of 9,728,000 B, last one shorter; part hash = MD4 of the
+part. Size below 9,728,000 B (0 included): MD4 of the file. Else MD4 of the part hashes joined in
+order; a size that is an exact multiple of 9,728,000 B gets one more, empty part, hash
+`MD4("")` = `31d6cfe0d16ae931b73c59d7e0c089c0`. Vectors: [`tests/vectors-v1.md`](tests/vectors-v1.md).
+
 - In version 1 a sender that computed the eD2K hash over its own complete, verified copy of the
   file MUST include it. A sender having the pair only from others does not pass it on.
 - A receiver MUST accept records without it and MUST NOT use it as a key in any ed3k message.
@@ -1024,7 +1046,7 @@ single-stack IPv6 publishers); fully separate instances per family were rejected
    the local network ([`extensions/lan-discovery.md`](extensions/lan-discovery.md) §3). Because an
    18-byte wire endpoint carries no interface scope (`sin6_scope_id`), `fe80::/10` link-local
    addresses MUST NOT be advertised or accepted in wire endpoints (`Peer`, `Hello.ep6`,
-   `KadAnswer`, `Punch`) even in named networks; they are used only via local-network discovery
+   `Hello.observed`, `KadAnswer`, `Punch`) even in named networks; they are used only via local-network discovery
    ([`extensions/lan-discovery.md`](extensions/lan-discovery.md)), where the receiving socket
    supplies the scope. On the public network a private address is never inserted into a routing
    table, stored in a record or handed out.
@@ -1085,8 +1107,8 @@ A report counts only if all hold:
 - Names a public address. Not counted: report of a private, loopback, link-local or unique-local
   address, or from a peer reached at one.
 
-In a named network a private address is its own site: sites of this section, §9.3 and §9.4 are
-host addresses (IPv4 /32, IPv6 /128). Likewise a private address's host address is IPv4 /32 and IPv6 /128
+In a named network a private address is its own site: sites of unasked connections (below),
+§9.3 and §9.4 are host addresses (IPv4 /32, IPv6 /128). Reports never count from one (above). Likewise a private address's host address is IPv4 /32 and IPv6 /128
 wherever ed3k counts per host address: reservations of §9.4, punch and `PROBE` limits of §9.5,
 extensions. §9.4's site limit then does not bind (site = host).
 
@@ -1112,7 +1134,8 @@ endpoint adopted last to another, also through a time without one, is an observe
 **Retention while quiet.** Once an endpoint (or address) is adopted in a family, a quiet node that
 opens no new outbound connections for 60 min keeps its last adopted endpoint and routing ID until
 another endpoint takes the lead, **Address moved** fires after a local signal, or the node goes
-offline (§10.2). A `ROUTER` still refreshes its view through §10.2 maintenance connections.
+offline (§10.2). Reports aging out do not drop it, nor do new reports while no other endpoint has
+the lead (e.g. the first one or two after the quiet time, naming another endpoint). A `ROUTER` still refreshes its view through §10.2 maintenance connections.
 
 While no endpoint has the lead, a node adopts its own socket's address and port where no NAT can
 be in front: if address acceptable (§8.2 (7)) and operator declared node open in that family
@@ -1395,7 +1418,7 @@ declining answer causes I to try T's remaining listed relays in the same try (st
 malicious relay cannot lock out T; once every listed relay declines (or fails), the try ends (also
 if T's `PROBE`s arrived) and I does not punch T again for 30 min *(initial)* (step 5); an already
 completed handshake stands. An answer whose acceptable endpoints are all in families I cannot dial
-is no decline but leaves no family to try through that relay: treated likewise.
+(I has no local address of that family to send from, so its `Punch` carries no endpoint there) is no decline but leaves no family to try through that relay: treated likewise.
 
 Pairs that cannot work (`symmetric` on both sides in a family both need) are not punched. I
 doesn't know T's class before T answers, and `nat` holds for one connection's family only, so the
@@ -1908,13 +1931,16 @@ Rules:
   renewing, an absent or empty entry leaves any already-stored name unchanged). Each at
   most 255 B of UTF-8; longer, or more entries than targets → `Error{MALFORMED}`. A storing node
   keeps a name with the record of its target (a newer non-empty name replaces it) and returns it in
-  `KadAnswer.file_names`, one per entry of `sources`; shorter list reads empty for missing entries.
+  `KadAnswer.file_names`, one per entry of `sources`; shorter list reads empty for missing entries,
+  entries past the last of `sources` ignored.
   A searcher shows these names as names others give the file, a claim like `FileInfo.name`.
 - `store` answered per record in `results`, ordered by `Store` field number, within a repeated
   field by its order; then one per `also` target. Record fields:
   `source` (1), `files` (2), `note` (3), `head` (5), `members` (7), `sealed` (9), `anon` (10),
   `aliases` (11), `names` (13), `mail` (15). `http` (4), `links` (12), `file_names` (14), `proxy` (16) and `service` (17) belong to the `source` record, no
-  entry; nor `signer` and `also` themselves. Shorter list reads `STORED` for missing
+  entry; nor `signer` and `also` themselves. A storing node MUST answer every record and `also`
+  target it did not store with its code; only trailing `STORED` entries, or a list of `STORED`
+  alone, may be left out. Shorter list reads `STORED` for missing
   entries, like an absent list; extra entries ignored; an unknown `StoreResult` enum value reads as
   `REJECTED`. `sites` shorter than the list it counts reads 0 for missing entries. Record failing a
   check (§10.7) or not of `kind` → `REJECTED`; `Store` with no record for `kind` →
@@ -2562,9 +2588,11 @@ uploader answers `Error{DENIED}`, closes the file stream. Queue entry kept 30 mi
   answers with an empty `FileRequest`, and uploader ignores every `BlockRequest` until it
   arrives: one that crossed the `FileStatus` is neither served nor an offence. To avoid an
   already in-flight `FileRequest` (or 30-min `ping` reply) prematurely clearing that barrier, the
-  uploader MUST keep ignoring crossing `BlockRequest`s until it receives a `FileRequest` sent after
-  the `FileStatus` was acknowledged (or while any packet containing that `FileStatus` has not yet been
-  acknowledged at the transport layer). With a new slot ranges are counted from zero.
+  uploader MUST keep ignoring crossing `BlockRequest`s until it reads a `FileRequest` that arrived
+  after every packet carrying that `FileStatus` was acknowledged at the transport layer. A
+  `FileRequest` sent before the downloader read the `FileStatus` can still arrive later when resent
+  after loss; a crossing `BlockRequest` read after it is then refused as above (`DENIED`, entry
+  kept). Rare; accepted. With a new slot ranges are counted from zero.
 
 ### 12.3 `Block`
 
@@ -2736,6 +2764,10 @@ created. `HashRequest` → `Error{MALFORMED}` when `count` is 0, `first + count`
   *(initial)* → failed; downloader asks another source for those values. One arriving while
   one is unanswered → `Error{BUSY}` (doesn't close the stream); a downloader whose request timed
   out sends no further `HashRequest` on that stream.
+- While the downloader is queued (`rank` above 0) a `HashRequest` asks for at most 1,024
+  *(initial)* values (32 KiB, within 30 s at ~1 KiB/s); uploader answers a larger one
+  `Error{BUSY}`, not closing the stream.
+- Values counted below are `cvs` values; proof values count nowhere.
 - Uploader answers at most 2 n values per node ID and file within 24 h *(initial)*, all streams
   together; `Error{BUSY}` beyond. A new stream doesn't renew the count. Uploader MUST also enforce
   per-host (64,000 *(initial)* values/min per IPv4 /32 or IPv6 /64), per-site (256,000 *(initial)*
@@ -2762,7 +2794,9 @@ downloader's downloads. An uploader MUST also bound total queue entries per host
 exempt as in §4.6), answering `Error{BUSY}` beyond. A downloader has at most one file stream open
 to an uploader; several
 files wanted from one uploader are asked for in turn, within that one entry. A file stream for another file replaces the request,
-keeping the position, or the slot if granted ("Several files in one turn" below). Uploader
+keeping the position, or the slot if granted ("Several files in one turn" below); so does one for
+the same file moved off a losing duplicate connection (§4.6), which is no switch and counts
+nowhere. Uploader
 closes the old stream only after answering the new one's first `FileRequest` with a
 `FileStatus`, first finishing the `Block` it is sending on the old one. Old stream's outstanding
 ranges are then void; ranges count from 0 on the new one. A `Block` cut short on a replaced
@@ -3022,7 +3056,9 @@ characters). Holds for every link here and in the extensions.
 
 - Parameters in any order. Value is UTF-8, percent-encoded per RFC 3986; `+` is a plus sign, not
   a space. Invalid percent-escapes, non-UTF-8 decoded values, or a URI `#fragment` make the link
-  invalid. Reader ignores unknown parameters. Writer writes `ep` as the template shows, with `[`,
+  invalid. Reader ignores unknown parameters, empty components (`&&`, a trailing `&`) and
+  parameters without `=`, known names included; a link left without `b3` or `sz` so is invalid
+  (below). Writer writes `ep` as the template shows, with `[`,
   `]` and `:` as is; reader also accepts them percent-encoded.
 - `dn` may be absent; a link without it is valid. Before using `dn` as a local file name, a client
   MUST strip or replace path separators (`/` and `\`), control characters, and `..` traversal
@@ -3038,7 +3074,8 @@ characters). Holds for every link here and in the extensions.
   - `sz` not a decimal number, has a sign or leading zero (`0` itself is a size), or is above
     2⁶⁴ − 1;
   - `ed3k:node` link has no `id`, no `ep`, or two `ep` of one family;
-  - `ep` not `ip:port` or `[ip6]:port` as the template shows, has port 0 or above 65535, holds an
+  - `ep` not `ip:port` or `[ip6]:port` as the template shows, has port 0 or above 65535, a port
+    or an IPv4 octet with a leading zero (`0` itself allowed), holds an
     IPv4-mapped IPv6 address, or has an address §8.2 (7) does not accept (and (8) when the node
     using the link is in a named network; a link names no network, so a reader not yet knowing the
     network applies this check when it uses the link).
@@ -3182,11 +3219,13 @@ LowID source: hash known, address not; the hint then says the file is worth look
 - A file's sources from both networks feed one download. Availability kept internally as byte
   ranges; eD2K part bitmaps and ed3k piece bitmaps are both projections of it.
 - A peer reachable over both protocols MUST be used over ed3k only, for every file: while an ed3k
-  connection to it is up, or it holds a queue place or slot there, a client opens no eD2K
+  connection to it is up, or over ed3k either side holds a queue place or slot at the other (the
+  peer in the client's upload queue, or the client in the peer's), a client opens no eD2K
   connection to it, closes an open one, and refuses its eD2K upload requests for files it shares
   on ed3k. eD2K stays the fallback of §14.2 only while ed3k does not answer or lacks the file.
   The peer is matched by its derived user hash (§14.2) against the node ID. Without a derived
-  hash, a client MAY match a public IP that holds a queue place or slot for the same file. An
+  hash, a client MAY match a public IP that holds an ed3k queue place or slot for the same file,
+  in either direction. An
   address shared by several users (carrier-grade NAT, a relay) can so match a peer not on ed3k.
 
 ---
@@ -3300,7 +3339,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Keyword: minimum length (protocol / suggested default), keywords published per file | 2 bytes / 3 bytes, 40 |
 | Signed record: maximum size, clock tolerance | 1 KiB, 1 h |
 | Block, piece **(wire)** | 256 KiB, 4 MiB |
-| Hash exchange: block values per request max, per node ID and file within 24 h max, per host / per site per minute, global cap per minute min; answer awaited | 32,000, 2 × the blocks of the file, 64,000 / 256,000, 32,000; 30 s |
+| Hash exchange: block values per request max (while queued), per node ID and file within 24 h max (`cvs` only), per host / per site per minute, global cap per minute min; answer awaited | 32,000 (1,024), 2 × the blocks of the file, 64,000 / 256,000, 32,000; 30 s |
 | Outstanding block ranges; hung-disk read timeout (§12.2) | 16; 45 s |
 | Block compression: least saving, blocks skipped after miss | 1/8, 15 |
 | Bad block, protocol fault or failed `HashAnswer`: source not used for that file | 4 h |
@@ -3324,7 +3363,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Open connections with peers at one host address / in one site, max | 64 / 256 |
 | Ban after exceeding connection budget: node ID; host address (further connection is refused instead) | 24 h; none |
 | Same opener twice: old connection replaced when silent after new handshake for | 5 s |
-| Simultaneous dial: connection that lost is kept, min | 5 s |
+| Simultaneous dial: connection that lost is kept, min / max; own outbound connection probed when a dial arrives and it is older than | 5 s / 60 s; 5 s |
 | Source exchange freshness | 1 h |
 | Anonymous paths: hops per direction, entry hops, kept for (rotated earlier after build-answer failures), paths outwards, gates | 0–3, 3, 30 days (3), 4, 4 |
 | Anonymous paths, hop: paths per neighbour, streams per path, further exchanges per path, held per stream and direction, base rate, lookups per path, dials per path / per neighbour | 8, 64, 65, 256 KiB, 16 KiB/s, 20 per minute, 4 / 16 per minute |
@@ -3411,7 +3450,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 
 - Test vectors are in [`tests/vectors-v1.md`](tests/vectors-v1.md): node ID, routing ID, record
   and keyword targets with tokeniser edge cases, one signed record with the signatures and forms
-  §10.7 rejects, user hash, obfuscation keys and whole datagrams of each kind, the §12.4 tree, the
+  §10.7 rejects, eD2K hashes at part boundaries (§7.4), user hash, obfuscation keys and whole datagrams of each kind, the §12.4 tree, the
   key conversion of §6.4, of the extensions: hop keys, signatures of a set and its grant, one
   canonical torrent manifest, sealed forms of a hidden set and of a friend record, LAN announce,
   one live segment record, key puzzle, a Usenet post, the

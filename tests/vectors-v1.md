@@ -324,6 +324,17 @@ The two pieces, put together in the order of `idx`, are the body of the `HANDSHA
 the `DATA` datagram 71 bytes are masked: the 5 of the header, the 2 of the padding and the
 first 64 of the packet. Its last 16 bytes are the packet's own (`40` … `4f`).
 
+## eD2K hash (§7.4)
+
+Files of zero bytes:
+
+| Size | eD2K hash |
+|---|---|
+| 0 | `31d6cfe0d16ae931b73c59d7e0c089c0` (MD4 of the empty input) |
+| 9,727,999 | `ac44b93fc9aff773ab0005c911f8396f` (one part: MD4 of the file) |
+| 9,728,000 | `fc21d9af828f92a8df64beac3357425d` (MD4 of the part hash ‖ `MD4("")`) |
+| 19,456,000 | `114b21c63a74b6ca922291a11177dd5c` (two parts ‖ `MD4("")`) |
+
 ## Derived eD2K user hash (§14.2)
 
 ```
