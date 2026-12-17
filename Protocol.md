@@ -489,11 +489,11 @@ A node MUST limit the new connections it accepts from one peer.
   picks the new one; where an extension has no such rule, its opener closes the old one once the
   new one is answered. Room media streams follow their room exchange; a service session
   ([`extensions/service.md`](extensions/service.md) §3.1): once its open calls end, consumer closes
-  it and opens a new one there; the losing connection stays open for those calls alone, at most 10 min
+  it and opens a new one there; the losing connection stays open for that session and its calls alone, at most 10 min
   *(initial)* after it lost. A leaf repeats its `Relay{reserve = true}` there (§9.4). A path of
   [`extensions/hops.md`](extensions/hops.md) can't move: its owner builds another. A losing
   connection still open 60 s *(initial)* after it lost is closed with `CLOSED`, its exchanges void; with
-  a service call open only the other exchanges end then.
+  a service call open only exchanges of no service session end then.
 - **Peer restarted, own connection open.** A connection arriving from a peer while this node holds
   its own outbound connection to it in that family, open ≥ 5 s *(initial)*, may come from a peer
   that lost state; the simultaneous-dial rule above would keep the dead one. So the node probes its
@@ -3341,7 +3341,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Dual-stack head start for IPv6 | 250 ms |
 | Kad: K, α, contacts per answer, R (search / store) | 10, 3, 16, 4 / 8 |
 | Kad: nodes that must answer before lookup may stop, M (search / store) | 5 / 9 |
-| Kad: dialled-in contacts per bucket | 5 |
+| Kad: dialled-in contacts per bucket; check waits for open exchanges max | 5; 60 s |
 | Kad: bucket refreshed after, contact verified again after, second attempt after failed one | 60 min, 60 min, 5 min |
 | Kad, own network down: offline after no connection or datagram for, with failed dials or requests to different sites at least; maintenance after offline, address change or sleep spread over; timer late by that shows sleep | 2 min, 4; 5 min; 2 min |
 | Kad: time for one node to answer, longest lookup | 5 s, 60 s |
@@ -3391,7 +3391,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Open connections with peers at one host address / in one site, max | 64 / 256 |
 | Ban after exceeding connection budget: node ID; host address (further connection is refused instead) | 24 h; none |
 | Same opener twice: old connection replaced when silent after new handshake for | 5 s |
-| Simultaneous dial: connection that lost is kept, min / max; own outbound connection probed when a dial arrives and it is older than | 5 s / 60 s; 5 s |
+| Simultaneous dial: connection that lost is kept, min / max / max with a service call open; own outbound connection probed when a dial arrives and it is older than | 5 s / 60 s / 10 min; 5 s |
 | Source exchange freshness | 1 h |
 | Anonymous paths: hops per direction, entry hops, kept for (rotated earlier after build-answer failures), paths outwards, gates | 0–3, 3, 30 days (3), 4, 4 |
 | Anonymous paths, hop: paths per neighbour, streams per path, further exchanges per path, held per stream and direction, base rate, lookups per path, dials per path / per neighbour | 8, 64, 65, 256 KiB, 16 KiB/s, 20 per minute, 4 / 16 per minute |

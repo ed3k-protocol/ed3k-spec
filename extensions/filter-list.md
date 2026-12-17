@@ -102,7 +102,8 @@ enum Verdict {
   the client says so.
 - A user's own verdicts are their own list, kept by the client. A client MAY let the user
   publish it as a set; that is how lists come into being. Its author key SHOULD be its own key,
-  not the node key, so the list does not name the node.
+  not the node key, so the list does not name the node. Times signed with it
+  (`FilterList.created`, set records): [`hops.md`](hops.md) §1 **Clock**.
 
 ---
 

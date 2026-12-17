@@ -198,7 +198,7 @@ message RoomInfo {
 - **`listed`** reads, never fails: 0 in a room with a secret; more than `issued` + 30 days *(initial)* reads
   as that. Owner sets it and, while room stays listed, signs a new room info before half of it passed.
 - **Changes take effect at once.** A key dropped from `mods` signs nothing more that counts, and
-  its admits, bans, lifts, `KeyDrop`s and retractions of others' posts stop counting (§2.2, §2.3, §3.2, §2.8); one arriving later is
+  its admits, bans, lifts, `KeyDrop`s and retractions that counted only by its being a moderator (§2.8) stop counting (§2.2, §2.3, §3.2); one arriving later is
   dropped, as from any non-moderator (§4.4), but a retraction: a post as any, kept and passed on, it only
   doesn't count (§2.8). Owner dropping a moderator re-admits members it
   wants kept and re-bans those it wants out. Member ID added to `banned` is banned as by §2.3,
