@@ -96,7 +96,7 @@ Terms: **piece** = 4 MiB aligned file range, **block** = 256 KiB ([`Protocol.md`
   *(initial)* → proxy ends it like a late payment. Only time counts in which paid, fetched bytes
   wait for the buyer: not waiting for hoster, payment or hold, nor the proxy's own upload limit. I.e. any time
   queued bytes don't go out and no upload grant is awaited; a slow line counts as a slow reader. Proxy may refuse such files above a max size of
-  its choice (initial 1 GiB) → `REFUSED{TOO_LARGE}`; at most 1 *(initial)* such link reserved
+  its choice (initial 8 GiB) → `REFUSED{TOO_LARGE}`; at most 1 *(initial)* such link reserved
   at a time (§3, queued entries included), further → `REFUSED{BUSY}` unless it displaces a queued
   one (§3). Only while fetched from
   the hoster: a whole blob from the store is sent with `resumable` = true, an ordinary proxy

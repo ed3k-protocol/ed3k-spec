@@ -199,7 +199,8 @@ message RoomInfo {
   as that. Owner sets it and, while room stays listed, signs a new room info before half of it passed.
 - **Changes take effect at once.** A key dropped from `mods` signs nothing more that counts, and
   its admits, bans, lifts, `KeyDrop`s and retractions of others' posts stop counting (§2.2, §2.3, §3.2, §2.8); one arriving later is
-  dropped, as from any non-moderator (§4.4). Owner dropping a moderator re-admits members it
+  dropped, as from any non-moderator (§4.4), but a retraction: a post as any, kept and passed on, it only
+  doesn't count (§2.8). Owner dropping a moderator re-admits members it
   wants kept and re-bans those it wants out. Member ID added to `banned` is banned as by §2.3,
   with no end.
 - Room info can turn a room closed or back. When it turns closed, a moderator starts a
@@ -277,7 +278,7 @@ message Ban {
 
 ```protobuf
 message Presence {
-  uint64 issued = 1;
+  uint64 issued = 1;          // rounded and shifted clock (§1.1)
   uint64 expires = 2;         // at most issued + 15 min (initial)
   string nick = 3;            // at most 64 B of UTF-8
   bool   left = 4;            // the member has left
@@ -309,7 +310,7 @@ message Presence {
 
 ```protobuf
 message RoomPost {
-  uint64   sent = 1;          // Unix time in seconds, by the author's clock
+  uint64   sent = 1;          // Unix time in seconds, member key's rounded and shifted clock (§1.1)
   RoomText text = 2;          // public room
   bytes    sealed = 3;        // private and closed room: nonce(12) ‖ ChaCha20(k_msg, nonce, serialised RoomText) (§3)
   uint64   gen = 4;           // closed room: the generation of k_post; 0 otherwise
@@ -473,7 +474,8 @@ An author MAY change the text of its own post, or take it back, with a further p
   neither shown, fetched nor served (§4.6).
 - Client signs it with the target's member key, never another: that would link both. Key gone → no edit. A moderator signs with its own.
 - A moderator's client SHOULD show posts not shown by this section as a count per author, with invites (§2.7).
-- Once it counted, a reader MAY let it count for good, except a moderator's of another's post: owner shortening a window needn't bring text back.
+- Once it counted, a reader MAY let it count for good, except one that counts only because its author is a moderator (another's post,
+  or its own after `retract_secs`): owner shortening a window needn't bring text back.
 - `text` stays required (§2.5), for clients predating this, which show a further post: an edit carries the
   whole new text, ≤ 4,096 B, one post; a retraction a fixed line such as "Message deleted".
 - **Hides, doesn't erase.** Nodes keep and pass on both posts as they arrived, in a room with a secret also ones that can't

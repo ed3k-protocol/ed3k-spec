@@ -59,15 +59,19 @@ own node ID (`Protocol.md` §6.1). Everything it does through a path it does und
   - **Reading** r = `floor((now − shift) / 30) × 30` *(initial)*: rounded down, never ahead of
     the clock. Every Unix time signed or sent under the key SHOULD come from r: a point in time
     (`issued`, `sent`, `start`, `created`, `time`, `since`, `minute`, `day`, epoch) = r, or r / 60
-    etc.; an end (`expires`, `until`, `deadline`) = r + its span. Never `now`.
-  - `shift` = 30 to 270 s *(initial)*, **one per signing key**, never shared: a shared shift ties
+    etc.; an end (`expires`, `until`, `deadline`) = r + its span. Never `now`. So too the day or hour a
+    rotating Kad target of such a key is made of: a store right at the turn would show the clock. Readers
+    ask two periods around a turn anyway.
+  - `shift` = 30 to 270 whole seconds *(initial)*, **one per signing key**, never shared: a shared shift ties
     the keys. Kept with the key; derived from its private key (e.g.
     `H("ed3k v1 clock shift", seed)`) so a key moved to another node keeps it; never from public data. New key,
     new shift.
   - **Strictly later.** Where a time must be later than the key's last of the same kind
     (`Gates.issued`, a presence, an own post's `sent`, ban/admit per member, `expires` of a record
     replacing its own one, `Protocol.md` §10.7 **Newer**), it is last + 1 s when r gives none
-    later. Node keeps `last` per kind with the key, across restarts.
+    later. Node keeps `last` per record identity
+    (its Kad target, room and kind, member, …) with the key, across restarts: one for all records of a kind
+    would run ahead of the clock.
   - **Build `time`** (§2.3) travels on the node key's connection: own shift drawn anew per build,
     never a key's shift (that would tie it to the key's records).
   - **Margin.** r lags the clock by 30 to 299 s. A check with tolerance T leaves T − 300 s for
@@ -807,7 +811,7 @@ GATE = 12;
 Gates gates = 10;
 
 message Gates {
-  uint64 issued = 1;          // Unix time; the later record replaces the earlier
+  uint64 issued = 1;          // Unix time, anonymous key's rounded clock (§1); the later record replaces the earlier
   repeated Gate gates = 2;    // 1 to 4
 }
 

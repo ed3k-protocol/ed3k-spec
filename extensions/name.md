@@ -730,7 +730,8 @@ the user said yes.
   there). The new version is in `parts.json` from then on. One post waiting per set; another →
   429.
 - **Author key.** One key per set by default, made at the first post and kept (the node key would
-  tie posts to the node); user MAY choose one key for several sets. A set with issuers needs a key
+  tie posts to the node); user MAY choose one key for several sets. Times signed with it:
+  [`hops.md`](hops.md) §1 **Clock**. A set with issuers needs a key
   with a certificate of one of them: client asks for one (§3.2 there: from outside ed3k) and
   refuses the post without it.
 - Client re-stores the record of a part authored here as `multi-author-set.md` §3.4 says.

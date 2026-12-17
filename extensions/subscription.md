@@ -72,7 +72,7 @@ message Offer {
   bytes  scope = 1;           // 16 B
   uint64 issued = 2;          // Unix time in seconds; a later offer replaces an earlier one; at most 1 h ahead
   uint64 t0 = 3;              // start of epoch 0, Unix time in seconds
-  uint32 period = 4;          // length of one epoch in seconds, 60 to 2,678,400
+  uint32 period = 4;          // length of one epoch in seconds, 600 to 2,678,400
   SignedChain chain = 5;      // the current season (§4.2)
   repeated bytes issuers = 6; // 32 B Ed25519 keys that may sign passes besides the publisher; at most 8
   string price = 7;           // for display, at most 128 B of UTF-8, for example "4.99 EUR / month"
@@ -566,7 +566,8 @@ KeyAnswer.private_proof  = H("ed3k v1 paid private answer", k ‖ requester's no
   `season.seq > have_seq`), and held or computable, of that epoch's season (§4.2). In an epoch's last 10 %, at most 10 min
   *(initial)*, the next epoch counts as current, so keys spread before needed. A holder or
   broadcaster under a hidden key ([`hops.md`](hops.md) §1 **Clock**) takes current epoch and that
-  window by its reading: its exact switch moment would show its clock.
+  window by its reading: its exact switch moment would show its clock. So it switches up to 5 min late, and
+  a pass begins and ends up to 5 min late with it (why `period` isn't below 600 s, §3).
 - Never more than the pass covers. A node holding only later keys of the season computes the
   covered one (§4.1).
 - **Expired pass.** A viewer pass no longer covering the current epoch is still answered: newest

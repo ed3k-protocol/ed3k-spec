@@ -786,10 +786,11 @@ function holdOf(address payer, address payee) external view returns (uint256 amo
   `Hold(address payer,address payee,uint256 amount,uint256 nonce,uint256 deadline)`, domain and
   65 bytes as for a receipt (§3). `nonce` MUST be above every nonce the payer used for that payee
   before (`holdNonces(payer, payee)`), so holds for different uploaders land in any order; not
-  necessarily the next number, so ms time serves, no read needed (an anonymous credit key, §9.1:
-  max(its reading × 1000, last nonce + 1), [`hops.md`](hops.md) §1 **Clock**; it lands on the public
-  ledger). Refused after
-  `deadline` (unix seconds). A signer SHOULD set it at most 10 min *(initial)* ahead: how long a
+  necessarily the next number, no read needed. **Every** credit key takes
+  max(its reading × 1000, last nonce + 1), last one kept across restarts, and `deadline` = the same reading
+  + 10 min *(initial)*: reading and shift of [`hops.md`](hops.md) §1 **Clock**, made from the credit key. Both land on the
+  public ledger; a rule of its own would mark an anonymous key (§9.1). Refused after
+  `deadline` (unix seconds). 10 min: how long a
   relay can keep a hold back.
 - `holdOf` returns both values as stored. Reader compares `until` with the time: a hold protects
   nothing once `until` passed.
@@ -1229,7 +1230,7 @@ with a credit address of its own:
   path, and the node's other credit address MUST NOT be used inside one.
 - Replaced when the anonymous key is, not more often (see the table).
 - Its times follow [`hops.md`](hops.md) §1 **Clock**: receipt `day` and the midnight of §3.1 by its
-  reading, `holdFor` `nonce` and `deadline` (§6.5) from it.
+  reading; `holdFor` `nonce` and `deadline` as any credit key's (§6.5).
 - **No transfer between the two addresses,** either direction, via no third address the node
   controls; the ledger shows every transfer for good. A client MUST NOT make one on its own and
   MUST warn a user who does.

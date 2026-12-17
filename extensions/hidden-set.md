@@ -119,7 +119,8 @@ message Sealed {
 **Storing**
 
 - Author stores the record on publishing a version, re-stores like a follower, and before
-  `expires` signs the same `data` with a later `expires`.
+  `expires` signs the same `data` with a later `expires`. Times and the target's day by the set key's
+  reading ([`hops.md`](hops.md) §1 **Clock**), `expires` later than its last.
 - Follower stores its held record under the current day's target, daily: at a random time
   others can't predict in the day's first 6 h *(initial)*, or at once when coming online later.
   Author need not be online.

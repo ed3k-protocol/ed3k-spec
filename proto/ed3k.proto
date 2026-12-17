@@ -1104,7 +1104,7 @@ message Offer {
   bytes  scope = 1;           // 16 B                                          subscription.md §3
   uint64 issued = 2;          // Unix time in seconds; a later offer replaces an earlier one; at most 1 h ahead (subscription.md §3)
   uint64 t0 = 3;              // start of epoch 0, Unix time in seconds; never changes
-  uint32 period = 4;          // epoch length in seconds, 60 to 2,678,400; never changes
+  uint32 period = 4;          // epoch length in seconds, 600 to 2,678,400; never changes
   SignedChain chain = 5;      // the current season                            subscription.md §4.2
   repeated bytes issuers = 6; // 32 B Ed25519 keys that may sign passes; at most 8
   string price = 7;           // for display, at most 128 B

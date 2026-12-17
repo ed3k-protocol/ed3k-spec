@@ -489,9 +489,11 @@ A node MUST limit the new connections it accepts from one peer.
   picks the new one; where an extension has no such rule, its opener closes the old one once the
   new one is answered. Room media streams follow their room exchange; a service session
   ([`extensions/service.md`](extensions/service.md) §3.1): once its open calls end, consumer closes
-  it and opens a new one there. A leaf repeats its `Relay{reserve = true}` there (§9.4). A path of
+  it and opens a new one there; the losing connection stays open for those calls alone, at most 10 min
+  *(initial)* after it lost. A leaf repeats its `Relay{reserve = true}` there (§9.4). A path of
   [`extensions/hops.md`](extensions/hops.md) can't move: its owner builds another. A losing
-  connection still open 60 s *(initial)* after it lost is closed with `CLOSED`, its exchanges void.
+  connection still open 60 s *(initial)* after it lost is closed with `CLOSED`, its exchanges void; with
+  a service call open only the other exchanges end then.
 - **Peer restarted, own connection open.** A connection arriving from a peer while this node holds
   its own outbound connection to it in that family, open ≥ 5 s *(initial)*, may come from a peer
   that lost state; the simultaneous-dial rule above would keep the dead one. So the node probes its
@@ -743,7 +745,8 @@ No user hash, key or signature in `Hello`: the transport already delivered and v
 - `agent` and `nick` at most 64 bytes each; longer makes the `Hello` malformed.
 - `observed`, `ep4` or `ep6` of a wrong length makes the `Hello` malformed (§0). One of right
   length at an address not acceptable (§8.2 (7), and (8) in a named network; also port 0, an
-  IPv4-mapped address, `fe80::/10`) reads as absent; the `Hello` stands.
+  IPv4-mapped address, `fe80::/10`) reads as absent, so does an `observed` of the other family than the
+  connection's; the `Hello` stands.
 - A `nat` above 3 reads as 0.
 - A receiver ignores capability bits this version reserves or does not define.
 - `ep4`/`ep6` are what the node advertises. Absent → nothing advertised in its family, the
@@ -1273,7 +1276,8 @@ other. Slot ends when the last holding connection closes or returns it. A forwar
 (§9.5) goes over the connection that reserved last and is still open, and over the other when
 that fails (exchange cannot be opened, or fails within the 5 s of §9.5 step 2). A timeout is not
 retried. A leaf moving its reservation off a losing duplicate connection (§4.6) reserves on the
-kept one the same way, but without a limit check: same family, same slot.
+kept one the same way, but without a limit check: same family, same slot. Only when the connection
+holding the slot lost and both come from the same host (IPv4 /32, IPv6 /64); else limits are checked.
 
 **Listing.** The list says how an initiator reaches the relay, not which family the punch uses
 (`Punch` carries both endpoints). A leaf MUST list a relay in `relays4` (resp. `relays6`) only
@@ -1566,7 +1570,8 @@ that family no longer has `ROUTER` set and `nat = 1` is removed from that family
 
 Contact dropped after two failed attempts in a row: failed connection attempt, or an answer
 counting as failed attempt (§10.3, §10.4). Counted per contact. Only a `KadAnswer` counting no
-failed attempt resets the count; an `Error` neither counts nor resets; a completed connection
+failed attempt, or the `Hello` on a connection this node dialled to check the contact (below),
+resets the count; an `Error` neither counts nor resets; any other completed connection
 does not reset. Second attempt 5 min *(initial)* after the first failed. One retry only: further
 failures before then count as the first, not as a second (several lookups that ask one busy
 contact at once fail together; counted each, they emptied a small table within a minute).
@@ -1575,8 +1580,11 @@ An emptied table: [`extensions/bootstrap.md`](extensions/bootstrap.md) §4.1.
 **Maintenance.** A bucket no lookup touched for 60 min *(initial)* gets a lookup for a random ID
 in its range. A contact unverified for 60 min *(initial)* is reconnected outbound and sent a
 `KadRequest`; failure counts toward the two above. Only a `KadAnswer` counting no failed attempt,
-on a connection this node dialled, verifies a table contact again and restarts its 60 min; a
-completed connection alone does not, nor an `Error`, nor connections the contact dialled in. Both
+on a connection this node dialled, verifies a table contact again and restarts its 60 min; so does the
+`Hello` of a check dial saying `ROUTER` and `nat = 1`, since of two connections (§4.6) the inbound one
+may stay and carry the `KadRequest`. Any other
+completed connection does not, nor an `Error`, nor connections the contact dialled in. A check dial
+closed with `BUSY` is no failed attempt. Both
 run in background: once due, each refresh runs after a random 0–60 min spread (staleness bounded
 to 60–120 min), so a quiet node neither keeps dead contacts nor bursts. Insertion obeys the
 per-bucket and per-table limits of
@@ -1618,7 +1626,9 @@ verify `ROUTER` and `nat = 1` in its `Hello`, proving the contact is genuinely r
 inbound connection from that peer already exists, the node opens this one-off outbound verification
 check regardless of §4.6's one-connection rule. Which of the two then stays is decided as for a
 simultaneous dial (§4.6), on both sides alike; the node doesn't close the check connection on its own
-account, else both could go. At most
+account, else both could go. While the inbound connection carries open exchanges the node SHOULD
+wait with the check, at most 60 s *(initial)*, then leave it out this time (contact not inserted, or
+checked at its next maintenance): the check could cut what can't move (§4.6). At most
 half a bucket, 5 of K = 10 *(initial)*, may be dialled-in; a further one is not inserted. The
 *dialled-in* mark stays while in the table, also after the outbound verification. Opening
 connections to a node is the cheapest way into its table; contacts found by own lookups are not
@@ -2601,14 +2611,11 @@ uploader answers `Error{DENIED}`, closes the file stream. Queue entry kept 30 mi
   `Block` after that `FileStatus` is a protocol fault (§12.3). With `recheck` above 0 the
   downloader doesn't answer, and the stream closes (§12.5). With `recheck` = 0 downloader
   answers with an empty `FileRequest`, and uploader ignores every `BlockRequest` until it
-  arrives: one that crossed the `FileStatus` is neither served nor an offence. To avoid an
-  already in-flight `FileRequest` (or 30-min `ping` reply) prematurely clearing that barrier, the
-  uploader MUST keep ignoring crossing `BlockRequest`s until it reads a `FileRequest` that arrived
-  in or after the packet completing the acknowledgement of all stream bytes of that `FileStatus`
-  (in whichever packets they were sent or resent). Should the answer arrive before that
-  acknowledgement, the barrier ends once the bytes are acknowledged and a later `FileStatus` with
-  `rank` = 0 was sent. A `FileRequest` sent before the downloader read the `FileStatus` can still
-  arrive later, e.g. when resent after loss; a crossing `BlockRequest` read after it is then refused as above (`DENIED`, entry
+  arrives: one that crossed the `FileStatus` is neither served nor an offence. `BlockRequest`s count
+  again from the first `FileRequest` read after that `FileStatus` was handed to the transport, also
+  in a slot given again meanwhile; a `FileRequest` read while it still waits to be sent doesn't count.
+  A `FileRequest` sent before the downloader read the `FileStatus` (an update, a 30-min `ping` reply)
+  can be that first one; a crossing `BlockRequest` read after it is then refused as above (`DENIED`, entry
   kept). Rare; accepted. With a new slot ranges are counted from zero.
 
 ### 12.3 `Block`
@@ -2775,7 +2782,7 @@ root, compares with `root`. Request for all blocks → empty proof. A one-block 
 (n = 1) needs no hash exchange: its root is the block's own output finalised as root (§7.2). A
 file of size 0 has the root of the empty input, no block and no hash exchange; complete once
 created. `HashRequest` → `Error{MALFORMED}` when `count` is 0, `first + count` exceeds n,
-`count` exceeds its limit, or n is at most 1.
+`count` is above 32,000, or n is at most 1. Above 1,024 while queued is no fault: `Error{BUSY}` (below).
 
 - `HashRequest` sent on the file stream, at any `rank`, one at a time. Failed when,
   before its answer is whole, no byte arrives on the stream for 30 s *(initial)* or 10 min
@@ -2794,7 +2801,8 @@ created. `HashRequest` → `Error{MALFORMED}` when `count` is 0, `first + count`
   files (`Error{BUSY}` beyond; private addresses in named networks exempt as in §4.6). The global
   cap SHOULD admit at least 32,000 *(initial)* values per minute, one full request. Values not
   held (as a partial source may not) → `Error{NOT_FOUND}`. Neither closes the stream.
-- `BUSY` for a limit above SHOULD carry `retry_after`: when the request would fit. A downloader
+- `BUSY` for a limit above SHOULD carry `retry_after`: when the request would fit; 0 where a lower `count` fits at
+  once, as while queued. A downloader
   SHOULD NOT repeat a refused request unchanged: it asks that source again with a lower `count`
   (e.g. half), the rest of the values from other sources.
 - A `HashAnswer` whose `cvs` or `proof` length differs from what the request calls for, or not
@@ -3093,7 +3101,7 @@ characters). Holds for every link here and in the extensions.
   - `sz` not a decimal number, has a sign or leading zero (`0` itself is a size), or is above
     2⁶⁴ − 1;
   - `ed3k:node` link has no `id`, no `ep`, or two `ep` of one family;
-  - `ep` not `ip:port` or `[ip6]:port` as the template shows, has port 0 or above 65535, a port
+  - `ep` not `ip:port` or `[ip6]:port` as the template shows, has port 0 or above 65535, an IPv6 zone ID (`%…`), a port
     or an IPv4 octet with a leading zero (an octet `0` itself is allowed), holds an
     IPv4-mapped IPv6 address, or has an address §8.2 (7) does not accept (and (8) when the node
     using the link is in a named network; a link names no network, so a reader not yet knowing the
@@ -3440,7 +3448,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Offline messages: record `sealed` **(wire)**, message part max, parts per message, bucket width default / range, bucket aim records per day, `b` change at most once per / old `b` fetched for, records per target (per host / site), records per search answer, lifetime per record at a node, sender store spread / re-store every, failed store retry after / max, profile `b` read within, recipient fetch every / days back, recipient search closest set / further nodes, parts kept for / incomplete messages held (bytes), orphan parts kept for (parts / bytes), `sent` max age / ahead, delivered ids kept, chat ids kept per sender, ack collected for, `MailFile` shared for | 1,024 B, 962 B, 64, 8 / 0–16, 64–1,024, 7 days / 16 days, 4,096 (256 / 512), 256, 8 days, 1 h / 12 h, 10 min / 3, 24 h, 30 min / 9, 8 / 4, 9 days / 4,096 (32 MiB), 24 h (1,024 / 1 MiB), 9 days / 1 h, 10 days, 4,096, 1 h, 9 days after `sent` |
 | Market: profile / listing / rating file max, listings per order together, items per order, nodes per profile, sections per order / `FULFILL` of them, section max / `ORDER` max, `ORDER` time off the vendor's clock (online) / mail's `sent`, section time ahead, store unreachable before mail after, `Delivery.file` shared at most after `FULFILL`, `MODERATED` escrow time min, `DISPUTE` time left min, moderator answer, `DISPUTE_UPDATE` per order | 64 KiB / 256 KiB / 16 KiB, 512 KiB, 64, 8, 64 / 8, 56 KiB / 640 KiB, 1 h / 1 h, 1 h, 2 min, 9 days, 72 h, 48 h, 48 h, 32 |
 | Links at hosters: per `FileStatus`, per source record, per Kad answer, per member of set; results until link is dropped; streams per hoster and account | 8, 3, 16, 4; 3; 1 |
-| Hoster proxy: share of `trafficMax` sold / reserve / day cap if unlimited, account read every, `PROXY` record lifetime, records per target (per host / site), Checks per buyer node ID / per `payer` (global per hoster per min), Check answered within, late-receipt streams per node ID, commits per `FileStatus`, accounting metadata (`cv`s, counters) kept for (`keep`; blobs pinned only while served), cache cap (LRU), free-disk floor, rootless single-proxy download max, samples per proxy, non-resumable file max (proxy's choice) / such turns at once / hold raised within or queued reserve lost / buyer takes less in that turn than, in, own Checks of mirrors apart ≤, `ALIAS` publisher sites for an independent root / mirror, tries per piece within, wait for a hoster stream / `FETCHING` piece, asked again after | 50 % / 0 / 40 GiB, 10 min, 24 h, 64 (4 / 8), 10 / 10 per h (60), 60 s, 6 per min, 64, 7 days, 50 GiB, 10 GiB, 4 GiB, 1 per 64 pieces (≥ 1), 1 GiB / 1 / 5 min / 4 MiB, 5 min, 24 h, 3, 3 in 2 min, 5 min / 2 min, 10 min |
+| Hoster proxy: share of `trafficMax` sold / reserve / day cap if unlimited, account read every, `PROXY` record lifetime, records per target (per host / site), Checks per buyer node ID / per `payer` (global per hoster per min), Check answered within, late-receipt streams per node ID, commits per `FileStatus`, accounting metadata (`cv`s, counters) kept for (`keep`; blobs pinned only while served), cache cap (LRU), free-disk floor, rootless single-proxy download max, samples per proxy, non-resumable file max (proxy's choice) / such turns at once / hold raised within or queued reserve lost / buyer takes less in that turn than, in, own Checks of mirrors apart ≤, `ALIAS` publisher sites for an independent root / mirror, tries per piece within, wait for a hoster stream / `FETCHING` piece, asked again after | 50 % / 0 / 40 GiB, 10 min, 24 h, 64 (4 / 8), 10 / 10 per h (60), 60 s, 6 per min, 64, 7 days, 50 GiB, 10 GiB, 4 GiB, 1 per 64 pieces (≥ 1), 8 GiB / 1 / 5 min / 4 MiB, 5 min, 24 h, 3, 3 in 2 min, 5 min / 2 min, 10 min |
 | Routed services: `svc` length **(wire)**, shards per name **(wire)**, candidates sought, `SVC` record lifetime (`expires` max ahead), records per target (per host / site), backend health check every, wait for payment before `UNPAID` / in a row ending the session, calls granted max, consumer PING every, call deadline max, idle served session yields after, JSON-RPC batch entries max, settle at share of hold, `info` + `offer` / `pay_url` max, `Signed` ad max | 3–64 B, 8, 16, 5 h (6 h), 64 (4 / 8), 60 s, 30 s / 2, 32, 20 s, 10 min, 60 s, 100, 75 %, 384 B / 256 B, 1 KiB |
 | Credits: tranche, priority slots max, time for payment (from `FileStatus` with `price` or `due`), bid raise (a lower bid any time), ledger read valid for | 4 MiB, 2/3, 30 s, 1 per 10 min, 10 min |
 | Credits: void bids before priority is withheld (per node ID, per `payer`), counted for, withheld for | 2, 24 h, 24 h |

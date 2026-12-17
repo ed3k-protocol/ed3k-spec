@@ -29,7 +29,8 @@ phone keeps its keys:
 - **One gateway exchange**: phone opens it with `GwRequest{hello}`; gateway answers
   `GwEvent{limits}` or `Error`. Exchange stays open, connection kept alive as for a file stream
   (`Protocol.md` §4.1). After that the phone sends requests, the gateway answers and pushes
-  events, all on that exchange. Closing it ends the session, not the account.
+  events, all on that exchange. Closing it ends the session, not the account. One session per account: a
+  newer exchange whose `hello` was accepted replaces the older, which the gateway closes (`Protocol.md` §4.6).
 - **Account = phone's node key** (the connection's key, T1).
   - First `hello` of a new account carries a key puzzle (§1.1).
   - `limits`: `rooms_max` (16 *(initial)*, = room.md §4.5 room limit), `rate` (posts per minute, 20
