@@ -1,6 +1,8 @@
 # Suggestion: evicting Kad records when a node is full
 
-**Status:** suggestion (2026-11-29), deferred. Not implemented, nothing applied to the spec. For later, if the network doesn't grow fast enough to spread the load.
+**Status:** suggestion (2026-11-29), nothing applied to the spec. Step 2 of §4 (records out of zone)
+implemented 2026-12-18 in one client as local policy (§9); the rest deferred, for later, if the
+network doesn't grow fast enough to spread the load.
 **Relates to:** [`Protocol.md`](../Protocol.md) §10.3, §10.4, §10.8, §11; [`extensions/ip-diversity.md`](../extensions/ip-diversity.md); [`extensions/keyword-load.md`](../extensions/keyword-load.md). § = `Protocol.md` unless named.
 
 ## 1. Problem
@@ -121,3 +123,23 @@ measurably fewer than 4 `STORED`. Re-measure first.
 Tests then: one-site flood evicts only itself; ground targets evict no honest record; two equal
 publishers don't evict each other; neighbours pick different victims; protected kinds and fresh
 records stay; counters (bytes, host/site counts, expiry index) right after eviction.
+
+## 9. Out-of-zone eviction as local policy
+
+A routing ID moves with the address (§6.3). After a change most held targets lie outside the
+zone; a node not responsible for a target ignores its searches (§10.3), so those records are
+dead weight until expiry. Evicting them changes nothing a peer can see: no spec change needed.
+
+One client does, when a `Store` arrives at a full node (never on a timer):
+
+- Far = XOR distance to every own routing ID (one per family) above 16 × the zone radius
+  *(initial)*. Radius = distance from the routing ID to its K-th closest contact. Relative to
+  the zone, not a fixed bit count: in a small network (wide zones) nothing is far.
+- A family with an own routing ID but fewer than K counted contacts: zone unknown, nothing
+  evicted. Contacts count after 1 h in the table *(initial)*, so new routers next to the own ID
+  can't move targets out of zone at once (weaker than §4's 24 h; the 16× margin carries the rest).
+- Furthest targets first, at most 256 records per `Store` *(initial)*; 60 s pause after a scan
+  that found fewer. Never `HEAD`, `HIDDEN`, `PART`, `NAME`, `MAIL`; never at an index node.
+- No quota hold of §10.8 for evicted records: their publishers caused nothing.
+
+Not covered: in-zone floods (§4 steps 1 and 3, §5) still end in `BUSY`.
