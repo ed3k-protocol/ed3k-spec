@@ -1,6 +1,6 @@
 # ed3k Protocol Specification
 
-**Status:** draft 0.2 (2026-10-13). Nothing here is implemented yet.
+**Status:** draft 0.2 (2026-10-13). Implemented in eMuleQt, the reference implementation.
 **Wire version:** 1 (ALPN `ed3k/1`).
 
 ed3k: P2P file sharing in the tradition of eD2K and Kad. Keeps their model (hash-identified
@@ -357,7 +357,8 @@ keystream). Enough because a `DATA` datagram holds one packet (above); a multi-p
   - Anyone knowing both addresses can fill the 4 places with forged pieces, so a sender whose
     handshake got no answer after 2 *(initial)* fragmented attempts sends the next unsplit.
     Attempt = one flight: the datagrams QUIC sends at once carrying that packet type, first
-    sending or resend. A datagram counts under the type of its first long-header packet (others
+    sending or resend. Where QUIC doesn't tell flights apart, datagrams of one type sent within a
+    short time, e.g. 20 ms, MAY count as one. A datagram counts under the type of its first long-header packet (others
     coalesced after it don't count). Attempts counted per connection and type, never reset: 3rd
     flight of a type and all later go unsplit. An arriving datagram is not an answer (a path dropping
     fragments can still carry other packets).
@@ -445,7 +446,9 @@ A node MUST limit the new connections it accepts from one peer.
   source address cannot get another node banned. A resumed connection counts as new. Nothing
   counted, nobody banned, on packets before that point. Except as said below, every completed handshake counts in both
   rows, also one then closed with `BUSY` by a rule of this section: a peer retrying against a
-  full host budget or open-connection limit uses up its node-ID budget too.
+  full host budget or open-connection limit uses up its node-ID budget too. *(Informative:)* per
+  row and key, keeping only as many newest times as the row's limit decides alike: refused
+  handshakes need not grow memory.
 - During a ban, the node closes a handshake of that node ID once the key is known. Open
   connections of a banned node ID are closed.
 - **Wait after `BUSY`.** A node whose connection was closed with `BUSY` MUST NOT dial that peer
@@ -760,7 +763,8 @@ No user hash, key or signature in `Hello`: the transport already delivered and v
 - A receiver ignores capability bits this version reserves or does not define.
 - `ep4`/`ep6` are what the node advertises. Absent → nothing advertised in its family, the
   connection's included: observed endpoint does not replace it. In the connection's family a
-  present endpoint's address is the observed one, whatever `Hello` says; the port is `Hello`'s. A port differing from the observed one is *claimed* until the
+  present endpoint's address is the observed one, whatever `Hello` says; the port is `Hello`'s.
+  The check above comes first, on address and port as sent: one it reads as absent stays absent. A port differing from the observed one is *claimed* until the
   node is dialled at it (§8.2 (5)). Which endpoint a node advertises: §9.2.
 
 ### 5.6 `Error`
@@ -2626,7 +2630,10 @@ message BlockRequest {
 }
 ```
 
-Allowed only while `rank = 0`; up to 16 *(initial)* ranges may be outstanding. A
+Allowed only while `rank = 0`; up to 16 *(initial)* ranges may be outstanding. A range is
+outstanding at the downloader from asking until its `Block` arrived whole; at the uploader from
+reading the request until its `Block` is sent or queued for sending, so its count is never the
+higher one. A
 `BlockRequest` while `rank` isn't 0, or leaving more than 16 outstanding, isn't served:
 uploader answers `Error{DENIED}`, closes the file stream. Queue entry kept 30 min as after a lost connection
 (§12.5).
@@ -2746,7 +2753,8 @@ a bad one's sender is known exactly. Downloader discards it and asks another sou
   record size if not yet tried, else another remaining source's `FileStatus.size`), fetching fresh
   hashes from non-excluded sources.
 - Counts and bans are kept across restarts, counted per node ID, and local: nothing reported to
-  other nodes.
+  other nodes. The 4 h a node isn't used as a source of a file (§12.3, §12.4) need not outlast a
+  restart.
 - Non-node sources follow their extension's rules (§13.1). eD2K sources follow §14.4: a single
   corrupt eD2K block failing BLAKE3 does not mark the (`root`, `ed2k`) pair false; the pair is
   marked false only when a full eD2K part passes one hash while failing the other (§14.4), and
@@ -2942,6 +2950,8 @@ kept 30 min *(initial)* for downloader to come back, then removed.
 - A downloader with its own file stream open to uploader when the offer arrives keeps it:
   closes the offer exchange unanswered; uploader grants the slot on the open stream. An offer
   exchange ending unanswered while such a stream is open is read so, not as a failed offer.
+- Any other end is a failed offer: unanswered without such a stream, or another `Error`; also from
+  a downloader that wants the file but is too busy to take the slot now.
 - Uploader waits 30 s *(initial)* from the start of the dial; then the slot goes to the next
   downloader.
 - No `SlotOffer` SHOULD go to an entry whose file has no readable piece (§12.2) for now: next entry first.
@@ -3303,8 +3313,8 @@ LowID source: hash known, address not; the hint then says the file is worth look
 
 ## 15. Overhead summary
 
-Sizes = message bodies estimated from encoding rules, to be replaced by measured values once an
-implementation exists. eD2K figures from eMule sources.
+Sizes = message bodies estimated from encoding rules, not yet replaced by measured values. eD2K
+figures from eMule sources.
 
 | Purpose | eD2K / Kad | ed3k | Why |
 |---|---|---|---|
