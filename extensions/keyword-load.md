@@ -43,13 +43,13 @@ One **entry** per file (root) and target, holding:
   `Store` that last stored it, renewal included.
   - Record of an already-kept publisher takes that publisher's place, whatever its site; kept
     record then has this `Store`'s site.
-  - Else record from a site holding a place takes that site's record's place (worst-ranked one,
-    should a renewal have left two of one site), subject to the short-`expires` rule.
+  - Else record from a site holding a place takes that site's record's place, subject to the
+    short-`expires` rule (two of one site, or rule not met: §10.8 rule 2).
   - Record from another site: added while fewer than 3 kept, else replaces the worst-ranked kept
     record only if the new site ranks lower AND satisfies the short-`expires` rule; otherwise still
     counted in `sites` and answered `STORED`.
   - A `Store` with `signer` never takes the place of another publisher's record of another
-    site; answered `REJECTED`.
+    site; one not kept is answered `REJECTED` (§10.8).
 - **sites** of publishers that stored the file, and on admission those of its candidates (§2.2
   of this document), each remembered until that publisher's record expires. Site = group of
   [`ip-diversity.md`](ip-diversity.md) §1: IPv4 /24, IPv6 /48. A site counts once; the count saturates at

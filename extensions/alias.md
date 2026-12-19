@@ -129,13 +129,13 @@ target = H("ed3k v1 alias", len(scheme) as 1 byte ‖ scheme ‖ id)[0..16)
   the address of the `Store` that last stored it, renewal included.
   - A record of an already-kept publisher replaces its old one, from any site; kept record takes this
     `Store`'s site.
-  - Else a record from a site holding a place replaces that site's (worst-ranked one, if a renewal
-    left two of one site), subject to the short-`expires` rule above.
+  - Else a record from a site holding a place replaces that site's, subject to the short-`expires`
+    rule above (two of one site, or rule not met: `Protocol.md` §10.8 rule 2).
   - Record from another site: added while fewer than 3 are kept, else replaces the worst-ranked
     kept record only if the new site ranks lower AND satisfies the short-`expires` rule; otherwise
     still counted toward `sites` and answered `STORED`.
-  - `Store` with `signer` never replaces another publisher's record of another site →
-    `REJECTED`. Else `STORED`.
+  - `Store` with `signer` never replaces another publisher's record of another site; one not kept
+    → `REJECTED` (`Protocol.md` §10.8). Else `STORED`.
 
   This is the storing node's limit; the 4 per root and scheme above limit one publisher over its names.
 - **Sites per claim tuple.** Per claim tuple per target, remembers sites (as above: of each

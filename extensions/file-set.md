@@ -467,13 +467,13 @@ keyword record (`Protocol.md` §10.7). Lifetime at most 7 days *(initial)*, 24 h
   renewal included.
   - Record of an already-kept publisher takes that publisher's place, whatever its site; kept
     record then has this `Store`'s site.
-  - Else record from a site holding a place takes that site's record's place (worst-ranked one,
-    should a renewal have left two of one site), subject to the short-`expires` rule above.
+  - Else record from a site holding a place takes that site's record's place, subject to the
+    short-`expires` rule above (two of one site, or rule not met: `Protocol.md` §10.8 rule 2).
   - Record from another site: added while fewer than 3 kept, else replaces the worst-ranked kept
     record only if the new site ranks lower AND satisfies the short-`expires` rule; otherwise still
     counted toward `sites` and answered `STORED`.
   - A `Store` with `signer` never takes the place of another publisher's record of another
-    site; answered `REJECTED`. Otherwise answer is `STORED`.
+    site; one not kept is answered `REJECTED` (`Protocol.md` §10.8). Otherwise answer is `STORED`.
 - Node remembers, per set under a target, sites (as above: of each `Store`'s address) that
   stored a valid record for it, each until that record would have expired, even if displaced.
   `Store` with `signer` adds no site (unless corroborated directly per `Protocol.md` §10.7); only

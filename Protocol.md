@@ -474,7 +474,9 @@ A node MUST limit the new connections it accepts from one peer.
   connection. They are no second connection in the next rule.
 - At most one connection per peer and address family. To stay within others' budgets a node
   MUST NOT open a second connection to a peer in a family where it already has one with it, and
-  SHOULD keep a connection it will reuse open for the idle timeout. One per family is allowed:
+  SHOULD keep a connection it will reuse open for the idle timeout. That one carries the requests
+  of both sides, whichever opened it: a `KadRequest` of a lookup goes over an inbound one too
+  (what enters the routing table: §10.2). One per family is allowed:
   reach tests (§9.3), verifying a contact in each family (§6.3) and bootstrap (§10.3) need one
   per family.
 - When two nodes dial each other at once in one family, two connections complete. Both keep the
@@ -539,9 +541,10 @@ answers `Error{UNSUPPORTED}` and closes the exchange (§5.2), so following bytes
 as frames.
 
 A frame header does not parse when `tag` or `len` is a varint > 10 bytes or above 2⁶⁴ − 1 (10th byte above 1), `len` is above 1 MiB
-(§5.2), or the exchange ends inside it. An exchange ending, or reset, before a frame's first
-byte holds no header: it failed (§5.2); connection stays open. A varint longer
-than its value needs is accepted (§0).
+(§5.2), or the sender half-closes inside it. An exchange half-closed before a frame's first byte
+holds no header; one reset has failed wherever the reset falls, also inside a header or a body
+(a reset can drop bytes already sent). Both: exchange failed (§5.2), connection stays open. A varint
+longer than its value needs is accepted (§0).
 
 Types 1–63 keep the tag at one byte; 64 and up take two.
 
@@ -614,6 +617,12 @@ Types 1–63 keep the tag at one byte; 64 and up take two.
   any code as 0. An initiator unable to read an answer resets the exchange (it half-closed, can't
   send an `Error`). A reset exchange has failed; no answer to expect on it.
 - On a request/answer exchange, what the initiator sends after its request is ignored.
+- *(Informative:)* **bounding memory.** A receiver that stops reading an exchange, e.g. until a
+  memory budget has room for its `len`, leaves the bytes in QUIC's connection flow-control window.
+  Enough such exchanges use it up and starve the ones holding the budget: a deadlock, all time
+  out. So let a body's buffer grow with the bytes arrived, not with `len`, keep reading, and when
+  out of memory reset the newest exchange (or answer `Error{BUSY}`) rather than wait. The connection
+  window already bounds unread bytes.
 
 ### 5.3 Compression
 
@@ -1102,7 +1111,7 @@ socket and address family:
 | `open` (1) | `PROBE`s of two `ReachTest`s asked of peers in different sites arrived within 60 min *(initial)* (§9.3), or unasked connections arrived (below), or operator declared node open (below) |
 | `cone` (2) | one endpoint has the lead (below); no evidence for `open` |
 | `symmetric` (3) | one address has the lead (below); no endpoint has it |
-| `unknown` (0) | else: too few reports, or reports naming different addresses |
+| `unknown` (0) | else: too few reports, or reports naming different addresses, and no class kept (**Retention while quiet**, below) |
 
 Rows tried top-down; first fit wins. Once `open`, a node stays so until **Testing again** (below)
 ends it; the 60 min in the first row bound the evidence that makes it `open`.
@@ -1150,12 +1159,19 @@ endpoint adopted last to another, also through a time without one, is an observe
 opens no new outbound connections for 60 min keeps its last adopted endpoint and routing ID until
 another endpoint or address takes the lead, **Address moved** fires after a local signal, or the node goes
 offline (§10.2). Reports aging out do not drop it, nor do new reports while no other endpoint or address has
-the lead (e.g. the first one or two after the quiet time, naming another endpoint). A `ROUTER` still refreshes its view through §10.2 maintenance connections.
+the lead (e.g. the first one or two after the quiet time, naming another endpoint). The class is
+kept with it: while neither an endpoint nor an address has the lead, a `cone` or `symmetric` node
+stays what it is. A `ROUTER` still refreshes its view through §10.2 maintenance connections.
 
 While no endpoint has the lead, a node adopts its own socket's address and port where no NAT can
 be in front: if address acceptable (§8.2 (7)) and operator declared node open in that family
 (below), or a private address in a named network (§6.3), where no report counts. Else a
 network's first routers have no routing ID and are responsible for no target (§10.3).
+
+**Socket's address**, here and below: the address the socket is bound to. Bound to the wildcard
+address: the one the operator names for the family; else the source address the host sends from by
+its default route there (IPv6: the stable one, §8.3); else the only acceptable address its
+interfaces have there. None of these → no socket address in that family.
 
 **Advertised endpoint.** `cone` node advertises in `Hello` its adopted endpoint with the mapped
 port (a punch aims there). Other classes: adopted endpoint if any; else best-known address
@@ -1382,7 +1398,8 @@ initiator I                        relay R                          target T
    `peer_id` is not T's or breaks a rule of this section), I asks T's next listed relay in the same
    try. An endpoint at a non-acceptable address (§8.2 (7), and (8) in a named network) breaks no
    rule: only left out; answer declines if no endpoint is left. A try ends without a handshake only
-   once every listed relay has been tried (or skipped due to an active `(R, T)` `retry_after`).
+   once every listed relay has been tried (or skipped due to an active `(R, T)` `retry_after`); one
+   in which every relay would be skipped is no try (step 5).
 2. R forwards to T on a new exchange: `peer_id` → I's ID; endpoint of the family the `Punch`
    arrived on → I's observed endpoint as R sees it (as §9.3 for `target_ep`) if I's `Punch` holds
    one there (a family I left out stays declined; the other stays as I claimed); `seen` = family
@@ -1407,12 +1424,19 @@ initiator I                        relay R                          target T
    beside the dials to `eps(T)`. One handshake per address; an attempt already dialling an answer
    address restarts when the answer arrives only if no valid QUIC packet has arrived from T on that
    dial yet, so its Initials fall into T's 5 s of `PROBE`s without killing a progressing handshake.
+   Where the QUIC library doesn't tell, the obfuscation layer does: a datagram from that address
+   matching the dial's key in §4.5 step 1, no `PROBE`, counts as such a packet. The attempt's age
+   is no sign.
    `PROBE` with a nonce I did not choose: ignored (§9.3). An `Error` from T is returned to I
    unchanged, `retry_after` included.
 5. A try failed when no handshake with T completed 8 s *(initial)* after the relay's answer, or no
    listed relay of T succeeded in step 1. I tries up to 3 times *(initial)*, preferring for the
    next try a relay the last try did not ask. Then T is marked unreachable for 30 min *(initial)*;
    at once if every listed relay of T returned a declining answer (**Class and family**).
+   **All relays skipped.** Where every listed relay I could ask has an active `(R, T)`
+   `retry_after`, no try takes place: none is counted, T gets no 30 min mark for it. I makes its next
+   try when the first of these `retry_after` ends, or gives up T for now; tries counted before
+   stay counted. A try that asked a relay counts, also if all it asked answered `Error{BUSY}`.
    **Address change.** Every 30 min mark of this section on T ends early when I's own address
    changes: its local address or the endpoint it adopted (§9.2), in either family. The failure
    may have been I's network (a phone moving between networks); old marks would lock it out.
@@ -1916,7 +1940,7 @@ Rules:
 - Lifetimes *(initial)*: `SOURCE`, `ANON` and `FRIEND` 5 h, `GATE` 1 h, `KEYWORD`, `NOTE`, `MEMBER`, `ALIAS` and `CLAIM` 7 days, `PROXY` 24 h, `SVC` 5 h, `LIVE` 10 min, `SUB` 60 min, `HEAD`, `HIDDEN`, `PART`
   and `NAME` up to 7 days, `MAIL` 8 days per record. Republish before expiry; how long before is local policy where the kind
   names no interval.
-- **7-day switch.** `KEYWORD`, `NOTE`, `MEMBER`, `ALIAS`, `CLAIM` carry no `Peer`: an address change leaves them valid. Storing nodes accept 7 days at once; publishers sign 24 h until 2026-12-20 00:00 UTC, 7 days from then (§16). 7 days is the default and the most: a publisher MAY sign any shorter `expires`, not under 24 h (less the rounding of [`extensions/hops.md`](extensions/hops.md) §1 **Clock**), where it deems its records lose storers before they end (churn near its targets); local policy, storing nodes take any `expires` within the bound (§10.7). A publisher MAY still sign 24 h for a target whose closest known nodes include one whose `Hello.agent` shows a version that refuses 7 days. Publisher SHOULD store such a record again only a few hours before its `expires` (2 h *(initial)*). No capability bit: storing nodes accept 7 days at once, only publishers wait for the date (§16).
+- **7-day switch.** `KEYWORD`, `NOTE`, `MEMBER`, `ALIAS`, `CLAIM` carry no `Peer`: an address change leaves them valid. Storing nodes accept 7 days at once; publishers sign 24 h until 2026-12-20 00:00 UTC, 7 days from then (§16). 7 days is the default and the most: a publisher MAY sign any shorter `expires`, not under 24 h (less the rounding of [`extensions/hops.md`](extensions/hops.md) §1 **Clock**), where it deems its records lose storers before they end (churn near its targets); local policy, storing nodes take any `expires` within the bound (§10.7). A publisher MAY still sign 24 h for a target whose closest known nodes include one whose `Hello.agent` shows a version that refuses 7 days. Publisher SHOULD store such a record again only a few hours before its `expires` (2 h *(initial)*); one that checks in rounds takes every record falling due before its next round, so none lapses between two. No capability bit: storing nodes accept 7 days at once, only publishers wait for the date (§16).
 - A `Store` holds at most 256 *(initial)* records, all record fields together; every record after
   the 256th is `REJECTED`, yet still counts as held: a `Store` whose only record of `kind` comes
   after the 256th is answered per record, not `Error{MALFORMED}`. Requests per minute accepted per
@@ -2301,19 +2325,24 @@ nodes. Version 1 bounds that:
   connection with no observed address (e.g. a [`extensions/hops.md`](extensions/hops.md) §3
   session) counts under a single reserved "addressless" site shared by all addressless sessions
   (contributing at most 1 site to `sites` and sharing one site's quota).
-- Valid record not `OLDER` (§10.7) takes a place by these rules, in order, answered `STORED`:
+- Valid record not `OLDER` (§10.7) and within the per-publisher-key and per-site limits (below;
+  checked first, also for a record that then gets no place: `REJECTED`, its site not counted)
+  takes a place by these rules, in order, answered `STORED`:
   1. Record of an already-kept publisher replaces that publisher's record, whatever site (unless a
      shorter `expires` would fail `OLDER`). Kept record then has this `Store`'s site.
-  2. Else a record from a site holding a place replaces that site's record (the highest-ranked /
-     least-preferred one, should a renewal have left two of one site), provided its remaining
-     lifetime is not shorter than `min(existing remaining lifetime, kind lifetime / 2)`.
+  2. Else a record from a site holding a place replaces that site's record, provided its remaining
+     lifetime is not shorter than `min(existing remaining lifetime, kind lifetime / 2)`; if shorter,
+     it is not kept, nothing is replaced, and it is answered as one without a place in rule 3.
+     Should a renewal have left two of one site, their ranks are equal (rank is per site): which one
+     goes is local, suggested the one stored longest ago.
   3. Record from another site is added while fewer than 3 kept; else replaces the kept record with
      the worst (highest) `H("ed3k v1 keep", ...)` rank only if the new site ranks lower AND its
      remaining lifetime is at least `min(victim's remaining lifetime, kind lifetime / 2)`. If not
-     kept in the 3 slots, its site is still counted toward `sites` (below, unless `Store.signer` is
-     set) and answered `STORED`.
-- `Store` with `signer` never replaces another publisher's record of another site: where rule 3
-  would give it such a place → `REJECTED` (not `FULL`: target not full).
+     kept in the 3 slots, its site is still counted toward `sites` (below) and answered `STORED`;
+     with `Store.signer`: `REJECTED` (next).
+- `Store` with `signer` never replaces another publisher's record of another site, and adds no
+  site: one these rules give no place, or only such a place, leaves nothing at the node →
+  `REJECTED` (not `FULL`: target not full). A kept record stored with `signer` ranks like any other.
 - So each site holds one place; can't keep two or hijack all 3 slots by renewing often.
 - File target keeps at most 64 *(initial)* notes; note of a further publisher → `FULL`, held one
   renewed. At most 4 *(initial)* of them come from one publisher host address and 8 *(initial)* from one
@@ -2472,6 +2501,14 @@ relay reservation (§9.4) at a second listed index node, and opens no other exch
   connection open 60 s *(initial)* resets the wait to 30 s; one ending sooner, even after a
   completed handshake, is a failed try. A longer `retry_after`
   (§5.6) wins. That keeps it well within the budget of §4.6.
+- **`Error` to a store or search.** `DENIED`: the index node refuses this client; counts as
+  unreachable and as a failed try (**Redial**). Client moves to another of its list, keeps the
+  connection only for a relay reservation it holds there. `BUSY`: client stays, repeats the
+  request after `retry_after`, or after 60 s where there is none (§5.6); no failed try.
+- **What is no failed try.** A `KadAnswer`, whatever it says: `responsible = false` = a kind this
+  index node doesn't store (**Kad duty**), so that kind goes to Kad; `FULL`, `BUSY`, `REJECTED`,
+  `OLDER`, `DECLINED` speak of one record (§10.3), offered again per §10.8. Client stays at this
+  index node.
 - **Moving.** Client moving to another index node stores its records there at once; the old one
   keeps them until their lifetimes end (above). After redialing the same index node nothing is
   re-stored, unless own `Peer` changed (§10.4 **Own address changed**): records outlive the
@@ -2603,7 +2640,8 @@ uploader answers `Error{DENIED}`, closes the file stream. Queue entry kept 30 mi
   `have` at once, outside the 1 per 5 min limit (§12.5), and the range is no longer
   outstanding. An uploader unable to read a block of a piece its `have` holds, or not within 15 s *(initial)*
   (hung disk), first clears that piece from `have`, then does the same; an unchanged `have` would leave the
-  range outstanding. Set again once readable.
+  range outstanding. Set again once readable: a hung read that completes shows it, after a read
+  error a later read of that piece that succeeds; when to try again is local policy.
 - **When a slot is taken away** (`FileStatus` with `rank` above 0), all outstanding ranges are
   void on both sides. That `FileStatus` MUST carry `recheck`. Uploader finishes at most the
   `Block` it is sending; frames don't interleave on an exchange (§5.1), so that `Block` arrives
@@ -2787,8 +2825,10 @@ created. `HashRequest` → `Error{MALFORMED}` when `count` is 0, `first + count`
 - `HashRequest` sent on the file stream, at any `rank`, one at a time. Failed when,
   before its answer is whole, no byte arrives on the stream for 30 s *(initial)* or 10 min
   *(initial)* passed since it was sent (32,000 values take ~2 min at 9 KiB/s, after up to 4 MiB of
-  blocks asked before); downloader asks another source for those values. One arriving while
-  one is unanswered → `Error{BUSY}` (doesn't close the stream); a downloader whose request timed
+  blocks asked before); downloader asks another source for those values. Uploader MUST NOT give up
+  an answer whose bytes the downloader still takes sooner than those 10 min; the end of the turn or
+  of the connection still ends it, and so do the 30 s for a downloader being sent away (§12.5). A
+  request arriving while one is unanswered → `Error{BUSY}` (doesn't close the stream); a downloader whose request timed
   out sends no further `HashRequest` on that stream.
 - While the downloader is queued (`rank` above 0) a `HashRequest` asks for at most 1,024
   *(initial)* values (32 KiB, within 30 s at ~1 KiB/s); uploader answers a larger one
@@ -2923,7 +2963,10 @@ kept 30 min *(initial)* for downloader to come back, then removed.
   ([`extensions/proxy.md`](extensions/proxy.md) §2).
 - After the turn (16 MiB and 1 min), or after 1 h, uploader MAY go on while nobody else is
   waiting.
-- A slot with no outstanding range for 30 s *(initial)* is taken away. In a priority turn the 30 s don't run while
+- A slot with no outstanding range for 30 s *(initial)* is taken away. The 30 s don't run while
+  uploader owes or sends a `HashAnswer` on the stream; they start anew once its last byte is
+  acknowledged (handed to QUIC, where the library doesn't tell). An `Error` answering a
+  `HashRequest` restarts nothing; the turn's bytes and time go on counting. In a priority turn the 30 s don't run while
   uploader owes a `due` ([`extensions/credit.md`](extensions/credit.md) §5.2).
 - Ranges outstanding and no new byte of a `Block`, or of a `HashAnswer` it asked for, arriving for 20 s *(initial)*,
   time held back by downloader's own limit not counted: downloader SHOULD close the stream and ask other sources for the ranges; a
@@ -3079,7 +3122,8 @@ also accepts upper case and padding, padding only in RFC 4648 form (to a multipl
 characters). Holds for every link here and in the extensions.
 
 - Scheme `ed3k` read in either case (RFC 3986 §3.1). Link kind (`file`, `node`, …) and parameter
-  names are case-sensitive: `ed3k:File` is a kind and `B3` a parameter nobody knows.
+  names are case-sensitive: `ed3k:File` is a kind and `B3` a parameter nobody knows. Both are
+  literal, never percent-decoded: `b%33=` is an unknown parameter too, not `b3`.
 
 - Parameters in any order. Value is UTF-8, percent-encoded per RFC 3986; `+` is a plus sign, not
   a space. Invalid percent-escapes, non-UTF-8 decoded values, or a URI `#fragment` make the link
@@ -3315,7 +3359,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Exchanges peer may have open on connection, more per path between the two (both directions); request must arrive whole within | 64, 65; 30 s |
 | Keep-alive (PING) by side that wants connection kept | 20 s |
 | Towards index node: `max_idle_timeout` (both sides); client PING with relay reservation there or not `open` / otherwise, jitter | 300 s; 60 s / 240 s, ±10 % |
-| Index node, client: redial after connection ended or dial failed; open time that resets wait; further index nodes asked per search max | 30 s doubling up to 10 min; 60 s; 3 |
+| Index node, client: redial after connection ended, dial failed or `DENIED`; open time that resets wait; further index nodes asked per search max | 30 s doubling up to 10 min; 60 s; 3 |
 | `Hello` of peer awaited on stream 0; `Error{MALFORMED}` frames per minute before closing `PROTOCOL` | 30 s; 8 |
 | Fragment reassembly: messages per source, timeout, one message max, all messages max (bytes / messages), attempts in fragments per packet type before unsplit one; `msg_id` not used again towards one address within | 4, 3 s, 1,500 B, 4 MiB / 65,536, 2; 3 s |
 | Full-size path probes lost before connection is closed | 3 |
@@ -3383,7 +3427,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Upload slots, recommended minimum | 2 |
 | Slot: data per turn, shortest turn (whichever ends later), longest turn | 16 MiB, 1 min, 1 h |
 | Slot: rate aimed at per slot; time of one turn then | 9 KiB/s to 5 MiB/s; 1–30 min |
-| Slot: held without stream (old stream closed, or `NOT_FOUND`), taken away when no range is outstanding for | 30 s, 30 s |
+| Slot: held without stream (old stream closed, or `NOT_FOUND`), taken away when no range is outstanding for (not while a `HashAnswer` is owed or sent) | 30 s, 30 s |
 | Slot: stream closed by downloader when ranges are outstanding and nothing arrives for; in a priority turn or hoster proxy stream | 20 s; 15 min |
 | Later `FileRequest` for sources answered max; sources per `FileStatus` max | 1 per 10 min; 50 |
 | New connections accepted per minute: per node ID, per host address | 10, 30 |
