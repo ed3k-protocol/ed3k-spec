@@ -156,8 +156,8 @@ would give a fresh quota on every level, and an empty answer set (all `BUSY`/`DE
 cascade a file down to level 15.
 
 - Step 1 is how a file rises: nodes one level up count sites offering it, admit it once it
-  outranks their weakest file. A file rises at most one level per refresh, i.e. per week once
-  keyword records last 7 days (`Protocol.md` §10.3 7-day switch); it moves down at once.
+  outranks their weakest file. A file rises at most one level per refresh, i.e. per week
+  (`Protocol.md` §10.3 7-day records); it moves down at once.
 - Record stored on fewer than half of the nodes stays there; publisher still moves down, step 1
   of next refresh renews it.
 - Minority answering `FULL` can't push a file down.

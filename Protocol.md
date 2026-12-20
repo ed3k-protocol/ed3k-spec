@@ -1944,7 +1944,7 @@ Rules:
 - Lifetimes *(initial)*: `SOURCE`, `ANON` and `FRIEND` 5 h, `GATE` 1 h, `KEYWORD`, `NOTE`, `MEMBER`, `ALIAS` and `CLAIM` 7 days, `PROXY` 24 h, `SVC` 5 h, `LIVE` 10 min, `SUB` 60 min, `HEAD`, `HIDDEN`, `PART`
   and `NAME` up to 7 days, `MAIL` 8 days per record. Republish before expiry; how long before is local policy where the kind
   names no interval.
-- **7-day switch.** `KEYWORD`, `NOTE`, `MEMBER`, `ALIAS`, `CLAIM` carry no `Peer`: an address change leaves them valid. Storing nodes accept 7 days at once; publishers sign 24 h until 2026-12-20 00:00 UTC, 7 days from then (§16). 7 days is the default and the most: a publisher MAY sign any shorter `expires`, not under 24 h (less the rounding of [`extensions/hops.md`](extensions/hops.md) §1 **Clock**), where it deems its records lose storers before they end (churn near its targets); local policy, storing nodes take any `expires` within the bound (§10.7). A publisher MAY still sign 24 h for a target whose closest known nodes include one whose `Hello.agent` shows a version that refuses 7 days. Publisher SHOULD store such a record again only a few hours before its `expires` (2 h *(initial)*); one that checks in rounds takes every record falling due before its next round, so none lapses between two. No capability bit: storing nodes accept 7 days at once, only publishers wait for the date (§16).
+- **7-day records.** `KEYWORD`, `NOTE`, `MEMBER`, `ALIAS`, `CLAIM` carry no `Peer`: an address change leaves them valid. 7 days is the default and the most: a publisher MAY sign any shorter `expires`, not under 24 h (less the rounding of [`extensions/hops.md`](extensions/hops.md) §1 **Clock**), where it deems its records lose storers before they end (churn near its targets, close nodes refusing 7 days); local policy, storing nodes take any `expires` within the bound (§10.7). Publisher SHOULD store such a record again only a few hours before its `expires` (2 h *(initial)*); one that checks in rounds takes every record falling due before its next round, so none lapses between two.
 - A `Store` holds at most 256 *(initial)* records, all record fields together; every record after
   the 256th is `REJECTED`, yet still counts as held: a `Store` whose only record of `kind` comes
   after the 256th is answered per record, not `Error{MALFORMED}`. Requests per minute accepted per
@@ -3343,8 +3343,7 @@ packets existing only as a second way to do the same thing.
   with `UNSUPPORTED`) and new capability bits.
 - **Network rules** (who counts as verified, record lifetimes, an ID puzzle) change by upgrade: a
   capability bit announces support, a date fixed in the spec switches enforcement. A rule
-  receivers accept at once, only senders waiting for the date, needs no bit (7-day records,
-  §10.3).
+  receivers accept at once, only senders waiting for the date, needs no bit.
 - A signed message MUST travel as `bytes` and be verified over exactly those bytes; a signature a
   document defines over a fixed field layout is computed over that layout. Serialisation not
   canonical, except where a document requires the canonical form of §0.
@@ -3411,7 +3410,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Diversity: `SOURCE` records per file and `LIVE` and `SUB` records per target, `ANON` records per target, `KEYWORD` and `NOTE` publishers counted per entry, per host / site | 8 / 32, 4 / 8, 1 / 1 |
 | Diversity, over all targets, per host / site: `HEAD` and `HIDDEN` records held, `GATE` records held, `NAME` records held, `MAIL` records held, `PROXY` records held | 1,024 / 4,096, 64 / 256, 1,024 / 4,096, 4,096 / 16,384, 64 / 256 |
 | Diversity: failed or pending dials per file and hour (source endpoints of both families, relays and gates), per host / site / block; per host and hour over all files | 2 / 4 / 8; 8 |
-| Record lifetimes: source (also anonymous) and friend, keyword, note, member and alias and claim, live, subscriber, gate, head and hidden head and part and name, mail; 7-day kinds signed 24 h until, stored again before `expires` | 5 h, 7 days (MAY be shorter, ≥ 24 h), 7 days, 7 days, 10 min, 60 min, 1 h, up to 7 days, 8 days per record; 2026-12-20, 2 h |
+| Record lifetimes: source (also anonymous) and friend, keyword, note, member and alias and claim, live, subscriber, gate, head and hidden head and part and name, mail; 7-day kinds stored again before `expires` | 5 h, 7 days (MAY be shorter, ≥ 24 h), 7 days, 7 days, 10 min, 60 min, 1 h, up to 7 days, 8 days per record; 2 h |
 | `ALIAS` of a deleted file ([`extensions/alias.md`](extensions/alias.md) §3): its name checked at least every; MAY end by age after | 7 days; 365 days |
 | Search answer: keyword records, notes, sources and anonymous sources together max; paging secret replaced every | 100, 100, 100; 24 h |
 | Keyword target: records kept per file, files per publisher key / per publisher site; notes per file target, in all / per publisher host / per publisher site | 3, 1,000 / 2,000; 64 / 4 / 8 |
