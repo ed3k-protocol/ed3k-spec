@@ -1,6 +1,6 @@
 # Extension: packet flood protection (`flood-protection`)
 
-**Status:** draft 0.1 (2026-10-11). Not implemented. Optional; not part of what a version 1 node must do.
+**Status:** draft 0.1 (2026-10-11). Implemented (packmule: §2 and §3, on by default). Optional; not part of what a version 1 node must do.
 **Extends:** [`Protocol.md`](../Protocol.md) §4.1, §4.4 and §4.6. § = `Protocol.md` unless a document is named.
 **Capability:** none. Local policy, using only what version 1 already requires.
 

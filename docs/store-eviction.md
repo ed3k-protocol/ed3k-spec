@@ -1,13 +1,14 @@
 # Suggestion: evicting Kad records when a node is full
 
 **Status:** suggestion (2026-11-29), nothing applied to the spec. Step 2 of §4 (records out of zone)
-implemented 2026-12-18 in one client as local policy (§9); the rest deferred, for later, if the
+implemented 2026-12-18 in one client as local policy (§9); step 3 of §2 in `Protocol.md` §10.4
+(2026-12-21); the rest deferred, for later, if the
 network doesn't grow fast enough to spread the load.
 **Relates to:** [`Protocol.md`](../Protocol.md) §10.3, §10.4, §10.8, §11; [`extensions/ip-diversity.md`](../extensions/ip-diversity.md); [`extensions/keyword-load.md`](../extensions/keyword-load.md). § = `Protocol.md` unless named.
 
 ## 1. Problem
 
-Full node answers `BUSY` to new records until old ones expire. `KEYWORD` lives 24 h, so a router
+Full node answers `BUSY` to new records until old ones expire. `KEYWORD` lives 7 days, so a router
 that fills within hours stays mostly full.
 
 Observed at one router in a network of a few hundred users: tens of thousands of records within
@@ -107,11 +108,11 @@ Early removal isn't new: §10.8 rules 1–3 replace kept keyword records. New is
 for an unrelated target.
 
 Publisher learns nothing of it. `SOURCE` returns at the next 4 h store, `KEYWORD` only at its
-next republish, so up to ~24 h. Mixed networks work: old nodes keep answering `BUSY`.
+next republish, so up to ~7 days. Mixed networks work: old nodes keep answering `BUSY`.
 
 ## 7. Questions to settle
 
-1. Is `KEYWORD` in? Which kind holds most bytes is unmeasured, likely `KEYWORD` by its 24 h.
+1. Is `KEYWORD` in? Which kind holds most bytes is unmeasured, likely `KEYWORD` by its 7 days.
 2. Shorter `KEYWORD` lifetime instead? Less held, more publish traffic.
 3. Should `BUSY` tell "no room" from "over rate"? Publisher could wait longer for the former.
 

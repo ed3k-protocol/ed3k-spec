@@ -2105,7 +2105,9 @@ address family for a dual-stack node):
   answer other than `BUSY` or `DECLINED`, or with `DECLINED` from ≥ 4 *(initial)*
   distinct nodes, further nodes (**Declined stores**) included; a target held back only by `BUSY`
   has not, nor one no node answered, nor one declined by fewer (tried again after 10 min
-  *(initial)*, never in an immediate tight loop: the closest set may not have been complete).
+  *(initial)*, never in an immediate tight loop: the closest set may not have been complete; one held back only
+  by `BUSY` while ≥ 1 node answered `STORED` waits twice as long each such round in a row, up to
+  4 h *(initial)*: full nodes stay full for hours, the record lives where it was renewed).
   Lookups spread evenly over the 4 h: no burst. Batching
   is an optimisation: a target a batch stored has been stored; no deadline is passed to wait for
   a batch.
@@ -3399,7 +3401,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Kad, own network down: offline after no connection or datagram for, with failed dials or requests to different sites at least; maintenance after offline, address change or sleep spread over; timer late by that shows sleep | 2 min, 4; 5 min; 2 min |
 | Kad: time for one node to answer, longest lookup | 5 s, 60 s |
 | Kad: records in one `Store` max; terms in `all`, `none` and `exts` of `Query` together max | 256; 64 |
-| Source records: targets in `also`, max per request and per batch; target stored less long ago rides along in no batch; longest time from last successful store to the next; `STORED` answers below which a target gets its own lookup; store no node answered tried again after; re-store after own `Peer` changed: wait after the first, doubling up to, back to first wait after no change for | 256; 2 h; 4 h; 4; 10 min; 10 min, 4 h, 4 h |
+| Source records: targets in `also`, max per request and per batch; target stored less long ago rides along in no batch; longest time from last successful store to the next; `STORED` answers below which a target gets its own lookup; store no node answered tried again after; re-store after own `Peer` changed: wait after the first, doubling up to, back to first wait after no change for; wait after a `BUSY`-only hold with ≥ 1 `STORED`, doubling up to | 256; 2 h; 4 h; 4; 10 min; 10 min, 4 h, 4 h; 10 min, 4 h |
 | Declined stores: `STORED` answers below which further nodes are asked; further nodes max; `DECLINED` nodes that settle a store until next refresh (fewer: 10 min) | 4; 4; 4 |
 | Diversity, per host / site / block: bucket, answer | 1 / 2 / 4 |
 | Diversity, per host / site / block: lookup, counted over its closest set | 1 / 2 / half of R (2 for a search, 4 for a store) |
