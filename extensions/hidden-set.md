@@ -1,6 +1,6 @@
 # Extension: hidden sets (`hidden-set`)
 
-**Status:** draft 0.1 (2026-10-12). Not implemented. Optional in wire version 1.
+**Status:** draft 0.1 (2026-10-12). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`file-set.md`](file-set.md) §1, §3 and §5, and [`Protocol.md`](../Protocol.md) §10.1, §10.3 and §10.7. § = this document unless a document is named.
 **Capability:** none of its own; a node using it sets `SETS`. Record kind 8. One field in `Record`, one in `Member`, one parameter in `ed3k:set` links.
 **Required of every `ROUTER`:** storing and returning the record kind `HIDDEN` (§3). The rest is optional.

@@ -1,6 +1,6 @@
 # Extension: readable names (`name`)
 
-**Status:** draft 0.3 (2026-12-04: visitor parts, posting, hidden and paid sets as websites, §6.5–§6.7; 0.2 2026-10-27, after that day's audit). Implemented in part (packmule + eMuleQt: names, local server). Optional in wire version 1.
+**Status:** draft 0.3 (2026-12-04: visitor parts, posting, hidden and paid sets as websites, §6.5–§6.7; 0.2 2026-10-27, after that day's audit). Implemented in part (packmule + eMuleQt: all but hidden and paid sets as websites, §6.7). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §2, §5.1, §10.1, §10.3, §10.7 and §13.2, and [`file-set.md`](file-set.md) §5. § = this document unless a document is named.
 **Capability:** bit 20, `NAMES`: answers `NameQuery` (§4.3). Message types 44 and 45; record kinds 14 `NAME`, 15 `CLAIM`; two fields in `Record`, one in `Store`, one in `KadAnswer`; a name list file format; `ed3k:name` links; a DNS record and a web-server file.
 **Required of every `ROUTER`:** storing and returning the record kinds `NAME` and `CLAIM` (§3.2, §4.2). The rest is optional.

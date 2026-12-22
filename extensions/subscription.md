@@ -1,6 +1,6 @@
 # Extension: paid subscriptions (`subscription`)
 
-**Status:** draft 0.1 (2026-10-16). Not implemented. Optional in wire version 1.
+**Status:** draft 0.1 (2026-10-16). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`live.md`](live.md) §1.2, §2.2, §3 and §10, [`file-set.md`](file-set.md) §1 and §5, [`hidden-set.md`](hidden-set.md) §1 to §4, [`pubsub.md`](pubsub.md) §1 and §2, and [`Protocol.md`](../Protocol.md) §13. § = this document unless a document is named.
 **Capability:** bit 18, `PAID`. Message types 40 and 41. Fields in `Channel`, `LiveSegment`, `LiveJoin`, `LiveState`, `FileSet`, `Member`, `Sealed`, `TopicJoin`, `TopicState` and `TopicItem`; `paid` in `ed3k:live` and `ed3k:set` links; `ed3k:pass` links; a report to the seller over HTTPS.
 **Required of every `ROUTER`:** nothing. The extension adds no record kind.

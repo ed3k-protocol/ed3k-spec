@@ -1,6 +1,6 @@
 # Extension: shared filter lists (`filter-list`)
 
-**Status:** draft 0.1 (2026-10-12). Not implemented. Optional in wire version 1.
+**Status:** draft 0.1 (2026-10-12). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`file-set.md`](file-set.md) §5 and [`Protocol.md`](../Protocol.md) §10.7. § = this document unless a document is named.
 **Capability:** none. One file format. Nothing changes between two nodes.
 

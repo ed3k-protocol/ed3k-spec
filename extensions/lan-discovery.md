@@ -1,6 +1,6 @@
 # Extension: finding nodes in the local network (`lan-discovery`)
 
-**Status:** draft 0.1 (2026-10-12). Not implemented. Optional in wire version 1.
+**Status:** draft 0.1 (2026-10-12). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §9.2, §12.1 and §13.1. § = that document unless this one is named.
 **Capability:** bit 13, `LAN`. Message types 24 and 25. One multicast datagram outside any connection.
 

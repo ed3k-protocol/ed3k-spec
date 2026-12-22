@@ -1,6 +1,6 @@
 # Extension: keyword levels and ranking (`keyword-load`)
 
-**Status:** draft 0.1 (2026-10-11). Not implemented. The wire fields and the level target are part of wire version 1. At an index node the rules of this document are part of version 1 too (`Protocol.md` §11); on Kad they are reserved for a network upgrade.
+**Status:** draft 0.1 (2026-10-11). Implemented (packmule: on at index nodes, on Kad off by default). The wire fields and the level target are part of wire version 1. At an index node the rules of this document are part of version 1 too (`Protocol.md` §11); on Kad they are reserved for a network upgrade.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.1, §10.3 and §10.8. § = that document unless this one is named.
 **Capability:** bit 8, `LEVELS`.
 

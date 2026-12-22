@@ -1,6 +1,6 @@
 # Extension: other names of a file (`alias`)
 
-**Status:** draft 0.1 (2026-10-12). Not implemented. Optional in wire version 1.
+**Status:** draft 0.1 (2026-10-12). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §7.4, §10.3, §10.7. § = this document unless a document is named.
 **Capability:** none. Record kind 13, `ALIAS`. One field each in `Record`, `Store`, `KadAnswer`.
 **Required of every `ROUTER`:** storing and returning the record kind `ALIAS` (§3), for every scheme, known or not. The rest is optional.

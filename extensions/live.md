@@ -1,6 +1,6 @@
 # Extension: live streams (`live`)
 
-**Status:** draft 0.1 (2026-12-15: a hidden broadcaster's `start` and `ANON` lifetime, §1.1, §5; 2026-10-11). Not implemented. Optional in wire version 1.
+**Status:** draft 0.1 (2026-12-15: a hidden broadcaster's `start` and `ANON` lifetime, §1.1, §5; 2026-10-11). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.3, §12 and §13. A section number (§) that exists in this document refers to this document; `Protocol.md` is named where its section of the same number is meant. §7.2 is a section of `Protocol.md`.
 **Capability:** bit 11, `LIVE`. Message types 19 to 21. Record kind 6.
 **Required of every `ROUTER`:** storing and returning the record kind `LIVE` (§5). The rest is optional.

@@ -1,6 +1,6 @@
 # Extension: links at file hosters (`hoster`)
 
-**Status:** draft 0.2 (2026-12-04: sealed links up to one 4 GiB volume, §1; uploading is local policy, §1; packer publishes `PACKED` and contents, §6, §6.1; 0.1 2026-10-12). Implemented in part (packmule: links in file stream and Kad, sealed links, `PACKED`). Optional in wire version 1.
+**Status:** draft 0.2 (2026-12-04: sealed links up to one 4 GiB volume, §1; uploading is local policy, §1; packer publishes `PACKED` and contents, §6, §6.1; 0.1 2026-10-12). Implemented in part (packmule + eMuleQt: all but using the links of a manifest, §5, and the `SET` record of a folder link, §4, which packmule only builds and checks). Optional in wire version 1.
 **Extends:** [`http-source.md`](http-source.md) §1, §2 and §5, [`alias.md`](alias.md) §2 and §4, [`file-set.md`](file-set.md) §1, [`Protocol.md`](../Protocol.md) §12.1 and §13.2. § = this document unless a document is named.
 **Capability:** bit 17, `LINKS`. No message types; fields in existing messages, one manifest field, one `ed3k:file` link parameter, two `ALIAS` record schemes.
 **Required of every `ROUTER`:** keeping and returning `Store.links` (§2), whether or not it sets the bit. The rest is optional.

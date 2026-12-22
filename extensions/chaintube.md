@@ -1,6 +1,6 @@
 # Extension: videos named on a chain (`chaintube`)
 
-**Status:** draft 0.5 (2026-12-06: set served by path over HTTP, §5.6; 0.4 2026-10-13). Not implemented. Optional in wire version 1.
+**Status:** draft 0.5 (2026-12-06: set served by path over HTTP, §5.6; 0.4 2026-10-13). Implemented in part (packmule: sets, links, chain reads and writes; eMuleQt: media server, §5.6; a site is an application of its own). Optional in wire version 1.
 **Extends:** [`file-set.md`](file-set.md) §1, §2.4 and §5, [`http-source.md`](http-source.md) §2 and §3.1, and [`Protocol.md`](../Protocol.md) §11 and §13.2. § = this document unless a document is named.
 **Capability:** none (`SETS`). No message types or record kinds; one manifest field, three parameters in `ed3k:set` links and one in `ed3k:file` links, a set layout, a rule for links of other entries, and chain reads/transactions outside ed3k.
 

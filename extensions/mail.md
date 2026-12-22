@@ -1,6 +1,6 @@
 # Extension: offline messages (`mail`)
 
-**Status:** draft 0.10 (2026-11-28, audited nine times). Not implemented. Optional in wire version 1.
+**Status:** draft 0.10 (2026-11-28, audited nine times). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.1, §10.3, §13.1, §13.2; [`friend.md`](friend.md) §1; [`chat.md`](chat.md). § = that document unless this one is named; "§n here" = this document.
 **Capability:** none. Record kind 16 `MAIL`. One field in `Store`, two in `KadAnswer`; `mb` in `ed3k:friend` links.
 **Required of every `ROUTER`:** storing and returning the record kind `MAIL` (§4 here). The rest is optional.

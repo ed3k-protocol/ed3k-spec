@@ -1,6 +1,6 @@
 # Extension: torrents as file sets (`torrent`)
 
-**Status:** draft 0.2 (2026-11-16). Not implemented. Optional in wire version 1.
+**Status:** draft 0.2 (2026-11-16). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`file-set.md`](file-set.md) §1, §3, [`alias.md`](alias.md) §2, [`Protocol.md`](../Protocol.md) §7.4, §13.2, §14.4. § = this document unless a document is named.
 **Capability:** none of its own; a node using it sets `SETS`. Two `ALIAS` schemes, one manifest field, one `ed3k:file` link parameter.
 **Required of every `ROUTER`:** nothing beyond the `ALIAS` record of [`alias.md`](alias.md).

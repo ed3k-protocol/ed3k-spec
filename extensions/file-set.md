@@ -1,6 +1,6 @@
 # Extension: file sets (`file-set`)
 
-**Status:** draft 0.1 (2026-10-11). Not implemented. Optional in wire version 1.
+**Status:** draft 0.1 (2026-10-11). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §5.4, §10.3, §10.7, §12.1, §13.1 and §13.2. § = this document unless a document is named.
 **Capability:** bit 10, `SETS`. No message types; one file format, two Kad record kinds and fields in existing messages.
 **Required of every `ROUTER`:** storing and returning the record kinds `HEAD` and `MEMBER` (§5.2, §6). The rest is optional.
