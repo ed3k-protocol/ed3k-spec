@@ -2,7 +2,7 @@
 
 **Status:** suggestion (2026-11-29), nothing applied to the spec. Step 2 of §4 (records out of zone)
 implemented 2026-12-18 in one client as local policy (§9); step 3 of §2 in `Protocol.md` §10.4
-(2026-12-21); the rest deferred, for later, if the
+(2026-12-21); §5 allowed there as a MAY, §10.8, without numbers (2026-12-22); the rest deferred, for later, if the
 network doesn't grow fast enough to spread the load.
 **Relates to:** [`Protocol.md`](../Protocol.md) §10.3, §10.4, §10.8, §11; [`extensions/ip-diversity.md`](../extensions/ip-diversity.md); [`extensions/keyword-load.md`](../extensions/keyword-load.md). § = `Protocol.md` unless named.
 
@@ -101,7 +101,7 @@ Wire unchanged: no new field, result code or capability.
 | §10.8 storing node | when a node MAY evict, order and guards of §4 |
 | §10.8 `STORED` | accepted, not a promise to hold until `expires` |
 | §10.4 Deadline | reasoning "renewed before its 5 h end" holds only if not evicted |
-| §11 | bound over all targets extended to routers (§5), SHOULD or MUST |
+| §10.8 | bound over all targets at routers (§5): MAY since 2026-12-22, here SHOULD or MUST |
 | `keyword-load.md` "No early deletion" | conflicts for `KEYWORD`: make an exception for a full node, or leave `KEYWORD` out (then little is freed) |
 
 Early removal isn't new: §10.8 rules 1–3 replace kept keyword records. New is removal of a record

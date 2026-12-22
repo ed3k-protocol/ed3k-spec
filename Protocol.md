@@ -1925,7 +1925,8 @@ Rules:
   the limits of [`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.5. A dial through a
   relay whose `Punch` is refused (`Error{DENIED}`, `Error{UNSUPPORTED}` from a non-relay, or
   `Error{NOT_FOUND}` for want of a reservation, §9.5) counts as a failed dial at the relay's
-  address ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.5). A connection with no
+  address, also when the target sent the `Error`: the initiator can't tell
+  ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §2.5). A connection with no
   observed address, e.g. a session through a path ([`extensions/hops.md`](extensions/hops.md) §3),
   cannot store a source record: `REJECTED`; a hiding node publishes `ANON` records instead.
 - **The searcher checks `sources`** by the same rules: drops a `Peer` whose `id` is not 16 bytes,
@@ -2093,10 +2094,11 @@ address family for a dual-stack node):
    already-stored primary target) is ignored; per §10.3, omitting `http`/`links`/`file_names[0]`
    preserves what step 2 stored. The next batch picks the next due target by step 2 (not waiting
    for targets skipped past).
-4. A batched target that fewer than 4 *(initial)* nodes answered `STORED` (including one with 0
-   counted answers) gets its own lookup, unless the others answered `REJECTED` or `OLDER` (any
-   other node would too). `DECLINED` is not such an answer: one node's policy (a target still short
-   after **Declined stores** gets its own lookup). `BUSY` is transient: no reason for own lookup
+4. No node answered the batch at all: no own lookups; its targets are tried again after 10 min
+   *(initial)* (**Deadline** below). Else a batched target that fewer than 4 *(initial)* nodes answered
+   `STORED` (0 included) gets its own lookup, unless the others answered `REJECTED` or `OLDER` (any
+   other node would too; one that didn't answer refused nothing). `DECLINED` is not such an answer:
+   one node's policy (a target still short after **Declined stores** gets its own lookup). `BUSY` is transient: no reason for own lookup
    from a batch; target keeps its deadline (below). Otherwise go on with next due target.
 
 - **Deadline.** Each target is stored again at most 4 h *(initial)* after its last successful
@@ -2168,7 +2170,7 @@ the walk + responsible set; no protocol trick removes that. Design keeps every o
 | One connection per node and family, many exchanges | Lookups for different targets via the same node share its connection; a client publishing/searching many files orders them by target so neighbouring walks overlap (§10.4) |
 | Keyword records batched per node | All files sharing a keyword go in one `Store` |
 | Source records batched per region | Targets sharing closest nodes go in one `Store` per node (§10.4) |
-| Index nodes | Node logged in to an index node (§11) publishes/searches there over one connection; Kad for keywords only as fallback |
+| Index nodes | Node logged in to an index node (§11) searches there over one connection. Saves no store: publishing in Kad stays required (§11) |
 | Long record lifetimes | Publishing is the dominant Kad load; a source re-stored every 4 h, a keyword record before its 7-day end, not per search |
 
 Expected cost of a lookup with operation: 3–4 hops, 8–12 nodes contacted (≥ M = 9 for a store),
@@ -2376,6 +2378,9 @@ nodes. Version 1 bounds that:
   file refused (`FULL`).
 - `BUSY` = node as a whole out of room, or sender over its request rate (§10.3). Says nothing
   about the target.
+- A router MAY also bound the records it holds per publisher host and site
+  ([`extensions/ip-diversity.md`](extensions/ip-diversity.md) §1) over all targets and kinds
+  together, as an index node MUST (§11). Local policy; a record beyond it is `REJECTED`, not `BUSY`.
 - `load` and `spill` MUST be set, as §10.3 defines, in every answer of a responsible node to a
   request of kind `KEYWORD`, store answers and contacts-only answers included. Other kinds:
   `load` is 0; `spill` set when the node answered `FULL` for that target strictly less than the
@@ -2471,7 +2476,7 @@ unset (§2), and is then no Kad router:
 - Not in routing tables (§10.2), keeps no table, answers without contacts. Need not dial at all: on a connection it accepted every datagram is masked with its own `obf_id`
   (§4.3), and as A of a `ReachTest` it answers `ok = false` (§9.3).
 - Stores record kinds of its choice; answers other kinds as a non-responsible node (§10.3), so
-  clients fall back to Kad for those.
+  clients find those in Kad alone.
 - It SHOULD still offer the relay service (§9.4), the eD2K server callback. If it does, it sets
   `RELAY` while open and with a free slot.
 
@@ -2494,8 +2499,14 @@ byte-identical to the one it holds `OLDER` without re-verifying.
 
 Index nodes found from a configured list, a link (§13.2) or an eD2K server advertising
 one ([`docs/ed2k-signals.md`](docs/ed2k-signals.md) section 3). Index nodes are optional for the network and for
-a client. An eD2K server running an index node MAY list some of its ed3k sources on eD2K too
+a client; Kad is not (**Kad always** below). An eD2K server running an index node MAY list some of its ed3k sources on eD2K too
 ([`docs/ed2k-signals.md`](docs/ed2k-signals.md) section 9).
+
+**Kad always.** An index node comes on top of Kad, never in its place. A client publishing at an
+index node MUST publish the same records in Kad too, keyword records included, as it would without
+one (§10.4, §10.8; there at level 0). Else its files are invisible to everyone not using that index
+node. When a search also asks Kad, e.g. at once or when the index node gave few results, is local
+policy.
 
 **One index node at a time.** A client SHOULD publish and search at one index node of its list
 at a time, over one connection, moving to another of the list when it's unreachable. Records
@@ -2512,7 +2523,7 @@ relay reservation (§9.4) at a second listed index node, and opens no other exch
   connection only for a relay reservation it holds there. `BUSY`: client stays, repeats the
   request after `retry_after`, or after 60 s where there is none (§5.6); no failed try.
 - **What is no failed try.** A `KadAnswer`, whatever it says: `responsible = false` = a kind this
-  index node doesn't store (**Kad duty**), so that kind goes to Kad; `FULL`, `BUSY`, `REJECTED`,
+  index node doesn't store (**Kad duty**), so that kind is in Kad alone; `FULL`, `BUSY`, `REJECTED`,
   `OLDER`, `DECLINED` speak of one record (§10.3), offered again per §10.8. Client stays at this
   index node.
 - **Moving.** Client moving to another index node stores its records there at once; the old one

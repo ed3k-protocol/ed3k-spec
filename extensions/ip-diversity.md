@@ -1,6 +1,6 @@
 # Extension: IP diversity limits (`ip-diversity`)
 
-**Status:** draft 0.4 (2026-12-17: private addresses outside §2, closest set defined, §1, §2.3; 0.3 2026-12-10: per-family routing-table density thresholds and `key-puzzle` anomaly trigger, §7.1; 0.2 2026-10-13). **Required in version 1.**
+**Status:** draft 0.4 (2026-12-22: wording of §2.5; 2026-12-17: private addresses outside §2, closest set defined, §1, §2.3; 0.3 2026-12-10: per-family routing-table density thresholds and `key-puzzle` anomaly trigger, §7.1; 0.2 2026-10-13). **Required in version 1.**
 **Extends:** [`Protocol.md`](../Protocol.md) §6.3, §10.2, §10.3 and §10.4. § = this document unless a document is named.
 **Capability:** none. Each node applies the limits to what it accepts; nothing on the wire changes.
 
@@ -181,6 +181,9 @@ pointing at an address that never published them, and every searcher of that fil
 it. The handshake exposes the false record only after the attempt. So failing attempts are
 limited.
 
+**Hour** here = sliding: a failed attempt counts for 60 min from its start, a pending one until it ends.
+A `Punch` refused on a connection open before is an attempt starting with that `Punch`.
+
 Per file's sources, at most this many connection attempts **failed or still pending** per hour:
 
 | | host | site | block |
@@ -194,7 +197,8 @@ Per file's sources, at most this many connection attempts **failed or still pend
   doesn't count. A dial through a relay completes only when the relay
   forwards: a `Punch` answered `Error{DENIED}`, `Error{NOT_FOUND}`, or `Error{UNSUPPORTED}` from
   a node that is no relay counts as one failed attempt at the relay's address (`Protocol.md`
-  §10.3), also on a connection open before. `Error{BUSY}` and every other relay answer don't
+  §10.3), also on a connection open before, and whoever sent the `Error`: the relay returns the
+  target's unchanged (`Protocol.md` §9.5), so the initiator can't tell. `Error{BUSY}` and every other relay answer don't
   count. An attempt made for several files counts under each.
 - An attempt given up before its handshake completes (e.g. download closed) counts as failed.
 - Limit counts every address dialled for the file, each under its own groups: a source's endpoints in
@@ -208,6 +212,8 @@ Per file's sources, at most this many connection attempts **failed or still pend
 - Gates and addresses dialled for a node rather than a file (uploader's slot offer, chat,
   browse, friends) count in the over-all-files row. Only failed or pending attempts count, so a
   reached node is dialled without limit, also for a long chat.
+- Dials to Kad contacts and to index nodes of the client's list count in no row: own rules
+  (`Protocol.md` §10.2 failed attempts, §11 **Redial**).
 - Limit is per file, so one answer can't use up a node's attempts for other downloads.
 - **Over all files** host limit is 8 per hour; a source beyond it is kept, tried in a later hour.
 
