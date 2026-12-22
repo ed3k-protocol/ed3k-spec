@@ -1,6 +1,6 @@
 # Extension: links at file hosters (`hoster`)
 
-**Status:** draft 0.2 (2026-12-04: sealed links up to one 4 GiB volume, §1; uploading is local policy, §1; packer publishes `PACKED` and contents, §6, §6.1; 0.1 2026-10-12). Implemented in part (packmule + eMuleQt: all but using the links of a manifest, §5, and the `SET` record of a folder link, §4, which packmule only builds and checks). Optional in wire version 1.
+**Status:** draft 0.3 (2026-12-22: `SET` of a folder link: dead links, checked again, canonical manifest with canonical links, §4, §4.2; searching a folder's `SET`, who is blamed, §4, §7; `SAME` of a proxied link, §4; 0.2 2026-12-04: sealed links up to one 4 GiB volume, §1; uploading is local policy, §1; packer publishes `PACKED` and contents, §6, §6.1; 0.1 2026-10-12). Implemented (packmule: all; eMuleQt: all). Optional in wire version 1.
 **Extends:** [`http-source.md`](http-source.md) §1, §2 and §5, [`alias.md`](alias.md) §2 and §4, [`file-set.md`](file-set.md) §1, [`Protocol.md`](../Protocol.md) §12.1 and §13.2. § = this document unless a document is named.
 **Capability:** bit 17, `LINKS`. No message types; fields in existing messages, one manifest field, one `ed3k:file` link parameter, two `ALIAS` record schemes.
 **Required of every `ROUTER`:** keeping and returning `Store.links` (§2), whether or not it sets the bit. The rest is optional.
@@ -200,9 +200,23 @@ from the link gave `root`, OR the hoster checksum (hash ≥ 128 bits, no CRC) fr
 resolver's Check matches the complete file whose `root` it computed (e.g. bytes got via a proxy,
 [`proxy.md`](proxy.md) §6.3), OR it uploaded the file there itself. Verifying only a partial slice
 or a single block MUST NOT trigger publishing `ALIAS SAME` (an attacker could supply a link
-matching only the first block). A node sharing the file publishes unless it holds links back
+matching only the first block). **One exception:** the buyer of a file fetched by hoster proxies MAY publish it
+after its own fetch of ≥ 1 block from the link, once the file has an independent root
+([`proxy.md`](proxy.md) §6.3). A node sharing the file publishes unless it holds links back
 (§4.1); so does one that deleted it after unpacking ([`alias.md`](alias.md) §3 "Deleted file").
-`SET`: when it expanded the link itself and holds every member.
+
+`SET`: only when all of these hold; never while links are held back (§4.1).
+
+- It expanded the link itself (§3).
+- Each link of the expansion is **dead** (own resolver says the file was removed) or meets the
+  condition of `SAME` above, and it holds that link's file whole ([`alias.md`](alias.md) §3
+  "Deleted file" counts as held). At least one isn't dead.
+- `root` is the folder manifest of the links not dead (§4.2), which it shares.
+
+Folders change: publisher expands the link again at least every 7 *(initial)* days. Other links than
+before, one of them dead, or the folder gone → record ends as in [`alias.md`](alias.md) §3 "Deleted
+file"; a new one follows once the conditions hold again. Can't tell (login, puzzle, hoster down) →
+kept. The user SHOULD NOT be asked for a puzzle or login for this.
 
 **Searcher**
 
@@ -217,6 +231,20 @@ matching only the first block). A node sharing the file publishes unless it hold
   (§4.1).
 - A hoster can replace the file behind a link, making a true record false; same look and cost
   to the client.
+
+**Searcher, `SET`** (link of a folder or list)
+
+- MAY look the link up while its resolver expands it. **Own expansion wins:** a member counts only for a
+  link of the expansion with the same `canonical`; other members not used, nobody blamed (folders
+  change, publishers check only every 7 days). No expansion (folder gone, no resolver, puzzle or login
+  not passed) → the manifest's files are the list, its links the way to them.
+- Manifest doesn't parse or isn't canonical (§4.2) → claim false. Not fetched: proves nothing.
+- **A member's root is a claim** like that of a `SAME` record of its link: a `SAME` record found for the
+  link goes first; block from the link fails under the member's root → claim of the whole `SET` record false.
+- Claim false → publisher ignored, no other root of that manifest used. The file goes on from the link
+  alone (§4.1) if the link is from the own expansion or the user; else dropped.
+- Member whose links deliver nothing: downloaded from ed3k sources under its root; stays a claim, so
+  no record of the link published for it. Client SHOULD show that the hoster didn't confirm it.
 
 Two links to one hoster file often differ in text; each is its own name, not equated here (§11).
 
@@ -246,6 +274,23 @@ Nobody published the file, or the client has no ed3k source for it.
   client knows, also those from peers.
 - Whether a client shares what it downloaded from a hoster at all is the user's choice, as for
   any file.
+
+### 4.2 The folder manifest
+
+Two nodes holding the files of one folder must reach one manifest. Canonical form (as §6.1):
+
+| Field | Value |
+|---|---|
+| `files` | one entry per path, ascending by path bytes; path = the file's place in the folder as the hoster names it, `/` between components; hoster tells no directories → its name alone |
+| `Member.name`, `Member.dir` | path's last component, its directory |
+| `Member.root`, `Member.size` | root and size of the file |
+| `Member.links` | the folder's links that deliver it, each written `https://` ‖ `canonical` (§4), once, ascending by bytes; of more than 4 the first 4 |
+| `dirs` | every directory of every path, ancestors included, each once; by first use in `files`, parent before children |
+| Everything else | absent, `title` too |
+
+Several links of one path and one root = mirrors: one member. One path with two roots, a path breaking
+[`file-set.md`](file-set.md) §2.1 or §2.2, or a link without `canonical` (§4) or above 1,024 bytes as written here → no manifest, no record.
+Serialisation as §6.1.
 
 ---
 
@@ -392,8 +437,9 @@ the record while it does; need not hold the volumes or the entries.
 | Case | Blamed |
 |---|---|
 | A block from a link fails under the root, link from a peer or from Kad | the link: dropped, namer told `CORRUPT`. Not banned; hosters replace files |
-| The same, link from a manifest | nobody; link dropped |
+| The same, link from a manifest | nobody; link dropped. Exception: `SET` record of a folder link, below |
 | An `ALIAS` record of scheme `url` whose root fails for bytes from that link | record publisher |
+| `SET` record of a folder link: member's root fails for bytes from the member's link, or manifest not canonical (§4) | record publisher |
 | A sealed chunk at a hoster | as in [`http-source.md`](http-source.md) §6 |
 | An archive that does not give the file | publisher of the `PACKED` record |
 | An archive that does not give the contents manifest | publisher of the `b3` `SET` record |

@@ -403,7 +403,7 @@ and prefer §7 with a second proxy for one sample.
 
 **Publishing the link.** Buyer publishes `ALIAS SAME` for the link only after a whole-file hoster
 checksum match (no CRC; from its own resolver, [`hoster.md`](hoster.md) §4 "Publisher") or its own fetch of ≥ 1 block from the link verified under the
-computed root ([`hoster.md`](hoster.md) §4 "Publisher"); never on agreement of proxies or on
+computed root, which is an independent root ([`hoster.md`](hoster.md) §4 "Publisher", the exception there); never on agreement of proxies or on
 others' `ALIAS` records alone. Proxy holds back every link it fetched for a buyer
 ([`hoster.md`](hoster.md) §4.1 "Holding links back", for that link only): no `ALIAS`, no link
 at its `SOURCE` record, none handed out, unless that buyer's `ProxyAsk.share` was set; then it
