@@ -1,8 +1,8 @@
 # Extension: routed services (`service`)
 
-**Status:** draft 0.5 (2026-12-06). Implemented (packmule). Optional in wire version 1.
+**Status:** draft 0.6 (2026-12-22: `account_sig` is a `Signature`, §4.4, not compatible with 0.5; unpaid bodies, limit over all targets, missing `source`, §5.1; 2026-12-06). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §4.1, §5.1, §5.2, §10.1, §10.3, §10.7, §11, §13.1, §13.2; [`credit.md`](credit.md) §3.1, §3.2, §4.1, §5.1, §5.2. § = this document unless a document is named.
-**Uses:** [`proxy.md`](proxy.md) §9 (record rules), [`gateway.md`](gateway.md) §1.1 (puzzle), [`subscription.md`](subscription.md) §3, §9 (sale URL, voucher), [`hops.md`](hops.md) §3, §4.3, [`friend.md`](friend.md), [`ip-diversity.md`](ip-diversity.md) §1, §2.4.
+**Uses:** [`proxy.md`](proxy.md) §9 (record rules), [`gateway.md`](gateway.md) §1.1 (puzzle), [`subscription.md`](subscription.md) §3, §9 (sale URL, voucher), [`hops.md`](hops.md) §3, §4.3, [`friend.md`](friend.md), [`ip-diversity.md`](ip-diversity.md) §1, §2.4, §2.5.
 **Capability:** bit 24, `SERVICE`. Message types 68 `SvcRequest`, 69 `SvcEvent` (two-byte tags). Record kind 18 `SVC`; one field each in `Record`, `Store`, `KadAnswer`; `ed3k:svc` links.
 **Needs:** nothing for free services and prepaid balances; `CREDIT` on both sides for payment in credits.
 **Required of every `ROUTER`:** storing, checking and returning record kind `SVC` with `Store.service` and `KadAnswer.services` (§5), whether or not it sets the bit.
@@ -130,7 +130,7 @@ message SvcOpen {
   uint32 pay = 5;             // 0 free, 1 CREDIT (§4.3), 2 BALANCE (§4.4); one the ad offers
   bytes  puzzle = 6;          // epoch(4) ‖ nonce(8), big-endian; free use when asked (§4.5)
   bytes  account = 7;         // pay = BALANCE: 32 B balance key (§4.4)
-  bytes  account_sig = 8;     // 64 B, Ed25519 by `account` (§4.4)
+  Signature account_sig = 8;  // by `account` (§4.4)
   bytes  voucher = 9;         // 16 B, a voucher to add to the balance (§4.4); empty = none
 }
 
@@ -331,7 +331,7 @@ offer's `price` in [`subscription.md`](subscription.md) §3.
   sale page ties to no node ID, address or Kad activity, and a hiding consumer keeps its balance
   when its anonymous key changes. One balance per provider, for one `svc` or all of the
   provider's (`offer` says).
-- **Proof:** `SvcOpen.account` + `account_sig` over
+- **Proof:** `SvcOpen.account` + `account_sig` (`Signature`, [`Protocol.md`](../Protocol.md) §10.7) over
   `"ed3k v1 svc account" ‖ provider node ID(16) ‖ consumer node ID(16) ‖ day(4)`; consumer node ID =
   the connection's, day = Unix time / 86,400 by the consumer's clock (its reading, [`hops.md`](hops.md) §1 **Clock**, under an anonymous key), provider accepts today ±1.
   So a signature seen elsewhere spends nothing.
@@ -424,9 +424,12 @@ message ServiceAd {
 `service` both required; `source` follows the `SOURCE` rules of [`Protocol.md`](../Protocol.md)
 §10.3; the ad is signed under the connection's key, `signer` ignored; no record from a connection
 without observed address (a hiding node publishes no ad, §5.4). `results` has one entry, for
-`source`.
+`source`. Missing `source` → `Error{MALFORMED}` ([`Protocol.md`](../Protocol.md) §10.3).
+`max_body` 0 or absent = provider's default, 16 MiB *(initial)*.
+Provider SHOULD bound what it buffers of bodies not paid for (free calls too): 64 MiB over all, 16 MiB per consumer *(initial)*;
+beyond → `BUSY`.
 
-**Storing node checks**, any failure → `REJECTED`:
+**Storing node checks** the ad, any failure → `REJECTED`:
 
 - `service.body` parses as a `Record` with `service` set and no other `Record` field from 2 on;
 - `svc` meets §1; `H("ed3k v1 service", svc ‖ shard)[0..16)` = target, `shard` from the
@@ -438,7 +441,8 @@ without observed address (a hiding node publishes no ad, §5.4). `results` has o
   *(initial)* ahead; `Signed` ≤ 1 KiB ([`Protocol.md`](../Protocol.md) §10.7).
 
 **Limits** of `PROXY`: one record per publisher and target, later `expires` newer; ≤ 4 per
-publisher host address, ≤ 8 per site ([`ip-diversity.md`](ip-diversity.md) §2.4); 64 per target
+publisher host address, ≤ 8 per site; over all targets ≤ 64 per host, ≤ 256 per site, counted apart
+from `PROXY` ([`ip-diversity.md`](ip-diversity.md) §2.4); 64 per target
 with the site-fair full-target rule of [`proxy.md`](proxy.md) §9. Deleted at `expires`, address
 with it.
 

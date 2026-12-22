@@ -4,6 +4,7 @@
 **Extends:** [`file-set.md`](file-set.md) §1, §3, [`alias.md`](alias.md) §2, [`Protocol.md`](../Protocol.md) §7.4, §13.2, §14.4. § = this document unless a document is named.
 **Capability:** none of its own; a node using it sets `SETS`. Two `ALIAS` schemes, one manifest field, one `ed3k:file` link parameter.
 **Required of every `ROUTER`:** nothing beyond the `ALIAS` record of [`alias.md`](alias.md).
+**Test vectors:** [`tests/vectors-v1.md`](../tests/vectors-v1.md), *Canonical manifest of a torrent*.
 
 Torrent = file list with SHA-1 or SHA-256 piece hashes. Here it gets **one BLAKE3 root**, so a
 client can download from BitTorrent peers and ed3k nodes at once and verify every byte under the
@@ -335,8 +336,6 @@ magnet:?xt=urn:btih:<infohash, 40 hex>[&xs=<url-encoded ed3k:file link of the ma
 - A sign by which two clients that met over BitTorrent learn that both speak ed3k, and BitTorrent peers
   passed on over ed3k. Both weighed in [`docs/torrent-signal.md`](../docs/torrent-signal.md),
   also why this extension has no capability bit.
-- Test vectors: canonical manifest of a version 1, a version 2 and a hybrid torrent, with a
-  padding file and a file of length 0, in [`tests/vectors-v1.md`](../tests/vectors-v1.md).
 - Torrent with more than 65,536 files, or manifest over 4 MiB: inner sets would need canonical
   splitting.
 - Block hashes for a member no ed3k node has yet: hash-tree URL

@@ -71,8 +71,9 @@ private channels ([`live.md`](live.md) §10). Showing admission follows the pass
   rooms. Strictly later than its last: own post's `sent`; presence; admit and ban/lift per
   `(member, signer)`, so a lift never ties its ban. An edit or retraction never before its target's
   (§2.8); a moderator's retraction of another's post: §2.8. Times sent by the node itself
-  (`RoomJoin.since`, `RoomProof.minute`) and room key's (`RoomInfo.issued`, owner hiding) follow it
-  as the node's (anonymous) key does. Shown time: §6.
+  (`RoomJoin.since`, `RoomProof.minute`) follow the node's key in use: the anonymous key's reading,
+  exact under the node key. Owner hiding: every time the room key signs (`RoomInfo`, `Admit`, `Ban`,
+  `KeyDrop`) follows it too, with the room key's own shift. Shown time: §6.
 
 ### 1.2 Names
 
@@ -900,7 +901,8 @@ Member publishes a `SUB` record ([`pubsub.md`](pubsub.md) §5) under the room's 
   connection, unsigned, lifetime 60 min *(initial)*, re-stored every 30 min while in room
   and out of turn on own `Peer` change, with that section's per-target limits.
 - **A private or closed room stores under target of the hour.** Member stores under the new
-  target at once when the hour changes. In an hour's first 10 min *(initial)* a member finding
+  target at once when the hour changes (under an anonymous key: the hour of its reading,
+  [`hops.md`](hops.md) §1 **Clock**). In an hour's first 10 min *(initial)* a member finding
   nobody also looks under the previous hour's target, in the last 10 min under the next hour's,
   as [`live.md`](live.md) §10.4 does.
 - **Joining** as in [`pubsub.md`](pubsub.md) §5: member looks up `SUB` records under target,
@@ -1103,7 +1105,7 @@ Protocol doesn't limit room size, except admits of 1,024 keys in a closed room (
 | **Private messages inside the room**, each sealed to one member | no second room; node stays unknown to the other | every member carries, keeps and counts strangers' talk; shows who talks, when, how much; no media |
 | **A chat request naming the node** | chat as it is | ties member key to node for good; only while both are online |
 | **Invite naming its recipient** | others needn't try their key | room sees who talks to whom |
-| **A body of its own for invites** | no `text` line at old clients | a new `RoomBody` field is a content fault at older nodes: neighbour refused for 24 h |
+| **A body of its own for invites** | no `text` line at old clients | older nodes drop an unknown `RoomBody` kind and don't pass it on (§2): it reaches only members linked through newer nodes |
 | **A body of its own for edits** | no further post at old clients | as for invites |
 | **Nodes dropping a retracted post** | frees history | a sealed retraction is unreadable to nodes lacking the key; post id forgotten → post comes back by a neighbour |
 | **Listing all rooms under one target** | a full list in one lookup | hot spot, flood target ([`live.md`](live.md) §11) |

@@ -9,7 +9,7 @@ import {CreditLedger, IOperators} from "ledger/CreditLedger.sol";
 contract BootstrapTest is Base {
     function setUp() public override {
         super.setUp();
-        L = new CreditLedger(ops, REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, licInit(), 0, 10_000, 4, 180 days, 50);
+        L = new CreditLedger(ops, REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, licInit(), 0, 10_000, 4, 180 days, 50, 0);
     }
 
     function test_everybodyMaturesFromDayOne() public {
@@ -94,8 +94,9 @@ contract BootstrapTest is Base {
         vm.expectRevert(CreditLedger.StakeOff.selector);
         L.burnForStake(10 * UNIT, alice);
         vm.warp(T0 + 180 days);
+        // was: 10 * UNIT; decay leaves 9.85 of the 100 by now
         vm.prank(alice);
-        uint256 id = L.burnForStake(10 * UNIT, alice);
+        uint256 id = L.burnForStake(5 * UNIT, alice);
         assertEq(id, 1);
     }
 }

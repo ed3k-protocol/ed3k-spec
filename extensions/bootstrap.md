@@ -48,7 +48,7 @@ Client tries in order, stops when its lookups work:
 5. **Shipped node list**: a node list file (§2 of this document) that comes with the client, as
    eMule ships `nodes.dat`. No request leaves the host for it. Used once, at the point where
    lists would be fetched, and kept for a rejoin (§4.1 of this document); never refused for its
-   age (§2), so it lasts as long as the release.
+   age (§2 of this document), so it lasts as long as the release.
    Its nodes count as nodes of sources 1 to 5 below: a fetch follows only if the routing table
    still holds < 10 contacts at the next check.
 6. **Fetched node lists** (§2 to §4 of this document).
@@ -115,7 +115,7 @@ Reader refuses a list
 - whose `created` is > 1 h future.
 
 A reader MAY refuse a list whose `created` is further past than a configured age, default
-30 days *(initial)*, the user may change it or turn it off. A shipped list (§1 source 5) is never
+30 days *(initial)*, the user may change it or turn it off. A shipped list (source 5 of §1 above) is never
 refused for its age.
 
 A list naming > 200 *(initial)* nodes per family isn't refused; entries after a family's 200th
@@ -163,7 +163,7 @@ A client MUST ask the user before adding a source from a link, showing the URL's
 signature against the key in the file, plus the other §2 checks of this document. A client
 SHOULD be able to write such a file from its own verified contacts, signed with its node key, so
 one user can help another cut off from every source. The same export, from the saved contacts
-of a node that ran, makes the shipped list of a release (§1 source 5): at most 2 nodes per site,
+of a node that ran, makes the shipped list of a release (source 5 of §1 above): at most 2 nodes per site,
 8 per block, 200 per family.
 A router (Protocol.md §9.2) writing such a file from its live table lists itself first, at the
 public endpoint of each family it is open in; a seed node's file thus names that seed.
@@ -208,12 +208,12 @@ by itself (saved contacts load at start, lists once, a fetch ≤ once per 6 h). 
 
 - **Rejoin.** A table that held ≥ 1 contact and is empty again gets a fresh first contact
   (this §4), 5 min *(initial)* after it was first seen empty, unless it held contacts again by
-  then. Candidates: the shipped list (also if it was not used, §1 source 5), the lists of the
+  then. Candidates: the shipped list (also if it was not used, source 5 of §1 above), the lists of the
   last fetch, and the contacts dropped for failed attempts, as one more list (≤ 200 *(initial)*,
-  newest first, then the seeds of earlier first contacts). §4's limits per list hold. If the table
+  newest first, then the seeds of earlier first contacts). The limits per list of this §4 hold. If the table
   remains empty after a rejoin, retry with doubling backoff (15 min, 30 min, …, capped at 6 h
   *(initial)*) rather than stranding permanently; once 6 h have passed since the last fetch,
-  auto-fetching (§1 source 6) is allowed again. The backoff resets once the table holds ≥ 10
+  auto-fetching (source 6 of §1 above) is allowed again. The backoff resets once the table holds ≥ 10
   *(initial)* contacts again.
 - **Stores wait for 10 contacts.** A client SHOULD NOT start a lookup that stores (§10.3
   `store`, publishing included) while its table holds < 10 *(initial)* contacts, whether its
@@ -279,7 +279,7 @@ uses a list received by hand, or a proxy.
 ## 8. Open points
 
 - Who runs the sources, and how a client decides which signers it ships. Until then the
-  shipped list (§1 source 5) and eD2K peers (§1 source 4) carry the first contact.
+  shipped list (source 5 of §1 above) and eD2K peers (source 4 of §1 above) carry the first contact.
 - A second transport binding ([`docs/transport-bindings.md`](../docs/transport-bindings.md))
   needs a way to say which binding a listed node speaks. `NodeList` has no field yet;
   `Hello.bindings = 11` and `Peer.bindings = 6` are reserved for it (`Protocol.md` §5.4, §5.5).

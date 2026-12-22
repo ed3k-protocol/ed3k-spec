@@ -1,6 +1,6 @@
 # Extension: keyword levels and ranking (`keyword-load`)
 
-**Status:** draft 0.1 (2026-10-11). Implemented (packmule: on at index nodes, on Kad off by default). The wire fields and the level target are part of wire version 1. At an index node the rules of this document are part of version 1 too (`Protocol.md` §11); on Kad they are reserved for a network upgrade.
+**Status:** draft 0.1 (2026-10-11; 2026-12-22: `REJECTED`, index node, §3, §4). Implemented (packmule: on at index nodes, on Kad off by default). The wire fields and the level target are part of wire version 1. At an index node the rules of this document are part of version 1 too (`Protocol.md` §11); on Kad they are reserved for a network upgrade.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.1, §10.3 and §10.8. § = that document unless this one is named.
 **Capability:** bit 8, `LEVELS`.
 
@@ -133,24 +133,23 @@ and `DECLINED` (keeping `REJECTED` in the denominator so a minority `FULL` canno
 - **placed:** at least half of the remaining responsible closest-set nodes answered `STORED` or
   `OLDER` (both = node holds the file), with at least 1 answering
 - **full:** more than half answered `FULL` (with at least 1 answering)
-- **declined:** none answered `STORED`, `OLDER` or `FULL`, ≥ 4 *(initial)* distinct nodes
-  answered `DECLINED` or `REJECTED` (further nodes of §10.4 **Declined stores** included): L
-  unchanged, stored again at next refresh (§10.8 **Publisher**)
-- **stay:** otherwise (including 0 remaining answers, only `BUSY`, fewer than 4 declining or
-  rejecting, or `REJECTED` preventing `placed`/`full`): L unchanged
+- **declined:** none answered `STORED`, `OLDER` or `FULL`, and ≥ 1 answered `REJECTED` or ≥ 4
+  *(initial)* distinct nodes answered `DECLINED` (further nodes of §10.4 **Declined stores**
+  included; at an index node its one `DECLINED` is enough): L unchanged, stored again at next
+  refresh (§10.8 **Publisher**)
+- **stay:** otherwise (no answer, only `BUSY`, fewer than 4 `DECLINED` and no `REJECTED`, or
+  `REJECTED` preventing `placed`/`full`): L unchanged
 
 A refresh:
 
 1. If L > 0, store at level L − 1 first. If placed, set L to L − 1 and stop.
 2. Store at level L. If placed, stop. If declined, keep L and stop until the next refresh. If stay,
-   keep L and stop (if none answered `STORED`, `OLDER` or `FULL` and 0 nodes answered, only `BUSY`,
-   or fewer than 4 declined or rejected, retry after 10 min *(initial)* as in §10.8 **Publisher**;
-   otherwise retry at next refresh).
+   keep L and stop (if none answered `STORED`, `OLDER` or `FULL`, retry after 10 min *(initial)* as in
+   §10.8 **Publisher**; otherwise at next refresh).
 3. If full, set L to L + 1 and repeat step 2, up to level 15.
 4. If level 15 is full, give up until the next refresh.
 
-All responsible nodes answered `REJECTED` → publisher stays at L (**declined** above, or
-**stay** when fewer than 4).
+All responsible nodes answered `REJECTED` → publisher stays at L (**declined** above).
 `REJECTED` is a per-address/per-publisher limit (§10.8), not a full level: moving down on it
 would give a fresh quota on every level, and an empty answer set (all `BUSY`/`DECLINED`) must not
 cascade a file down to level 15.
@@ -176,7 +175,8 @@ cascade a file down to level 15.
   `sites > 1` before adopting a value above 1, so a single malicious storing node cannot assign
   `sites = 255`); 0 when all 0. For a file appearing at several levels, take the value from the
   shallowest level where it has a quorum (not the maximum across levels); storing nodes' claim, not
-  a signed fact.
+  a signed fact. At an index node (`Protocol.md` §11) its own `sites` is taken as it is: one node's
+  claim, but of a node the client chose.
 - False `spill` costs one lookup, so following it on one node's word is acceptable; level limit
   bounds the total.
 

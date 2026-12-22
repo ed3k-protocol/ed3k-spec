@@ -130,8 +130,8 @@ message Tube {
 - `tube` naming a chain or contract other than §4.2's: ignored.
 - `content_id` = ID the contract assigned. First manifest is written before the transaction,
   carries 0; next version carries the ID. With ID: checked by one `getContentById` (or
-  `getCommentById`) call; with 0: by `eth_getLogs` as §4.3, unbounded in chain history; client MAY
-  give up on the latter after a bounded number of windows and show the set unverified.
+  `getCommentById`) call; with 0: by the bounded `eth_getLogs` of
+  §4.3, deeper only when the user asks; not found there → set shown unverified.
 - **After a one-transaction upload, the chain-pinned version carries `content_id` = 0**: its root
   is the link's `b3` (§3.1), and the ID exists only once the link is on chain, so it can't carry it. Verified by log
   search. Author SHOULD follow with an update: new set version carrying the ID, plus `updateMedia`

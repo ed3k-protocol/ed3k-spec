@@ -1,6 +1,6 @@
 # Extension: sets with several authors (`multi-author`)
 
-**Status:** draft 0.2 (2026-12-04: author's own store, posting key, websites, §3.3–§3.5; 0.1 2026-10-12). Implemented (packmule: every form; eMuleQt: grants, mounts, rules, certificates, parts, website parts and posts). Optional in wire version 1.
+**Status:** draft 0.2 (2026-12-22: `open` outside a top-level manifest, §3.1; 2026-12-04: author's own store, posting key, websites, §3.3–§3.5; 0.1 2026-10-12). Implemented (packmule: every form; eMuleQt: grants, mounts, rules, certificates, parts, website parts and posts). Optional in wire version 1.
 **Extends:** [`file-set.md`](file-set.md) §1, §2.4, §2.5 and §5, and [`Protocol.md`](../Protocol.md) §10.1, §10.3 and §10.7. § = this document unless a document is named.
 **Capability:** none of its own; a node using it sets `SETS`. Record kind 9. Two fields in `Record`, three in a manifest file, one in `FileSet`, one in `Member`.
 **Required of every `ROUTER`:** the checks of a joint head (§1.3) and storing and returning record kind `PART` (§3.4). The rest is optional.
@@ -155,7 +155,7 @@ message Mount {
   bytes  key = 1;             // 32 B owner key of the set that fills this directory
   bytes  id = 2;              // its id
   uint64 max_size = 3;        // sum of file sizes it may hold; 0 = no limit (file-set.md §2.1 has none on sizes)
-  uint32 max_files = 4;       // number of files it may hold; 0 = likewise
+  uint32 max_files = 4;       // number of `files` + `dirs` entries it may hold; 0 = no limit
 }
 ```
 
@@ -233,8 +233,9 @@ message Change {
 ```
 
 - Rules are part of the manifest: signed by the owner or co-owners, changed by a new version.
-  `open` is valid only in a top-level signed manifest (never in an unsigned manifest or any inner
-  set, mounted or not; readers refuse or ignore `open` elsewhere).
+  `open` is valid only in a top-level signed manifest. Reader refuses an unsigned manifest with
+  `open`; in an inner set, mounted or not, signed or not, it ignores `open` (this rule first, no refusal). Hidden sets:
+  [`hidden-set.md`](hidden-set.md) §4.1.
 - At most 8 *(initial)* issuers and 4,096 *(initial)* changes. Reader refuses a manifest with
   more, or an `Issuer.key` not 32 bytes, or a `Change.author` not 16 bytes.
 - **Caps**: a part ≤ 64 MiB (checked with overflow-safe `uint64` sums) and ≤ 256 `files` + `dirs`
@@ -418,7 +419,7 @@ certificate ties key to name wherever shown.
 - Push: new part reaches followers at next check; a parts topic needs the exchange named in
   section 6. A website open in the browser checks every 10 min ([`name.md`](name.md) §6.5).
 - More than 1,024 parts per target.
-- Hidden sets ([`hidden-set.md`](hidden-set.md)) with mounts or parts: not defined. With co-owners: refused ([`hidden-set.md`](hidden-set.md) §4.1).
+- Hidden sets ([`hidden-set.md`](hidden-set.md)) with co-owners, mounts or parts: not defined, refused ([`hidden-set.md`](hidden-set.md) §4.1).
 - Whether an issuer should be able to revoke a certificate before it expires.
 - Whether an author should be able to sign with a second key on behalf of its part, as a
   co-owner does for a set.

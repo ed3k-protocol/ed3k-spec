@@ -1,6 +1,6 @@
 # Extension: anonymous paths (`hops`)
 
-**Status:** draft 0.3 (2026-12-15: clock of the anonymous key, §1; 2026-12-10: 1,024 B chained wide-block authenticated cells replacing stream XOR + `k_ctrl`, §2.3–§2.4; 0.2 2026-12-09: 0-hop holds per virtual path, §2.6; `symmetric` leaves as middle hops, §2.5; friends as entry hops, §2.1; own traffic hidden from hop answers, §5; 2026-11-09: leaves as hops, §2.5; path built in one message, §2.2; deniable 0 hops, §2.6; 0.1 2026-10-12). Optional in wire version 1. **The key agreement and ciphers of §2.3 and §3.2 need review by professionals before anyone relies on them.**
+**Status:** draft 0.3 (2026-12-22: last hop checks for `MALFORMED` first, §4.1; unknown first frame closes path, §2.4; 2026-12-15: clock of the anonymous key, §1; 2026-12-10: 1,024 B chained wide-block authenticated cells replacing stream XOR + `k_ctrl`, §2.3–§2.4; 0.2 2026-12-09: 0-hop holds per virtual path, §2.6; `symmetric` leaves as middle hops, §2.5; friends as entry hops, §2.1; own traffic hidden from hop answers, §5; 2026-11-09: leaves as hops, §2.5; path built in one message, §2.2; deniable 0 hops, §2.6; 0.1 2026-10-12). Optional in wire version 1. **The key agreement and ciphers of §2.3 and §3.2 need review by professionals before anyone relies on them.**
 **Extends:** [`Protocol.md`](../Protocol.md) §2, §5.1, §9.4, §9.5, §10.1, §10.3 and §10.7. § = this document unless a document is named.
 **Capability:** bit 14, `ANON`; bit 15, `HOP`. Message types 26, 27, 29 to 34 and 39 (28 unused). Record kinds 11 and 12. One field in `Record`, one in `Store`, one in `KadRequest`, one in `Relay`, four in `KadAnswer`.
 **Required of every `ROUTER`:** storing and returning the record kinds `ANON` and `GATE`, and accepting `signer` in a `Store` (§4). The rest is optional.
@@ -59,7 +59,9 @@ own node ID (`Protocol.md` §6.1). Everything it does through a path it does und
   - **Reading** r = `floor((now − shift) / 30) × 30` *(initial)*: rounded down, never ahead of
     the clock. Every Unix time signed or sent under the key SHOULD come from r: a point in time
     (`issued`, `sent`, `start`, `created`, `time`, `since`, `minute`, `day`, epoch) = r, or r / 60
-    etc.; an end (`expires`, `until`, `deadline`) = r + its span. Never `now`. So too the day or hour a
+    etc.; an end (`expires`, `until`, `deadline`) = r + its span. Never `now`,
+    except in a proof naming the sender's node ID (`RoomProof`, `PassProof`): its `minute` follows the
+    key of the connection. So too the day or hour a
     rotating Kad target of such a key is made of: a store right at the turn would show the clock. Readers
     ask two periods around a turn anyway.
   - `shift` = 30 to 270 whole seconds *(initial)*, **one per signing key**, never shared: a shared shift ties
@@ -400,21 +402,21 @@ message HopOk {}              // type 39. Status frame: accepted, raw bytes foll
   value and same `number`, and copies both ways. Half-close and reset are passed on. A hop
   receiving an `Error` as status frame, or a reset, on one side of a stream resets the other side.
 - Unknown `path` → `Error{NOT_FOUND}`.
-- **Numbers never repeat on a path**, so a layer's key stream is never reused. Each opener MUST use
+- **Numbers never repeat on a path**, so a cell's tweak (§2.3) never repeats. Each opener MUST use
   a number greater than every number it used before on path. A link's exchanges arrive in any
   order, so receiver doesn't require that order. A hop, and owner for streams reaching it,
   accepts a number not seen before on that path from that side and above the highest seen from
   that side minus 1,024 *(initial)*. A `HopStream` with `number = 0`, a seen number, or one not
   above that bound → `Error{MALFORMED}`.
 - **Parity.** Odd number from owner side, or even from far side → `Error{MALFORMED}` as status
-  frame; a node unable to send one resets exchange. Layer nonce rests on it.
+  frame; a node unable to send one resets exchange. The cell tweak (§2.3) rests on it.
 - **A hop keeps little.** ≤ 256 KiB *(initial)* per stream and direction. When the next link
   takes no data, it stops reading from the previous link. Bytes handed to the next link's
   transport no longer count. Exchange flow control carries this back to sender. Nothing is
   acknowledged twice, nothing dropped.
 - A path carries ≤ 64 *(initial)* streams at a time.
 - What last hop does with a stream is told by its first frame (carried in the stream's authenticated cells, §2.3): `HopConnect` (§3.1) or
-  `HopLookup` (§4.1). Another type → `Error{UNSUPPORTED}` (or path close) and stream closed; an invalid cell or unparseable frame closes path (§2.3).
+  `HopLookup` (§4.1). Another type, an invalid cell or an unparseable frame closes path (§2.3), all alike, so owner can't probe which it was.
 
 ### 2.5 Leaf hops
 
@@ -706,7 +708,7 @@ records following the three messages of §3.2.
 - First exchange is `Hello`, on the first stream: A sends, B answers, as in `Protocol.md` §5.5. A
   node under its anonymous key sends no `observed`, `ep4`, `ep6` and no `nat`, an empty `nick`,
   and as `agent`, `caps` and `dict` the values its implementation sends for every hidden node;
-  `caps` never holds `ROUTER`, `RELAY`, `HOP`, `LAN`, `BROWSE`, `GATEWAY` or `PROXY` (§1). An
+  `caps` never holds `ROUTER`, `RELAY`, `INDEX`, `HOP`, `LAN`, `BROWSE`, `ED2K`, `GATEWAY` or `PROXY` (§1). An
   implementation having an extension sets
   its bit there, also when user turned it off: a node under its anonymous key taking no part
   answers as a node taking part in nothing (`TOPIC_LEFT`, `LIVE_LEFT`, `ROOM_LEFT`, no `credit`
@@ -772,9 +774,13 @@ message HopLookupAnswer {     // type 31
   whose records were all seen on earlier pages adds none but still counts for `more` and the next
   `offset`. Paging ends when no answer of a page sets `more`.
 - Owner waits 70 s *(initial)* for the `HopLookupAnswer`, then resets stream.
-- It pre-validates the `KadRequest` before walking Kad and answers `Error{DENIED}` to a
+- It pre-validates the `KadRequest` before walking Kad. What a responsible node would answer
+  `Error{MALFORMED}` (`Protocol.md` §10.3 "Order of checks", §10.7: size and layout, `search` with
+  `store`, too many `Query` terms, no record of `kind` in a `Store`, `signer` not 32 B) it answers so
+  itself and sends to nobody: else an owner makes it break `Protocol.md` §5.2 at the routers.
+  `Error{DENIED}` to a
   `HopLookup` whose `kind` is `NONE`, or whose `store` has `kind ∈ {SOURCE, LIVE, SUB, FRIEND,
-  PROXY}`, carries `source`, `also`, `http`, `links`, `file_names`, `proxy` or `sealed` (records
+  PROXY, SVC}`, carries `source`, `also`, `http`, `links`, `file_names`, `proxy`, `service` or `sealed` (records
   bound to a connection that would name the last hop), carries > 16 *(initial)* records in one
   `Store`, or carries a signed record without `signer` (which would be counted under the last hop's
   own key). Searches of any kind (other than `NONE`) go over a path; allowed stores include

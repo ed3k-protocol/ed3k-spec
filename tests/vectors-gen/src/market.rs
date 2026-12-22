@@ -103,7 +103,9 @@ hash        = H(\"ed3k v1 market listing\", file) = {}
 ```
 
 **Order** (market.md §4.2, §4.3). One item: the listing above, quantity 1, the rating key;
-`method` DIRECT, `coin` `BTC`, `issued` = section `time` = the sample time, `total` the price:
+`method` DIRECT, `coin` `BTC`, `issued` = section `time` = the sample time, `total` the price.
+The listing has no `shipping` and the item names none, so the order checks of market.md §4.3 would
+refuse it: the vector covers encoding, hashes and signatures only:
 
 ```
 rating key  = {}

@@ -1,6 +1,6 @@
 # Extension: paid subscriptions (`subscription`)
 
-**Status:** draft 0.1 (2026-10-16). Implemented (packmule). Optional in wire version 1.
+**Status:** draft 0.1 (2026-10-16; 2026-12-22: chains of seasons without a tip and up to the offer's, §3, §4.2, §6.2). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`live.md`](live.md) §1.2, §2.2, §3 and §10, [`file-set.md`](file-set.md) §1 and §5, [`hidden-set.md`](hidden-set.md) §1 to §4, [`pubsub.md`](pubsub.md) §1 and §2, and [`Protocol.md`](../Protocol.md) §13. § = this document unless a document is named.
 **Capability:** bit 18, `PAID`. Message types 40 and 41. Fields in `Channel`, `LiveSegment`, `LiveJoin`, `LiveState`, `FileSet`, `Member`, `Sealed`, `TopicJoin`, `TopicState` and `TopicItem`; `paid` in `ed3k:live` and `ed3k:set` links; `ed3k:pass` links; a report to the seller over HTTPS.
 **Required of every `ROUTER`:** nothing. The extension adds no record kind.
@@ -132,7 +132,8 @@ message SignedOffer {
   before it begins: travels with its keys (§6.1); publisher signs a new offer when it begins.
 - A chain named by the held offer, and every predecessor linked from it via `prev_anchor`, is the
   authoritative season lineage: a same-`base` or discarded planned chain not linked by `prev_anchor`
-  is dropped along with its keys.
+  is dropped along with its keys. A chain merely missing in between isn't that: the older season is
+  kept, its keys unused, until the missing chain arrives (§6.2).
 - An epoch belongs to the chain on the valid `prev_anchor` lineage with highest `seq` whose `base`
   is not above it.
 - `pay_url`, `pass_url`, `report_url`: `https`, with a host, no user name or password, and no
@@ -240,6 +241,9 @@ Seasons not linked by keys: one season's key opens nothing of another.
 tip = K(min(base + length − 1, base of the next season − 1))
 ```
 
+- A season without a tip still links those before it: a node keeps its `SignedChain` as long as
+  the earlier seasons' tips, and sends it along (§6.2 `chains`).
+
 - A viewer subscribed at season end already holds its tip. Others get it from pass holders: **a
   node gives the tips of every earlier season to a viewer pass covering an epoch of a later
   season** (§6.2). So new subscribers get the back catalogue; a viewer whose pass ran out keeps
@@ -307,7 +311,8 @@ next epoch.
 1. Draws a new seed, makes a chain with `base` = current epoch + 1 (or the same `base` if a second
    leak happens before that epoch begins), `seq` = previous `seq` + 1 and `prev_anchor` = previous
    `anchor`, signs the `SignedChain` and a
-   new offer naming it. If the offline side can't answer in time, the online node draws the seed itself, and the season after is made offline again (§4.4).
+   new offer naming it. At most 8 *(initial)* seasons with one `base`; after that it waits for the
+   next epoch. If the offline side can't answer in time, the online node draws the seed itself, and the season after is made offline again (§4.4).
 2. Sends the new offer at once to its neighbours of the scope (§6.3). A node learning a newer
    offer forwards it at once to its neighbours of the scope, as with a key.
 3. Seals everything from `base` on with the new season. New-season keys spread in the last part
@@ -511,7 +516,7 @@ enum KeyRefusal {
   KEY_NO_PASS = 1;            // no pass, a relay pass, or one that fails a check or covers nothing new
   KEY_NOT_HELD = 2;           // I hold no key at or above `have` that your pass covers
   KEY_UNKNOWN = 3;            // I know no offer for this scope
-  KEY_BUSY = 4;               // over the limit for this holder key (§6.2)
+  KEY_BUSY = 4;               // over the limit for this holder key, or for this host without a pass (§6.2)
 }
 
 message KeyAnswer {           // type 41
@@ -520,7 +525,7 @@ message KeyAnswer {           // type 41
   SignedOffer offer = 3;      // if asked, or if its `issued` is above `offer_issued`
   KeyRefusal  refusal = 4;
   repeated EpochKey    tips = 5;    // tips of earlier seasons (§4.2), oldest first; at most 256
-  repeated SignedChain chains = 6;  // the season of `key`, of `released` and of each tip
+  repeated SignedChain chains = 6;  // the season of `key`, of `released` and of each tip, and the tipless ones before them (§6.2)
   SignedPass  pass = 7;       // to a request without `pass`: my own pass, when I hold a key of the scope
   PassProof   pass_proof = 8; // §5.2; with `pass`
   bytes       private_proof = 9;  // 16 B; to a valid `private_proof` only (below)
@@ -581,13 +586,20 @@ KeyAnswer.private_proof  = H("ed3k v1 paid private answer", k ‖ requester's no
   verified tip + 1, `have` = 0.
 - Requester lacks a season's tip when the next held season has `base` above the epoch of its
   newest held key of that season (§4.2), plus 1, and that key isn't its chain's last,
-  `base + length − 1`. A held season with no key, followed by a held season, lacks its tip too.
+  `base + length − 1`. A held season with no key lacks its tip too when the next held
+  season has a higher `base` (same `base`: it has none, §4.2).
   Newest held season has no tip yet. A tip counts as lacking only if obtainable: pass covers an
   epoch of a later season not above the current epoch (counting the last-10 % lead above; seasons: §4.2), or the
   tip is released (§4.3). Then asks with `tips_have` = that season's `base`, `have` = 0, at most
   once per day *(initial)* per scope.
-- `chains` holds the `SignedChain` of each season a key in the answer belongs to (each
-  `SignedChain` ≤ 1 KiB *(initial)*, at most 258 *(initial)* chains per `KeyAnswer`). Requester
+- `chains` holds the `SignedChain` of each season a key in the answer belongs to, and of every
+  season with the same `base` and a lower `seq` than one of those: they have no tip (§4.2), and
+  without them `prev_anchor` breaks off there. Then, if they all fit, of each held season between the newest of
+  those and the one of the current offer's `chain`: no key comes for them (no tip, or not covered), but the walk back
+  from `offer.chain` (§4.2) needs them. With or without pass. Each
+  `SignedChain` ≤ 1 KiB *(initial)*, at most 258 *(initial)* chains per `KeyAnswer`; more →
+  fewer tips, oldest first, the rest as above. Requester takes a chain no key of the answer belongs
+  to for the lineage only,
   checks `base <= epoch < base + length` before hashing and verifies each key against its season's
   anchor; drops the answer if a chain or key fails. Any `KeyAnswer`, `LiveState` or `TopicState`
   frame carrying secret epoch keys (`key`, `released`, `tips`) MUST be sent **uncompressed**
@@ -648,7 +660,7 @@ TOPIC_PASS = 3;
 - Joiner checks that pass (§5.2); absent/failing → closes exchange. Else sends own `pass` and
   `pass_proof` in its first `LiveState` or `TopicState` (plus its own `offer` if its `issued` is
   newer than the peer's, so a newly added issuer's pass is accepted cleanly), and nothing else. The
-  peer closes the exchange if step 2 does not arrive within 10 s *(initial)*.
+  peer closes the exchange if that message does not arrive within 10 s *(initial)*.
 - Peer checks joiner's pass (first adopting a valid newer `offer` if sent). Invalid → `refusal =
   LIVE_PASS` or `TOPIC_PASS`, nothing else, close. Valid → next message is the first answer of the
   exchange's own document, `refusal` and `peers` included; exchange continues as there.
@@ -942,8 +954,7 @@ ed3k:pass?p=<SignedPass, base32>[&k=<private holder key, 32 B Ed25519 private ke
 | Alternative | Pro | Con |
 |---|---|---|
 | **Key bundle per epoch**: publisher wraps the epoch key for every subscriber, shares bundle as a file | no node needs to hand out keys | grows with subscribers, ~5 MB for 100,000 per rotation; publisher must know every subscriber's key |
-| **Key tree** (logical key hierarchy) | remove a viewer at once, O(log n) messages | state at publisher and every viewer, messages to all on each change, own design for losses
- |
+| **Key tree** (logical key hierarchy) | remove a viewer at once, O(log n) messages | state at publisher and every viewer, messages to all on each change, own design for losses |
 | **Only delegated key nodes** hand out keys | one place to count and limit | someone the publisher pays must be always online; every viewer holds the key anyway |
 | **Independent keys per epoch** | pass limitable to paid epochs | no back catalogue without storing and serving every old key; a leaked key still opens its epoch |
 | **One chain for all time**, or key-linked seasons | newest key alone opens whole back catalogue; no tips | one leaked key opens everything ever sealed in the scope |
@@ -951,7 +962,7 @@ ed3k:pass?p=<SignedPass, base32>[&k=<private holder key, 32 B Ed25519 private ke
 | **Forward chain**, each key from the previous | one key gives every future epoch | pay once, get the rest free |
 | **Pass names the node key** | no holder key or proof; connection authenticates | every neighbour and seller can tie a node to all it pays for |
 | **Pass checked on a chain**, a contract holding subscriptions | payment proof without trusting a seller | every checking node needs chain access. A seller can still run on a contract and sign passes from its events |
-| **A record kind for offers** in Kad | hidden scope priceable from its link alone | a fourteenth kind every `ROUTER` must store; seller has the offer anyway |
+| **A record kind for offers** in Kad | hidden scope priceable from its link alone | one more kind every `ROUTER` must store; seller has the offer anyway |
 | **Per-viewer media mark** | leak traceable to a viewer | each viewer gets other bytes, so segments and members can't be shared. Outside the protocol; a player MAY add one |
 | **An authenticated cipher** | the usual choice | 16 bytes and a second check of what a signed root already fixes |
 
@@ -966,8 +977,7 @@ ed3k:pass?p=<SignedPass, base32>[&k=<private holder key, 32 B Ed25519 private ke
 | Proof | ~75 B per join or request |
 | Key push | ~40 B per neighbour per epoch |
 | Key check | one hash per epoch since last verified key; first check of a 720-epoch season, 720 hashes |
-| Tips | ~190 B per earlier season (key and `SignedChain`),
- once per subscriber; ~2.3 KB for a year of monthly seasons |
+| Tips | ~210 B per earlier season (key and `SignedChain`), once per subscriber; ~2.5 KB for a year of monthly seasons |
 | Sealing | 12 bytes per segment or member, plus a stream cipher over its bytes |
 
 ---

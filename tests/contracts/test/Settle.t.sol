@@ -555,4 +555,25 @@ contract SettleTest is Base {
         assertEq(L.balanceOf(carol), carolBefore); // 100 % burned, no evacuation
         assertEq(minter.count(), n); // no gas reward
     }
+
+    /// Dated back to the last day that pays, settled D+2: still pays (an honest late uploader); from D+3 on: burns.
+    function test_overdrawn_backDatedPaymentBurnsAll() public {
+        fund(alice, 5);
+        pay(alicePk, bob, uint64(8 * UNIT));
+        fund(alice, 40);
+        uint32 d1 = today() + 1;
+        vm.warp(block.timestamp + 2 days);
+        uint256 n = minter.count();
+        payOn(alicePk, carol, d1, uint64(10 * UNIT));
+        uint256 paid = L.balanceOf(carol);
+        assertGt(paid, 0);
+        assertGt(minter.count(), n);
+        n = minter.count();
+        for (uint256 i = 0; i < 6; ++i) {
+            vm.warp(block.timestamp + 1 days); // D+3 .. D+8
+            payOn(alicePk, dave, d1, uint64(2 * UNIT));
+        }
+        assertEq(L.balanceOf(dave), 0);
+        assertEq(minter.count(), n);
+    }
 }

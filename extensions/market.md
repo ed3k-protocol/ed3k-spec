@@ -1,6 +1,6 @@
 # Extension: market (`market`)
 
-**Status:** draft 0.11 (2026-12-08, audited eleven times). Not implemented. Optional in wire version 1.
+**Status:** draft 0.11 (2026-12-08, audited eleven times; 2026-12-22: `FINALIZED` after `COMPLETE`, §4.3; ratings in any store set, §6). Not implemented. Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §13; [`file-set.md`](file-set.md) §5; [`pubsub.md`](pubsub.md) §1; [`mail.md`](mail.md) §3; [`friend.md`](friend.md) §2; [`name.md`](name.md). § = this document unless a document is named.
 **Capability:** bit 21, `MARKET`. Message types 46 and 47. Three file formats. One `TopicType`. Mail payload type `market`.
 **Test vectors:** [`tests/vectors-v1.md`](../tests/vectors-v1.md), *Market*.
@@ -355,9 +355,10 @@ prev     = 32 zero bytes for ORDER; order id for the section after ORDER;
 - **Resend answer**: the sections after the asker's `head` when the receiver holds that
   section on its chain; else, the asker on another fork or `head` empty, from `ORDER` on. Then
   `skip` more left out. Asker adds them by the rules above.
-- **State** = kind of the last section. Kinds marked *end* close the chain; nothing follows (except
-  in `MODERATED` mode, where a timely `DISPUTE` by the other party may still follow `COMPLETE` or
-  `REFUND` while `time` < escrow time over − 48 h *(initial)*, §4.3).
+- **State** = kind of the last section. Kinds marked *end* close the chain; nothing follows, except
+  in `MODERATED` mode (§4.3): a timely `DISPUTE` by the other party after `COMPLETE` or `REFUND`
+  (`time` < escrow time over − 48 h *(initial)*), and vendor's `FINALIZED` after a `COMPLETE` whose
+  release signatures don't work (`time` ≥ escrow time over).
 - **Race**: two valid sections with the same `prev` (e.g. buyer `CANCEL` vs vendor `CONFIRM`, or
   `DISPUTE` vs `REFUND`/`FULFILL`), neither an equivocation:
   - if one is `DISPUTE` and the other is not `DISPUTE`, **`DISPUTE` always wins** regardless of
@@ -396,9 +397,9 @@ Allowed after the state; D = `DIRECT`, O = `OFFLINE`, M = `MODERATED`, none name
 | `CANCEL` | buyer | `ORDER`; `CONFIRM` (D, M); `PAYMENT` (O) | `MarketNote`; *end*. Receiver checks the state only; buyer MUST NOT sign it after `CONFIRM` once it paid on the coin: the end leaves no `REFUND` |
 | `FAILURE` | vendor | `ORDER`; `PAYMENT` (O) | `MarketNote`: order couldn't be processed; *end* |
 | `FULFILL` | vendor | `PAYMENT` (D, M); `CONFIRM` (O); `FULFILL` | `Fulfill`; at most 8 per chain (§4.2) |
-| `COMPLETE` | buyer | `FULFILL` | `Complete`; *end* (D, O; in M, vendor may still open `DISPUTE` while `time` < escrow time over − 48 h *(initial)*) |
+| `COMPLETE` | buyer | `FULFILL` | `Complete`; *end* (D, O; in M, vendor may still open `DISPUTE` while `time` < escrow time over − 48 h *(initial)*, or sign `FINALIZED` from escrow time over on if the release signatures don't work) |
 | `REFUND` | vendor | `PAYMENT` (D, M); `CONFIRM` (O); `FULFILL` | `Payment`; *end* (D, O; in M, buyer may still open `DISPUTE` while `time` < escrow time over − 48 h *(initial)*) |
-| `FINALIZED` | vendor | `FULFILL`, `DISPUTE`, `DISPUTE_UPDATE`, `RESOLUTION` (M only), `time` ≥ escrow time over | `Payment`; *end* |
+| `FINALIZED` | vendor | `FULFILL`, `COMPLETE` (its release signatures don't work), `DISPUTE`, `DISPUTE_UPDATE`, `RESOLUTION` (M only), `time` ≥ escrow time over | `Payment`; *end* |
 | `DISPUTE` | buyer or vendor | `PAYMENT`, `FULFILL` (either party), `REFUND` (buyer only), `COMPLETE` (vendor only) — all M only, `time` < escrow time over − 48 h *(initial)* | `MarketNote` |
 | `DISPUTE_UPDATE` | moderator | `DISPUTE`, `DISPUTE_UPDATE` | `MarketNote`: moderator has both chains |
 | `RESOLUTION` | moderator | `DISPUTE`, `DISPUTE_UPDATE` | `Resolution`; refused unless the §5.1 checks pass |
@@ -607,8 +608,9 @@ message Rating {
 ```
 
 Reader checks, `Protocol.md` §10.7 rules: `party` 0 (1 and 2: §6.1; other values → rating
-ignored); `vendor` equals the store key of the store being read (preventing a vendor from copying
-another store's 5-star ratings into its own `ratings/`), `overall` is in `1..5` and
+ignored); a rating counts only for the store (§6.1: moderator) named in `vendor`,
+whichever store set holds it, so a vendor gains nothing by copying another store's 5-star ratings
+into its own `ratings/`; `overall` is in `1..5` and
 `quality`/`description`/`delivery`/`service` are each in `0..5` (else rating dropped),
 `vendor_sigs` valid under `vendor` for (`order`, `index`, `listing`, rating key), `buyer_sigs`
 valid when `buyer` set; `slug` only shown, the listing is `listing`. Counts one rating per

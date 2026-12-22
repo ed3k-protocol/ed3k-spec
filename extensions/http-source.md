@@ -1,9 +1,10 @@
 # Extension: HTTP sources (`http-source`)
 
-**Status:** draft 0.1 (2026-10-11; 2026-12-04: sealed hoster links up to 4 GiB, `expires` 0, copies share a key, §1, §5). Optional in wire version 1.
+**Status:** draft 0.1 (2026-10-11; 2026-12-04: sealed hoster links up to 4 GiB, `expires` 0, copies share a key, §1, §5; 2026-12-22: withdrawing a source, §2.2). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.3, §12.1, §12.5 and §13.2. § = this document unless a document is named.
 **Capability:** bit 9, `HTTP`. No message types; fields in existing messages.
 **Required of every `ROUTER`:** keeping and returning `Store.http` (§2), whether or not it sets the bit. The rest is optional.
+**Test vectors:** [`tests/vectors-v1.md`](../tests/vectors-v1.md), *Hash body*.
 **Compatible with:** eMuleQt's HTTP Cache for eD2K (`docs/protocol/http-cache-spec.md` in the eMuleQt repo), below *HTTP Cache*.
 
 A file or range can be fetched over HTTP as well as from peers; nodes tell each other where. One
@@ -119,7 +120,11 @@ message HttpResult {
 
 - A node publishing itself as file source (`Protocol.md` §10.3) MAY attach up to 3 HTTP sources
   to that `Store`; they live and expire with its source record. Every re-store carries them
-  again, out-of-turn ones (`Protocol.md` §10.4 **Own address changed**) included.
+  again, out-of-turn ones (`Protocol.md` §10.4 **Own address changed**) included. So a target with
+  HTTP sources is stored by its own request, never as an `also` target, which can't carry them
+  (`Protocol.md` §10.3).
+- **Withdrawing the last one**: a `Store` of its own for that target, without `also` and without
+  `http`, clears the held list (`Protocol.md` §10.3); sent at once.
 - Only ones it vouches for: own published sealed chunks, or plain sources it verified ≥ 1 block
   from.
 - Storing node returns them in `KadAnswer.http` with their source record, when that is in the
@@ -440,8 +445,6 @@ what the publisher stored.
 
 ## 9. Open points
 
-- Hash body test vectors, files of 2, 3, 5 and 4,096 blocks:
-  [`tests/vectors-v1.md`](../tests/vectors-v1.md).
 - Cipher w/o padding, readable at any offset (`alg` 2): would drop derived length and chaining rule,
   but eD2K nodes can't read such chunks.
 - Whether a storing node should refuse a URL whose host is a literal private address. It can't resolve

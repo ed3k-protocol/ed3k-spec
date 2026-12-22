@@ -20,6 +20,9 @@
 //   - Roll back grant state and emit no GasGranted when the native minter call fails in _grant.
 //   - Raise _needGas buffer to 3_000 (covers EIP-2929 cold account access), forbid self-holds, and
 //     skip 0-amount _mintCoin calls.
+//   - 2026-12-22: an overdrawn issuer's payments burn whole by the chain's day too, not only the
+//     receipt's (back-dated ones paid out for 8 days).
+//   - 2026-12-22: a successor takes over the state of its predecessor (importState, credit.md §6.10).
 //
 // Compiled with solc 0.8.37 and unit-, fuzz- and invariant-tested with Foundry on 2026-10-18
 // (tests/contracts). The numbers marked (initial) were not simulated.
@@ -32,6 +35,7 @@
 pragma solidity ^0.8.24;
 
 import {StakeToken} from "./StakeToken.sol";
+import {LedgerState, LedgerImport} from "./LedgerState.sol";
 
 /// Native minter of Subnet-EVM (precompile/contracts/nativeminter).
 interface INativeMinter {
@@ -40,13 +44,13 @@ interface INativeMinter {
 
 /// The operator contract of the chain (credit.md §7.2, Operators.sol).
 /// After a vote of two thirds it calls the setters of CreditLedger marked "the operator contract only"
-/// (credit.md §6.2, §6.3, §6.6–§6.8).
+/// (credit.md §6.2, §6.3, §6.6–§6.9).
 interface IOperators {
     /// True for the one credit address of each operator.
     function isRoot(address account) external view returns (bool);
 }
 
-contract CreditLedger {
+contract CreditLedger is LedgerState {
     // ───────────────────────────── constants ─────────────────────────────
 
     string public constant name = "ed3k credit";
@@ -115,31 +119,13 @@ contract CreditLedger {
     /// Start of the bootstrap period (credit.md §6.3).
     uint64 public immutable deployedAt;
 
+    /// Code of `importState`, too big for this contract; made by it, runs on its storage.
+    address private immutable _importer;
+
     uint256 private immutable _chainId;
     bytes32 private immutable _domainSeparator;
 
     // ─────────────────────────────── state ───────────────────────────────
-
-    struct Account {
-        uint128 earned; // µ, from receipts
-        uint128 received; // µ, from transfers and uploader shares
-        uint32 lastActive; // day of the newest settlement that counted as activity
-        uint64 decayedUntil; // decay is applied up to this time
-        uint64 registeredAt; // first appearance
-        uint64 inflow; // KiB credited for, from mature issuers
-        uint16 issuers; // distinct mature issuers among them
-        bool overdrawn;
-        bool granted; // gas grant paid (credit.md §6.6); before graceEnd to fill the second slot
-        // third slot: read only past the free grace, for licenses and for burns
-        uint64 graceEnd; // end of grace, fixed when lastActive is set, never moved back (credit.md §6.5)
-        uint32 burnDay; // day of the newest burn (credit.md §6.7)
-        uint64 burnedToday; // µ burned on burnDay
-        uint64 licenseUntil; // credit.md §6.8; 0 = none
-        bool revoked; // activation refused while set
-        // fourth slot: read only while licensed or overdrawn
-        uint64 licensedAt; // first activation (credit.md §6.8), kept for good; 0 = never
-        uint32 overdrawnDay; // day the account was first flagged overdrawn (credit.md §6.4); 0 = not overdrawn
-    }
 
     struct AccountView {
         uint256 earned;
@@ -160,59 +146,7 @@ contract CreditLedger {
         uint64 spent;
     }
 
-    struct Settled {
-        uint64 kib; // KiB of this pair and day that minted, or were lost to a limit
-        uint64 spent; // µ of this pair and day already taken
-        uint64 mintedKib; // KiB of this pair and day that actually minted (credit.md §6.2)
-        bool rewardedMint; // the mint gas reward of this pair and day was paid (credit.md §6.6)
-        bool rewardedSpend; // the spend gas reward of this pair and day was paid (credit.md §6.6)
-    }
-
-    mapping(address => Account) private _accounts;
-    /// issuer → holder → day
-    mapping(address => mapping(address => mapping(uint32 => Settled))) public settled;
-    /// issuer → week (day / 7) → KiB minted from this issuer
-    mapping(address => mapping(uint32 => uint64)) public issuedKib;
-    /// issuer → holder → week (day / 7) → KiB minted from this issuer to this holder
-    mapping(address => mapping(address => mapping(uint32 => uint64))) public pairKib;
-    /// holder → issuer → counted in Account.issuers
-    mapping(address => mapping(address => bool)) private _countedIssuer;
-
-    /// Supply as last written. An upper bound: decay not yet written back is still in it.
-    uint256 public totalSupply;
-    mapping(address => mapping(address => uint256)) public allowance;
-    mapping(address => uint256) public nonces;
-
     // ─────────────────────────────── events ──────────────────────────────
-
-    /// A bid's hold: `amount` of the payer's balance locked for `payee` until `until` (credit.md §6.5).
-    struct Hold {
-        uint128 amount;
-        uint64 until;
-    }
-
-    /// payer → payee → hold
-    mapping(address => mapping(address => Hold)) private _holds;
-    /// payer → sum of its holds; a hold that ran out counts until it is released, swept or replaced
-    mapping(address => uint256) public heldTotal;
-    /// payer → payee → highest nonce used in holdFor
-    mapping(address => mapping(address => uint256)) public holdNonces;
-
-    /// Stake token base units per whole credit (UNIT µ); 0 = burning is off. Set by the operators, at most MAX_STAKE_RATE.
-    uint128 public stakeRate;
-    /// Time from a burn to its claim. Set by the operators, MIN_STAKE_DELAY .. MAX_STAKE_DELAY.
-    uint64 public stakeDelay;
-
-    /// A burn waiting for its delay. Rate and delay are fixed at the burn.
-    struct StakeClaim {
-        address to;
-        uint64 readyAt;
-        uint256 amount; // stake token base units
-    }
-
-    mapping(uint256 => StakeClaim) public stakeClaims;
-    /// Id of the next burn; starts at 1, so 0 is never a claim.
-    uint256 public nextClaimId = 1;
 
     /// µ one address may burn for stake per day (credit.md §6.7); 0 = no burns. Set by the operators.
     uint64 public convCap;
@@ -221,7 +155,8 @@ contract CreditLedger {
     /// Per cent of spent credits that go to the uploader, the rest is burned (credit.md §6.2). Set by the operators.
     uint8 public uploaderSharePct;
 
-    /// Native coin minted per (issuer, holder, day) for the first receipt that did useful work (credit.md §6.6).
+    /// Native coin minted per (issuer, holder, day) for the first receipt that minted at least 1 credit
+    /// and for the first that took at least 1; one that is both earns one (credit.md §6.6).
     /// 0 = none. Set by the operators.
     uint256 public gasReward;
 
@@ -265,6 +200,9 @@ contract CreditLedger {
     uint128 private _soldToday; // wei
     uint32 private _soldDay;
 
+    /// Hash of the next import batch; 0 = none left, the ledger is open (credit.md §6.10).
+    bytes32 public pendingImport;
+
     /// A signed purchase; `minCoin` is what `to` gets at least, `fee` goes to the sender.
     struct GasBuy {
         address owner;
@@ -275,9 +213,7 @@ contract CreditLedger {
         uint256 deadline;
     }
 
-    event Transfer(address indexed from, address indexed to, uint256 value);
     event Approval(address indexed owner, address indexed spender, uint256 value);
-    event Registered(address indexed account);
     event Settle(address indexed issuer, address indexed holder, uint32 day, uint256 minted, uint256 taken);
     event Overdrawn(address indexed account, uint256 missing);
     event Held(address indexed payer, address indexed payee, uint256 amount, uint64 until);
@@ -329,11 +265,13 @@ contract CreditLedger {
 
     // ───────────────────────────── construction ──────────────────────────
 
-    /// Every value the operators can change later starts as a constructor argument (credit.md §6.6–§6.8).
+    /// Values the operators can change later start as constructor arguments (credit.md §6.2, §6.3,
+    /// §6.6–§6.8), except the license signer and the gas sale (§6.9): both 0 = off.
     /// Initial values of the spec: stake 1e18, 30 days, 10,000 credits; licensed 15 days, 512 MiB, 2,
     /// 15 days, 20,000 credits, 14 days, 1,000 a day; grant ~28 settlements' gas, 10,000 and 4 a day;
     /// bootstrap 180 days, uploader share 50 %.
     /// No license signer yet: the operators set one by vote.
+    /// `imports_`: hash of the first import batch (credit.md §6.10), 0 = starts empty.
     constructor(
         IOperators operators_,
         uint256 gasReward_,
@@ -345,13 +283,16 @@ contract CreditLedger {
         uint32 grantDaily_,
         uint32 grantPerSource_,
         uint256 bootstrapPeriod_,
-        uint256 uploaderSharePct_
+        uint256 uploaderSharePct_,
+        bytes32 imports_
     ) {
+        pendingImport = imports_;
         operators = operators_;
         deployedAt = uint64(block.timestamp);
         _chainId = block.chainid;
         _domainSeparator = _buildDomainSeparator();
         stakeToken = new StakeToken();
+        _importer = address(new LedgerImport(stakeToken));
         // set both first: each checks its bounds against the other
         _licensed.stakeDelay = licensed_.stakeDelay;
         _licensed.convCap = licensed_.convCap;
@@ -389,6 +330,21 @@ contract CreditLedger {
     /// Writes the decay of an account back and emits the burn.
     function poke(address account) external {
         _touch(_accounts[account], account);
+    }
+
+    /// Takes over a predecessor's state (credit.md §6.10), see LedgerImport.importState. Anyone may send the
+    /// batches: their content and order were fixed at deployment. No account changes otherwise before the last.
+    function importState(
+        bytes32 next,
+        uint256[5][] calldata,
+        uint256[2][] calldata,
+        uint256[2][] calldata,
+        uint256[3][] calldata
+    ) external {
+        if (pendingImport == 0 || keccak256(msg.data[4:]) != pendingImport) revert BadParam();
+        pendingImport = next;
+        (bool ok,) = _importer.delegatecall(msg.data);
+        if (!ok) revert BadParam();
     }
 
     // ──────────────────────────────── views ──────────────────────────────
@@ -608,7 +564,7 @@ contract CreditLedger {
     function claimStake(uint256 id) external {
         StakeClaim memory c = stakeClaims[id];
         if (c.to == address(0)) revert NoClaim();
-        if (block.timestamp < c.readyAt) revert NotReady();
+        if (pendingImport != 0 || block.timestamp < c.readyAt) revert NotReady();
         delete stakeClaims[id];
         stakeToken.mint(c.to, c.amount);
         emit StakeClaimed(id, c.to, c.amount);
@@ -876,7 +832,8 @@ contract CreditLedger {
     }
 
     /// Returns whether the receipt minted at least 1 credit (`mints`, for the gas grant), and whether
-    /// it earns the gas reward: minted or took at least 1, and no earlier receipt of its pair and day did.
+    /// it earns the gas reward: the first of its pair and day to mint at least 1, or the first to take
+    /// at least 1 (credit.md §6.6); both at once is one reward.
     function _settleOne(Receipt calldata r, bytes calldata sig, uint32 today)
         private
         returns (bool mints, bool reward)
@@ -899,7 +856,7 @@ contract CreditLedger {
         bool spendRewardable;
         if (r.spent > st.spent) {
             (taken, spendRewardable) =
-                _spend(issuer, holder, r.issuer, r.holder, uint256(r.spent) - st.spent, r.day, today);
+                _spend(issuer, holder, r, uint256(r.spent) - st.spent, today);
             st.spent = r.spent;
         }
 
@@ -921,6 +878,7 @@ contract CreditLedger {
     }
 
     function _register(Account storage a, address who) private {
+        if (pendingImport != 0) revert NotReady();
         if (a.registeredAt == 0) {
             a.registeredAt = uint64(block.timestamp);
             emit Registered(who);
@@ -929,23 +887,24 @@ contract CreditLedger {
 
     /// Takes `amount` from the issuer, as far as it has it. Returns what was taken and whether
     /// this spend may earn a gas reward. A shortfall sets `overdrawn` only for a receipt at most
-    /// OVERDRAW_DAYS old. Receipts dated past `overdrawnDay + OVERDRAW_DAYS` from an already-overdrawn
-    /// issuer burn 100 % (no uploader share, no gas reward) so overdrawn balances cannot be evacuated.
+    /// OVERDRAW_DAYS old. From an already-overdrawn issuer, a receipt dated past `overdrawnDay` +
+    /// OVERDRAW_DAYS, or settled more than a day after that whatever its date, burns 100 % (no uploader
+    /// share, no gas reward), so overdrawn balances cannot be evacuated.
     function _spend(
         Account storage issuer,
         Account storage holder,
-        address issuerAddr,
-        address holderAddr,
+        Receipt calldata r, // not its fields: stack too deep without via-IR
         uint256 amount,
-        uint32 rDay,
         uint32 today
     ) private returns (uint256 taken, bool rewardable) {
+        address issuerAddr = r.issuer;
+        address holderAddr = r.holder;
         bool alreadyOverdrawn = issuer.overdrawn;
         _touch(issuer, issuerAddr);
         uint256 free = _freeFor(issuer, issuerAddr, holderAddr);
         taken = _take(issuer, amount < free ? amount : free);
-        // rDay is not after today: the caller refused a day in the future
-        if (taken < amount && today - rDay <= OVERDRAW_DAYS) {
+        // r.day is not after today: the caller refused a day in the future
+        if (taken < amount && today - r.day <= OVERDRAW_DAYS) {
             if (!issuer.overdrawn) {
                 issuer.overdrawn = true;
                 issuer.overdrawnDay = today;
@@ -955,7 +914,8 @@ contract CreditLedger {
         if (taken == 0) return (0, false);
         _useHold(issuerAddr, holderAddr, taken);
 
-        bool suppress = alreadyOverdrawn && uint256(rDay) > uint256(issuer.overdrawnDay) + OVERDRAW_DAYS;
+        uint256 last = uint256(issuer.overdrawnDay) + OVERDRAW_DAYS;
+        bool suppress = alreadyOverdrawn && (r.day > last || today > last + 1);
         uint256 share = suppress ? 0 : taken * uploaderSharePct / 100;
         if (share != 0) {
             _touch(holder, holderAddr);
@@ -1165,6 +1125,7 @@ contract CreditLedger {
 
     /// Writes decay back, up to now.
     function _touch(Account storage a, address who) private {
+        if (pendingImport != 0) revert NotReady(); // an import would overwrite it
         (uint256 e, uint256 r, uint64 until) = _decayed(a, heldTotal[who] != 0);
         uint256 lost = uint256(a.earned) + a.received - e - r;
         a.decayedUntil = until;

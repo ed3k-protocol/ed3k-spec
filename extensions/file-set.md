@@ -1,6 +1,6 @@
 # Extension: file sets (`file-set`)
 
-**Status:** draft 0.1 (2026-10-11). Implemented (packmule). Optional in wire version 1.
+**Status:** draft 0.1 (2026-10-11; 2026-12-22: site count, two reports above 1, §6). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §5.4, §10.3, §10.7, §12.1, §13.1 and §13.2. § = this document unless a document is named.
 **Capability:** bit 10, `SETS`. No message types; one file format, two Kad record kinds and fields in existing messages.
 **Required of every `ROUTER`:** storing and returning the record kinds `HEAD` and `MEMBER` (§5.2, §6). The rest is optional.
@@ -498,7 +498,8 @@ keyword record (`Protocol.md` §10.7). Lifetime at most 7 days *(initial)*, re-s
 - Checks signature and `expires` as for a keyword record (`Protocol.md` §10.7), and that the
   record holds `member` and nothing else. Failing record dropped.
 - Merges answers by `set`. A set's site count = lower median of non-zero `sites` values
-  reported for it, 0 when all are 0; among equal counts the lower `set` first.
+  reported for it, 0 when all are 0, above 1 only when ≥ 2 nodes report above 1; an index node's
+  value as it is ([`keyword-load.md`](keyword-load.md) §4); among equal counts the lower `set` first.
 
 - Claim checked by fetching the manifest, looking for the root. Record whose set root is no valid
   manifest (§2.1 to §2.4), or whose manifest doesn't list the file, is false; client SHOULD

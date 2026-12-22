@@ -18,8 +18,8 @@ a login handed out can't be taken back, is used from many addresses, and gets th
   (§6.3).
 - **Credits minted only for verified bytes**: `kib` waits for an independent root, never one
   from the proxies themselves (§6.2, §6.3).
-- **Proxy fetches only what is paid**, plus one piece ahead (§5); a non-resumable link may be
-  fetched on to its end, its traffic reserved anyway (§3).
+- **Proxy fetches only what is paid**, plus one piece ahead, two for a non-resumable link (§5);
+  a non-resumable fetch whose turn ended early may be finished for the cache (§8).
 - **Daily budget per hoster** caps what the proxy sells of its quota (§3).
 - **No root needed.** Proxy signs a commitment per piece; buyer verifies blocks against it at
   once, the file against the hoster or other proxies later (§6, §7).
@@ -75,7 +75,8 @@ Terms: **piece** = 4 MiB aligned file range, **block** = 256 KiB ([`Protocol.md`
   `ProxyAd` (§9). An entry is eligible only with `max_price` ≥ its own stream's floor; eligible
   entries of all files and hosters are then ranked by `max_price` as in
   [`credit.md`](credit.md) §5.2. In its `price` formula `floor` = the winning entry's stream
-  floor; `clearing` per stream = `max(stream_floor, next_eligible_bid)`, so a lower-floor bidder
+  floor; `clearing` per stream = `max(stream floor, highest waiting eligible bid + tick)`, the
+  stream floor alone when no eligible bid waits, so a lower-floor bidder
   never pushes a hoster stream's `clearing` below its floor.
 - **One queue entry.** A `proxy` request is a file switch of [`Protocol.md`](../Protocol.md)
   §12.5: it replaces the buyer's request in its one entry at that node, position kept.
@@ -177,7 +178,7 @@ message ProxyState {
   uint64 resume_at = 5;       // PAUSED: unix seconds when budget returns; REFUSED{BUSY}, {FETCH_FAILED}: when room is expected, 0 = unknown; else 0
   repeated PieceCommit commits = 6;  // §6.2; at most 64 per FileStatus; only for pieces not yet committed on this stream
   bytes  root = 7;            // 32 B; once the proxy holds the whole file and knows its root
-  uint32 keep = 8;            // days the proxy pins fetched pieces of this link after the last paid one (§8); kept longer while its cache has room (§10.1)
+  uint32 keep = 8;            // days the proxy keeps commitments and the uncovered-bytes counter after the buyer's last paid piece (§6.2, §8); not the pieces: those stay as the cache allows (§10.1)
   string checksum = 9;        // hoster's checksum from Check, "md5:", "sha1:" or "sha256:" + lower-case hex; a claim; empty = none
 
   enum State { STATE_NONE = 0; CHECKING = 1; FETCHING = 2; READY = 3; PAUSED = 4; REFUSED = 5; CHANGED = 6; }
@@ -193,8 +194,8 @@ message PieceCommit {
 }
 ```
 
-- `FileRequest.root` in the stream's first request = file's root if the buyer knows one
-  (`rooted` = true), else the link id. Proxy MUST NOT take a link id root as a file it holds.
+- `FileRequest.root` in the stream's first request = file's root when `rooted` = true
+  (conditions: §6.1), else the link id, also when the buyer knows a root but not its block hashes. Proxy MUST NOT take a link id root as a file it holds.
   `root` = link id without `proxy` field → `Error{NOT_FOUND}`, as for any unknown root.
 - Proxy computes the link id from `ProxyAsk.link` itself; commitments name only that one.
   `rooted` = false and `root` ≠ it → `Error{MALFORMED}`. Link invalid per
@@ -398,12 +399,14 @@ Consequence is local (proxy dropped, never asked again); the ledger knows no pro
 nothing.
 
 **Single proxy, no independent root:** nothing to compare against. Buyer's risk = the
-whole paid file. Client SHOULD cap the size of such a download (initial 4 GiB, user setting)
+whole paid file. Client SHOULD cap the size of such a download (initial 8 GiB, user setting,
+0 = no limit)
 and prefer §7 with a second proxy for one sample.
 
 **Publishing the link.** Buyer publishes `ALIAS SAME` for the link only after a whole-file hoster
-checksum match (no CRC; from its own resolver, [`hoster.md`](hoster.md) §4 "Publisher") or its own fetch of ≥ 1 block from the link verified under the
-computed root, which is an independent root ([`hoster.md`](hoster.md) §4 "Publisher", the exception there); never on agreement of proxies or on
+checksum match (no CRC; from its own resolver, [`hoster.md`](hoster.md) §4 "Publisher") or, once the file **already has** an
+independent root (above), its own fetch of ≥ 1 block from the link, picked at random after that and verified under
+that root ([`hoster.md`](hoster.md) §4 "Publisher", the exception there). The block doesn't make a root independent. Never on agreement of proxies or on
 others' `ALIAS` records alone. Proxy holds back every link it fetched for a buyer
 ([`hoster.md`](hoster.md) §4.1 "Holding links back", for that link only): no `ALIAS`, no link
 at its `SOURCE` record, none handed out, unless that buyer's `ProxyAsk.share` was set; then it
@@ -527,7 +530,7 @@ One proxy, one file, budget for part of it:
   start offset → `resumable`. Not resumable: one unbroken turn (§2), whole remaining size
   reserved from `sell_today` at accept (§3), else `REFUSED{NOT_RESUMABLE}`; buyer may take such
   a file only whole from one proxy in one turn. A turn ending early (late payment, buyer gone)
-  ends the turn: proxy may finish the fetch (reserved, §5) and keep the whole blob for the cache
+  ends the turn: proxy may finish the fetch (reserved, §3) and keep the whole blob for the cache
   (§10.1); a partial blob of a non-resumable link can't be continued, proxy drops it, unfetched
   reserve released; next try starts from piece 0 with a new reserve.
 - **File changed at the hoster.** Proxy re-fetching a piece it already committed (resume
@@ -563,7 +566,7 @@ target = H("ed3k v1 proxy", canonical host)[0..16)        canonical host: steps 
 message ProxyAd {
   string host = 1;            // canonical host, as hashed
   uint64 floor = 2;           // µ per MiB, lowest bid taken (credit.md §4.1)
-  uint64 max_size = 3;        // bytes; 0 = no limit; ≤ cache cap (§10.1)
+  uint64 max_size = 3;        // bytes; 0 = no limit; ≤ cache cap when that isn't 0 (§10.1)
   uint64 quota = 4;           // §3, hint
   bool   resumable = 5;       // hoster resumes, as the proxy's resolver knows it
 }
@@ -636,8 +639,8 @@ download or shared folders:
 
 - Size cap, user setting (initial 50 GiB); 0 = no cache: a blob is deleted once no download
   pins it. Whatever the cap: free disk below a floor (local, initial 10 GiB) → new links
-  `REFUSED{BUSY}`, so pinned blobs can't fill the disk. A file above the cap never fits:
-  `REFUSED{TOO_LARGE}`, nothing evicted for it; cap in `ProxyAd.max_size` (§9).
+  `REFUSED{BUSY}`, so pinned blobs can't fill the disk. A file above a cap other than 0 never fits:
+  `REFUSED{TOO_LARGE}`, nothing evicted for it; that cap in `ProxyAd.max_size` (§9).
 - **Eviction least recently used**, whole blobs: last use = fetched from the hoster, served to a
   buyer, or served to an ed3k downloader (below). Blobs are stored as sparse files so partial
   fetches do not allocate full file size on disk. Only blobs currently being served on an active
@@ -706,7 +709,7 @@ An extension or name filter doesn't protect the proxy's machine: the proxy never
 | Buyer | asks with a wrong `size` to displace a reserve | nothing | `SIZE` before any reserve (§4) |
 | Buyer | claims pieces under a wrong `size`, to have the store dropped | nothing | `CHANGED` on its stream alone (§4) |
 | Proxy | sells garbage, then sends `CHANGED` | pieces paid so far | buyer's own Checks tell the file is the same: dropped (§6.3) |
-| Buyer | stops paying | one piece of hoster traffic; non-resumable: up to the file, reserved anyway | paid + 1 ahead (§5); a non-resumable blob fetched whole stays in the cache (§8) |
+| Buyer | stops paying | one piece of hoster traffic; non-resumable: two, more only if the proxy finishes the fetch for its cache (§8) | paid + 1 ahead, non-resumable + 2 (§5); a non-resumable blob fetched whole stays in the cache (§8) |
 | Buyer | many proxy requests, no bid | proxy load, Checks on the proxy's account | no Check before an eligible bid with `proof`, Checks per node ID and per `payer` rate-limited (§4); no turn without bid ≥ `floor` (§2); hold before fetch ([`credit.md`](credit.md) §5.2) |
 | Buyer | reads a non-resumable file slowly | holds lane slot and reserve | < 4 MiB in 5 min ends the turn (§2) |
 | Buyer | asks a piece, closes after one block | hoster traffic for one block's price | piece charged whole (§5) |

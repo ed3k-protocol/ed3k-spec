@@ -1,6 +1,6 @@
 # Extension: readable names (`name`)
 
-**Status:** draft 0.3 (2026-12-04: visitor parts, posting, hidden and paid sets as websites, §6.5–§6.7; 0.2 2026-10-27, after that day's audit). Implemented in part (packmule + eMuleQt: all but hidden and paid sets as websites, §6.7). Optional in wire version 1.
+**Status:** draft 0.3 (2026-12-22: site count, two reports above 1, §4.2; 2026-12-04: visitor parts, posting, hidden and paid sets as websites, §6.5–§6.7; 0.2 2026-10-27, after that day's audit). Implemented in part (packmule + eMuleQt: all but hidden and paid sets as websites, §6.7). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §2, §5.1, §10.1, §10.3, §10.7 and §13.2, and [`file-set.md`](file-set.md) §5. § = this document unless a document is named.
 **Capability:** bit 20, `NAMES`: answers `NameQuery` (§4.3). Message types 44 and 45; record kinds 14 `NAME`, 15 `CLAIM`; two fields in `Record`, one in `Store`, one in `KadAnswer`; a name list file format; `ed3k:name` links; a DNS record and a web-server file.
 **Required of every `ROUTER`:** storing and returning the record kinds `NAME` and `CLAIM` (§3.2, §4.2). The rest is optional.
@@ -358,7 +358,8 @@ record (`Protocol.md` §10.7). Lifetime 7 days *(initial)*, re-stored 2 h *(init
   entry. Paging by `offset` and `more`, in that order.
 
 **Searcher.** Checks each record as storing node, merges answers by zone, site count of a zone =
-lower median of non-zero `sites` reported for it, as `ALIAS`. Highest count = source 5's answer.
+lower median of non-zero `sites` reported for it, above 1 only when ≥ 2 nodes report above 1, as `ALIAS`
+([`alias.md`](alias.md) §3). Highest count = source 5's answer.
 Tie at highest: no answer from this source; client shows them, as for friends (§4.1).
 
 ### 4.3 Asking friends
@@ -725,7 +726,7 @@ the user said yes.
   published here), a posted path replacing the file there; `seq` + 1. Over the limits → 413. Files
   are removed in the client only.
 - **Answer.** At once, before the user decides: `303` to `_next` if given, else `202` with no body.
-  Then the client shows the set (name, as §7), the files with sizes, and the author key and
+  Then the client shows the set (name, as §4.4), the files with sizes, and the author key and
   certificate it would use; on yes it shares the files, signs and publishes the part (§3.3, §3.4
   there). The new version is in `parts.json` from then on. One post waiting per set; another →
   429.
@@ -755,8 +756,8 @@ the user said yes.
   (§4, §5 there) is unsealed as above. Without that key → `402` with top-level member `402.html`
   if the set has one open (unsealed) member of that name, else a plain 402; the client MAY offer
   to buy (§9 there) only on user action, never because a page asked.
-- Parts (`open`) of a hidden set: not defined (`multi-author-set.md` §7); client ignores `open`
-  there.
+- Parts (`open`) and mounts in a hidden set: not defined; its manifest is refused
+  ([`hidden-set.md`](hidden-set.md) §4.1).
 
 ---
 

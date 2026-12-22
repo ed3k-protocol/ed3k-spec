@@ -1,6 +1,6 @@
 # Extension: other names of a file (`alias`)
 
-**Status:** draft 0.1 (2026-10-12). Implemented (packmule). Optional in wire version 1.
+**Status:** draft 0.1 (2026-10-12; 2026-12-22: site count, two reports above 1, §3). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §7.4, §10.3, §10.7. § = this document unless a document is named.
 **Capability:** none. Record kind 13, `ALIAS`. One field each in `Record`, `Store`, `KadAnswer`.
 **Required of every `ROUTER`:** storing and returning the record kind `ALIAS` (§3), for every scheme, known or not. The rest is optional.
@@ -123,7 +123,7 @@ target = H("ed3k v1 alias", len(scheme) as 1 byte ‖ scheme ‖ id)[0..16)
   cannot substitute a forged archive `password`, `entry` or `rel` while inheriting honest sites'
   `sites` count. ≤ 3 *(initial)* records per claim tuple per target, distinct publishers and sites,
   using `Protocol.md` §10.8's stable secret-hashed site ranking (`H("ed3k v1 keep", secret ‖ target
-  ‖ tuple_hash ‖ site)`) and short-`expires` eviction protection (a new site's record whose
+  ‖ tuple_hash ‖ site)`, `tuple_hash` = any hash of the claim tuple, local to the node) and short-`expires` eviction protection (a new site's record whose
   remaining lifetime is shorter than `min(victim's remaining lifetime, lifetime / 2)` never evicts
   an unexpired kept record). Kept record's site = site ([`ip-diversity.md`](ip-diversity.md) §1) of
   the address of the `Store` that last stored it, renewal included.
@@ -157,9 +157,9 @@ target = H("ed3k v1 alias", len(scheme) as 1 byte ‖ scheme ‖ id)[0..16)
 - Checks signature, `expires`, content as keyword record (`Protocol.md` §10.7) and Content row
   above, and that `scheme`, `id` give the searched target; else drops it.
 - **Every record is a claim;** §4 says how each relation is checked.
-- Merges answers by `(root, rel, entry, password)`; site count = lower median of reported `sites`
-  (counting 0 when absent if ≥ 2 nodes answered, or lower median of non-zero reported `sites`, 0 if
-  all 0); ties → lower `root` then bytes first.
+- Merges answers by `(root, rel, entry, password)`; site count = lower median of the
+  non-zero `sites` values reported for it, 0 when all are 0, above 1 only when ≥ 2 nodes report
+  above 1; an index node's value as it is ([`keyword-load.md`](keyword-load.md) §4); ties → lower `root` then bytes first.
 - Tries ≤ 3 *(initial)* roots per name, most publisher sites first.
 - Publisher whose claim proved false: ignored from then on.
 
@@ -180,9 +180,9 @@ root; an alias only adds sources. One started from a foreign name is judged by t
 
 | Relation | The claim is true when | Until then |
 |---|---|---|
-| `SAME`, name can check parts (`ed2k`) | same bytes pass under both hashes (`Protocol.md` §14.4) | false once a part fails under the name while its blocks pass under the root |
+| `SAME`, name can check parts (`ed2k`) | same bytes pass under both hashes (`Protocol.md` §14.4) | false once a whole part passes under one hash and fails under the other |
 | `SAME`, name is a hash of the whole file | complete file gives the name (§4.1) | file not shown complete |
-| `SAME` and `SET`, name is a place (`url`) | bytes fetched there pass under the root | place = source like any other ([`hoster.md`](hoster.md) §4) |
+| `SAME` and `SET`, name is a place (`url`) | `SAME`: bytes fetched there pass under the root. `SET`: manifest canonical, bytes from each member's link pass under that member's root | place = source like any other ([`hoster.md`](hoster.md) §4) |
 | `SET` (`btih`, `btmh`) | manifest fits the torrent; data passes under torrent hashes ([`torrent.md`](torrent.md) §3, §4.2) | false once a piece fails under the torrent while its blocks pass under the roots |
 | `SET` and `SAME` (`nzb`, `nzb-file`) | manifest fits the article list; articles agree with roots ([`usenet.md`](usenet.md) §3, §4.2) | false once an article passes its own checksum while its block fails under the root |
 | `PACKED` | archive, unpacked, gives the file `id` names ([`hoster.md`](hoster.md) §6) | archive is a download of its own |

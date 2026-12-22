@@ -1,6 +1,6 @@
 # Extension: IP diversity limits (`ip-diversity`)
 
-**Status:** draft 0.4 (2026-12-22: wording of §2.5; 2026-12-17: private addresses outside §2, closest set defined, §1, §2.3; 0.3 2026-12-10: per-family routing-table density thresholds and `key-puzzle` anomaly trigger, §7.1; 0.2 2026-10-13). **Required in version 1.**
+**Status:** draft 0.4 (2026-12-22: `SVC` over all targets, §2.4; service lookups, wording of §2.5; 2026-12-17: private addresses outside §2, closest set defined, §1, §2.3; 0.3 2026-12-10: per-family routing-table density thresholds and `key-puzzle` anomaly trigger, §7.1; 0.2 2026-10-13). **Required in version 1.**
 **Extends:** [`Protocol.md`](../Protocol.md) §6.3, §10.2, §10.3 and §10.4. § = this document unless a document is named.
 **Capability:** none. Each node applies the limits to what it accepts; nothing on the wire changes.
 
@@ -130,21 +130,22 @@ Storing nodes limit publishers per target, refining the per-source-address reque
 | `MAIL` records per target ([`mail.md`](mail.md) §4) | 256 | 512 | — |
 | `MAIL` records held, over all targets ([`mail.md`](mail.md) §4) | 4,096 | 16,384 | — |
 | `MEMBER` sets per file ([`file-set.md`](file-set.md) §6) | — | 16 | — |
-| `ALIAS` roots per target ([`alias.md`](alias.md) §3) | — | 8 | — |
+| `ALIAS` claim tuples per target ([`alias.md`](alias.md) §3) | — | 8 | — |
 | `CLAIM` zones per target ([`name.md`](name.md) §4.2) | — | 8 | — |
 | `PART` records per target ([`multi-author-set.md`](multi-author-set.md) §3.4) | 8 | 32 | — |
 | `HEAD` and `HIDDEN` records held, over all targets ([`file-set.md`](file-set.md) §5.2, [`hidden-set.md`](hidden-set.md) §3) | 1,024 | 4,096 | — |
 | `GATE` records held, over all targets ([`hops.md`](hops.md) §4.3) | 64 | 256 | — |
 | `NAME` records held, over all targets ([`name.md`](name.md) §3.2) | 1,024 | 4,096 | — |
 | `PROXY` records held, over all targets ([`proxy.md`](proxy.md) §9) | 64 | 256 | — |
+| `SVC` records held, over all targets ([`service.md`](service.md) §5.1) | 64 | 256 | — |
 
 - `SOURCE`: nodes behind one carrier-grade NAT address are distinct honest sources, hence host
   limit > 1. Each record still belongs to one authenticated node ID (`Protocol.md` §10.3).
 - `ANON`: record names no address, so counted on the address the `Store` came from
   ([`hops.md`](hops.md) §4.2).
-- `HEAD`/`HIDDEN`, `GATE`, `NAME` and `PROXY` (over-all-targets) rows count over the node, not per
-  target: each such kind holds one record per target (or per hoster target for `PROXY`), target
-  derived from a free key or host name. A record counts at the host and site of the `Store` that
+- `HEAD`/`HIDDEN`, `GATE`, `NAME`, `PROXY` and `SVC` (over-all-targets) rows count over the node, not per
+  target: each such kind holds one record per target (or, for `PROXY` and `SVC`, per publisher and
+  target), target derived from a free key, host name or service name. `PROXY` and `SVC` count apart. A record counts at the host and site of the `Store` that
   last stored it, renewal included, also one with `signer`. A record replacing one held under the
   same target from the same host adds none. Beyond the limit → `REJECTED`. The `MAIL` row over
   all targets counts as the per-target one: at the host and site that first stored the record,
@@ -164,7 +165,7 @@ Storing nodes limit publishers per target, refining the per-source-address reque
 - Per-publisher-key (not per-address) limits are in the kinds' documents: a `KEYWORD` target
   takes at most 1,000 *(initial)* files of one publisher key and 2,000 of one publisher site
   (`Protocol.md` §10.8); a `MEMBER` target at most 4 sets of one publisher key
-  ([`file-set.md`](file-set.md) §6); an `ALIAS` target at most 2 roots of one publisher key
+  ([`file-set.md`](file-set.md) §6); an `ALIAS` target at most 2 claim tuples of one publisher key
   ([`alias.md`](alias.md) §3); a `CLAIM` target at most 2 zones of one publisher key
   ([`name.md`](name.md) §4.2); a `PART` target one record per author key
   ([`multi-author-set.md`](multi-author-set.md) §3.4); a `PROXY` or `SVC` target one record per
@@ -200,15 +201,17 @@ Per file's sources, at most this many connection attempts **failed or still pend
   §10.3), also on a connection open before, and whoever sent the `Error`: the relay returns the
   target's unchanged (`Protocol.md` §9.5), so the initiator can't tell. `Error{BUSY}` and every other relay answer don't
   count. An attempt made for several files counts under each.
-- An attempt given up before its handshake completes (e.g. download closed) counts as failed.
+- An attempt given up before its handshake completes (e.g. download closed) counts as failed. So do
+  the losing addresses of parallel attempts (`Protocol.md` §8.3) that hadn't answered: else a peer
+  could name a victim as its second address, dialled uncounted.
 - Limit counts every address dialled for the file, each under its own groups: a source's endpoints in
   both families, every relay from a source record or source exchange, every gate from a `GATE`
   record ([`hops.md`](hops.md) §4.3), also when a last hop dials it.
 - An address that would exceed a limit is not dialled; kept and tried in a later hour. Other
   addresses of that source MAY be dialled within their own limits.
 - A live stream ([`live.md`](live.md) §5.2), topic ([`pubsub.md`](pubsub.md) §5), room
-  ([`room.md`](room.md) §5) and hoster proxy lookup ([`proxy.md`](proxy.md) §9) each count as a
-  file here; the over-all-files limit counts them with files.
+  ([`room.md`](room.md) §5), hoster proxy lookup ([`proxy.md`](proxy.md) §9) and service lookup
+  ([`service.md`](service.md) §5) each count as a file here; the over-all-files limit counts them with files.
 - Gates and addresses dialled for a node rather than a file (uploader's slot offer, chat,
   browse, friends) count in the over-all-files row. Only failed or pending attempts count, so a
   reached node is dialled without limit, also for a long chat.

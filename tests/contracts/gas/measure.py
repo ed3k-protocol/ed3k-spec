@@ -20,12 +20,12 @@ MINTER = "0x0200000000000000000000000000000000000001"
 RECEIPT_T = "(address,address,uint32,uint64,uint64)"
 DAY = 86400
 U = 10**6
-# constructor arguments after gasReward: stake rate, delay, convCap, licensed values, grant amount/daily/perSource, bootstrap, share
+# constructor arguments after gasReward: stake rate, delay, convCap, licensed values, grant amount/daily/perSource, bootstrap, share, imports
 LIC = f"(1296000,524288,2,604800,{20_000 * U},1209600,1000)"
 
 
 def ledger_args(ops, reward, grant=0):
-    return [ops, str(reward), str(10**18), str(30 * DAY), str(10_000 * U), LIC, str(grant), "10000", "4", "0", "50"]
+    return [ops, str(reward), str(10**18), str(30 * DAY), str(10_000 * U), LIC, str(grant), "10000", "4", "0", "50", "0x" + "00" * 32]
 
 
 def sh(*args, check=True):

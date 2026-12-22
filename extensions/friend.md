@@ -60,7 +60,7 @@ k   = H("ed3k v1 friend pair", ss ‖ key of the publishing node ‖ key of the 
 ## 2. Open link
 
 ```
-ed3k:friend?key=<node key>&s=<secret, 32 bytes, base32>[&dn=<url-encoded name>]
+ed3k:friend?key=<node key>&s=<secret, 32 bytes, base32>[&dn=<url-encoded name>][&mb=<mailbox bucket width>]
 ```
 
 ```

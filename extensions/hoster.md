@@ -1,9 +1,10 @@
 # Extension: links at file hosters (`hoster`)
 
-**Status:** draft 0.3 (2026-12-22: `SET` of a folder link: dead links, checked again, canonical manifest with canonical links, §4, §4.2; searching a folder's `SET`, who is blamed, §4, §7; `SAME` of a proxied link, §4; 0.2 2026-12-04: sealed links up to one 4 GiB volume, §1; uploading is local policy, §1; packer publishes `PACKED` and contents, §6, §6.1; 0.1 2026-10-12). Implemented (packmule: all; eMuleQt: all). Optional in wire version 1.
+**Status:** draft 0.3 (2026-12-22: withdrawing a link, §2; `SET` of a folder link: dead links, checked again, canonical manifest with canonical links, §4, §4.2; searching a folder's `SET`, who is blamed, §4, §7; `SAME` of a proxied link: random block, §4; link count, ports, §4.2; 0.2 2026-12-04: sealed links up to one 4 GiB volume, §1; uploading is local policy, §1; packer publishes `PACKED` and contents, §6, §6.1; 0.1 2026-10-12). Implemented (packmule: all; eMuleQt: all). Optional in wire version 1.
 **Extends:** [`http-source.md`](http-source.md) §1, §2 and §5, [`alias.md`](alias.md) §2 and §4, [`file-set.md`](file-set.md) §1, [`Protocol.md`](../Protocol.md) §12.1 and §13.2. § = this document unless a document is named.
 **Capability:** bit 17, `LINKS`. No message types; fields in existing messages, one manifest field, one `ed3k:file` link parameter, two `ALIAS` record schemes.
 **Required of every `ROUTER`:** keeping and returning `Store.links` (§2), whether or not it sets the bit. The rest is optional.
+**Test vectors:** [`tests/vectors-v1.md`](../tests/vectors-v1.md), *Hoster links*.
 
 A file hoster links to a page, not bytes; between them a form, a timer, sometimes a puzzle for a
 human or login, and an address valid for minutes. This extension lets nodes exchange such links
@@ -66,6 +67,8 @@ fields keep their meaning:
 | Manifest | `Member.links` = 11, `repeated string` (§5) | 4 per member |
 | Link | `hl=<url-encoded link>` in `ed3k:file` (`Protocol.md` §13.2) | whole file; may occur several times |
 
+- In Kad, a target with `links` is stored by its own request, and the last link is withdrawn, as for
+  HTTP sources ([`http-source.md`](http-source.md) §2.2).
 - `links` sent only to peers that set `LINKS`. Storing node keeps and returns `Store.links`
   whether or not it sets the bit; checks limits only. A `Store` with more than 3 links in
   `links`, or a `url` or `hashes` above 256 bytes → `REJECTED`, source record not kept. Returned
@@ -201,8 +204,9 @@ resolver's Check matches the complete file whose `root` it computed (e.g. bytes 
 [`proxy.md`](proxy.md) §6.3), OR it uploaded the file there itself. Verifying only a partial slice
 or a single block MUST NOT trigger publishing `ALIAS SAME` (an attacker could supply a link
 matching only the first block). **One exception:** the buyer of a file fetched by hoster proxies MAY publish it
-after its own fetch of ≥ 1 block from the link, once the file has an independent root
-([`proxy.md`](proxy.md) §6.3). A node sharing the file publishes unless it holds links back
+after its own fetch of ≥ 1 block from the link verified under the file's independent root
+([`proxy.md`](proxy.md) §6.3), the block picked at random **after** it had that root (a fixed block,
+e.g. the first, proves nothing: a false file can share it). Hoster without ranges: exception not usable. A node sharing the file publishes unless it holds links back
 (§4.1); so does one that deleted it after unpacking ([`alias.md`](alias.md) §3 "Deleted file").
 
 `SET`: only when all of these hold; never while links are held back (§4.1).
@@ -269,7 +273,7 @@ Nobody published the file, or the client has no ed3k source for it.
 - **Holding links back**: setting, **off by default**; links shared like their files. A link is
   often a hoster file's only protection, so a user given a link meant to stay private switches
   it on. Then client does none of the three: no `ALIAS` record of the link (nor of its checksum), no
-  link at its `SOURCE` record, none handed to downloaders; also no link in a manifest it makes.
+  link at its `SOURCE` record (one published before is withdrawn, §2), none handed to downloaders; also no link in a manifest it makes.
   **The file is shared all the same,** under its root, like any file. Setting covers every link the
   client knows, also those from peers.
 - Whether a client shares what it downloaded from a hoster at all is the user's choice, as for
@@ -281,16 +285,19 @@ Two nodes holding the files of one folder must reach one manifest. Canonical for
 
 | Field | Value |
 |---|---|
-| `files` | one entry per path, ascending by path bytes; path = the file's place in the folder as the hoster names it, `/` between components; hoster tells no directories → its name alone |
+| `files` | ≥ 1; one entry per path, ascending by path bytes; path = the file's place in the folder as the hoster names it, `/` between components; hoster tells no directories → its name alone. The folder's own name isn't part of it |
 | `Member.name`, `Member.dir` | path's last component, its directory |
 | `Member.root`, `Member.size` | root and size of the file |
-| `Member.links` | the folder's links that deliver it, each written `https://` ‖ `canonical` (§4), once, ascending by bytes; of more than 4 the first 4 |
+| `Member.links` | 1 to 4: the folder's links that deliver it, each written `https://` ‖ `canonical` (§4), once, ascending by bytes; of more than 4 the first 4 |
 | `dirs` | every directory of every path, ancestors included, each once; by first use in `files`, parent before children |
 | Everything else | absent, `title` too |
 
 Several links of one path and one root = mirrors: one member. One path with two roots, a path breaking
-[`file-set.md`](file-set.md) §2.1 or §2.2, or a link without `canonical` (§4) or above 1,024 bytes as written here → no manifest, no record.
+[`file-set.md`](file-set.md) §2.1 or §2.2, or a link without `canonical` (§4), with a port other than 80 and 443, or above 1,024 bytes as written here → no manifest, no record.
 Serialisation as §6.1.
+
+`https://` ‖ `canonical` names the link; not every hoster answers there. A resolver that gets
+nothing from it MAY try `http://`, and the host with `www.` in front.
 
 ---
 
@@ -460,8 +467,9 @@ the record while it does; need not hold the volumes or the entries.
   knows the link learns root and publisher.
 - **To hoster pages:** what the resolver lets them see; hence running it apart (§3).
 - **Through an anonymous path** ([`hops.md`](hops.md)): a directly fetched link shows the
-  node's address to the hoster. A node hiding its address MUST NOT fetch links there: under
-  the anonymous key it uses no HTTP source either ([`hops.md`](hops.md) §1).
+  node's address to the hoster. A node hiding its address MUST NOT fetch links there. The
+  exception for HTTP sources under the anonymous key, a proxy the user named
+  ([`http-source.md`](http-source.md) §3.2), doesn't cover links.
 
 ---
 
@@ -498,7 +506,6 @@ the record while it does; need not hold the volumes or the entries.
   cost: an aging registry.
 - **Block hashes for a link w/o ed3k source.** A `hashes` URL is one way; nobody named to host
   it.
-- Test vectors for `canonical` (§4): [`tests/vectors-v1.md`](../tests/vectors-v1.md).
 - Whether `NEEDS_USER` should say which of its four causes applied: it would tell an uploader more, and
   a peer something about the user.
 - All numbers are first values.

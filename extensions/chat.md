@@ -1,6 +1,6 @@
 # Extension: chat (`chat`)
 
-**Status:** draft 0.2 (2026-10-11; 2026-12-01: edits and retractions, §2). Optional in wire version 1.
+**Status:** draft 0.2 (2026-10-11; 2026-12-01: edits and retractions, §2; 2026-12-22: one live, one by mail, §2). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §13.1. § = that document.
 **Capability:** bit 4, `CHAT`. Message types 16 and 18. Offline delivery by [`mail.md`](mail.md) §3.1.
 
@@ -48,7 +48,8 @@ message ChatAck { }
   *(initial)* before by the receiver's clock; when both target and edit arrived by mail
   ([`mail.md`](mail.md) §2), `0 ≤ edit.sent − target.sent ≤ 15 min` (with `retract`: `1 h`)
   *(initial)* using their validated `MailHead.sent` timestamps (preventing mail's 1 h store spread
-  and 30 min fetch interval from breaking edits while `mail.md` §2 bounds `sent`). Else shown as
+  and 30 min fetch interval from breaking edits while `mail.md` §2 bounds `sent`); one of the two live, the other by mail:
+  the receiver's clock, as for live messages. Else shown as
   any message: a text to be held is not hidden by a false `edits`. Taken before its target: shown,
   then counts once target is taken. Of several, the last taken counts, of those fetched by mail
   together the latest `MailHead.sent` (tie → lower `Chat.id`; a sender hiding its clock signs each
@@ -82,12 +83,11 @@ message ChatAck { }
   oldest is 10 min old; message not taken.
 - A receiver remembers `id`s of at most 256 *(initial)* non-friend senders (separately from
   [`market.md`](market.md) order senders, so stranger chat cannot starve market orders). Each
-  remembered `id` expires independently 10 min after it was taken, and a stranger sender entry's
-  reserved slot immunity MUST NOT be extended indefinitely past 10 min from its creation (or at
-  most 16 *(initial)* entries per host address and 32 *(initial)* per site,
-  [`ip-diversity.md`](ip-diversity.md) §1; over a host/site cap → `Error{BUSY}` with `retry_after`;
-  if all 256 slots are full with entries older than 10 min from creation, the oldest stranger slot
-  evicts rather than permanently locking out new strangers). A friend ([`friend.md`](friend.md)
+  remembered `id` expires 10 min after it was taken. Of the 256, at most 16 *(initial)* per host
+  address and 32 *(initial)* per site ([`ip-diversity.md`](ip-diversity.md) §1); over either →
+  `Error{BUSY}` with `retry_after`. An entry is safe from eviction for 10 min from its creation;
+  later messages don't extend that. All 256 full: a new stranger evicts the oldest entry past its
+  10 min; none past it → `Error{BUSY}` with `retry_after`. A friend ([`friend.md`](friend.md)
   §1) counts in none of these caps: its entry is beyond the 256, so strangers can't lock it out. A
   sender counts at the host address and site of the message that made its entry, until the entry is
   gone.

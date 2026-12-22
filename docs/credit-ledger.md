@@ -282,4 +282,5 @@ none of either.
 - The bridge contracts, who deploys them, and who pays their relayers.
 - How the operators set the rate of ED3K, and from what data.
 - A light check of a remote node by the validators' signatures.
-- Measurements: gas per receipt and per hold, state per year, disk of a node that follows the L1.
+- Measurements: state per year, disk of a node that follows the L1. Gas per receipt and per hold is
+  measured: [`credit.md`](../extensions/credit.md) §11.

@@ -66,7 +66,7 @@ contract LicenseTest is Base {
 
     function test_initialValues() public {
         CreditLedger fresh = new CreditLedger(
-            IOperators(address(ops)), REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, specLic(), 10 * REWARD, 10_000, 4, 180 days, 50
+            IOperators(address(ops)), REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, specLic(), 10 * REWARD, 10_000, 4, 180 days, 50, 0
         );
         assertEq(fresh.convCap(), 10_000 * UNIT);
         assertEq(fresh.bootstrapPeriod(), 180 days);
@@ -93,14 +93,14 @@ contract LicenseTest is Base {
         IOperators o = IOperators(address(ops));
         CreditLedger.LicensedParams memory s = specLic();
         vm.expectRevert(CreditLedger.BadParam.selector);
-        new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, p, 0, 1, 1, 0, 50);
+        new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, p, 0, 1, 1, 0, 50, 0);
         p.stakeDelay = 7 days - 1; // below the floor
         vm.expectRevert(CreditLedger.BadParam.selector);
-        new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, p, 0, 1, 1, 0, 50);
+        new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, p, 0, 1, 1, 0, 50, 0);
         vm.expectRevert(CreditLedger.BadParam.selector); // convCap above licConvCap
-        new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 20_000 * UNIT + 1, s, 0, 1, 1, 0, 50);
+        new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 20_000 * UNIT + 1, s, 0, 1, 1, 0, 50, 0);
         vm.expectRevert(CreditLedger.BadParam.selector);
-        new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, s, 1e18 + 1, 1, 1, 0, 50);
+        new CreditLedger(o, REWARD, STAKE_RATE, STAKE_DELAY, 10_000 * UNIT, s, 1e18 + 1, 1, 1, 0, 50, 0);
     }
 
     function test_settersOnlyOperators() public {

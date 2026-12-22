@@ -4,6 +4,7 @@
 **Extends:** [`file-set.md`](file-set.md) §1, §3; [`alias.md`](alias.md) §2, §4, and [`Protocol.md`](../Protocol.md) §7.4, §14.4. § = this document unless a document is named.
 **Capability:** none of its own; a node using it sets `SETS`. Two `ALIAS` schemes, one manifest field, one file format.
 **Required of every `ROUTER`:** nothing beyond the `ALIAS` record of [`alias.md`](alias.md).
+**Test vectors:** [`tests/vectors-v1.md`](../tests/vectors-v1.md), *Usenet post*.
 
 Usenet binary post = several files, each cut into articles of a few hundred KiB; an NZB lists
 articles by message ID. Here a post gets **one BLAKE3 root**: client downloads from news
@@ -81,8 +82,6 @@ message Post {
   disagree (also when the NZB lists that file twice, §1): no manifest and no `ALIAS` record of
   `nzb` for the post. `nzb-file` records do not depend on names; published as in §6.
 - Name not valid UTF-8 → read as ISO 8859-1, written as UTF-8.
-- **Message ID not valid UTF-8** can't go into `ids`; post has no article list, no manifest
-  (§3).
 - **List doesn't say which bytes an article holds;** its `=ypart` line does (`begin`, `end`).
   For a range, client asks the part it falls in assuming all parts are the first's size, and
   corrects from the answer.
@@ -125,7 +124,7 @@ Manifest with `usenet` = **post set**. Canonical form:
 - **No canonical manifest** for a post
   - with a file lacking any article that passed CRC-32, so name, size unknown; a file rebuilt
     from repair files alone has none (§10),
-  - with a message ID not valid UTF-8 (§2),
+  - with a file that has no file id (§1): a gap, or a message ID §1 doesn't allow,
   - whose article list would exceed 32 MiB *(initial)* (`list_size` limit),
   - whose names break a rule of [`file-set.md`](file-set.md) §2.1 or §2.2, two equal names
     included,
@@ -346,8 +345,6 @@ Other programs ignore unknown `meta` types.
   from its starting NZB, not in §4.1.
 - Post repaired with fewer articles than it has: file whole, list names unfetchable articles;
   correct, useless; marking dead ones would be local.
-- Test vectors (file id, post id, article list, canonical manifest) of a two-file post, one name
-  not UTF-8, in [`tests/vectors-v1.md`](../tests/vectors-v1.md).
 - Are differing part sizes within one file common enough to need more than "ask and correct"?
 - Posting to Usenet from ed3k: [`usenet-post.md`](usenet-post.md).
 - All numbers are first values.

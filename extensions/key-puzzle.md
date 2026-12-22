@@ -3,6 +3,7 @@
 **Status:** draft 0.2 (2026-12-10: per-family enforcement scope and density-triggered local activation, §4, §6; 0.1 2026-10-11). Not part of wire version 1; reserved for a network upgrade.
 **Extends:** [`Protocol.md`](../Protocol.md) §6.3. § = this document unless a document is named.
 **Capability:** bit 7, `PUZZLE`. Field 9 of `Hello`.
+**Test vectors:** [`tests/vectors-v1.md`](../tests/vectors-v1.md), *Key puzzle*.
 
 Routing ID (`Protocol.md` §6.3) limits *where* a node may sit; diversity limits
 ([`ip-diversity.md`](ip-diversity.md)) limit how many nodes of one network count. Neither prices
@@ -236,4 +237,3 @@ S/Kademlia (Baumgart and Mies, 2007) defines two puzzles with a plain hash funct
   Needs data on how common they are.
 - May a node answer as router to non-upgraded peers while it has no solution? Draft leaves that
   to the announce step, where nothing is enforced.
-- Test vectors (one invalid output, one solution): [`tests/vectors-v1.md`](../tests/vectors-v1.md).

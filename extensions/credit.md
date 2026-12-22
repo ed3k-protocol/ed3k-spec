@@ -364,8 +364,9 @@ message CreditRelayAnswer {   // type 37, answer
   receipt's week, and `heldTotal()` + `holdOf()` (once the redeployed ledger of §7.1 exposes
   `heldTotal()` and `settle()`'s `uint256 rewarded` return value, a relay SHOULD also check
   `eth_call` simulation of `settle()` and confirm `rewarded > 0`). An issuer not mature, or
-  `overdrawn`, counts as minting nothing; what it pays is still taken (§6.2), though receipts dated
-  past `overdrawnDay + 1` from an already-overdrawn issuer earn no reward in the redeployed ledger.
+  `overdrawn`, counts as minting nothing; what it pays is still taken (§6.2), though a payment of an
+  already-overdrawn issuer dated past `overdrawnDay + 1`, or settled past `overdrawnDay + 2`, earns no
+  reward in the redeployed ledger.
   Minted stays within what is left of both weekly limits (§6.3). Taken ≤ issuer's available balance
   for that holder (`earned` + `received` less other payees' holds). A receipt at most 1 day old
   whose `spent` growth exceeds that balance sets `overdrawn` before its mint (§6.2), so mints
@@ -448,7 +449,7 @@ A **hold** makes the bid honest: downloader locks that amount for this uploader 
   90 % of the balance, at every renewal; a client keeps them within its own limit of §5.4.
 - A bidder SHOULD hold for what it expects to buy there within the 6 h (e.g. 256 MiB, or the rest
   of the file), as far as the limit of §5.4 goes: at 20 × the uploader settles about every 16 MiB, each
-  settlement ~90,000 gas plus a new hold, while a pair-day earns one reward (§6.6).
+  settlement ~90,000 gas plus a new hold, while a pair-day's payments earn one reward (§6.6).
 - A settled payment uses the hold up (§6.5); for a further turn the bidder raises it again, at
   the latest with its next renewal.
 - A bidder that stops lets the hold run out, then releases it (`hold` with `amount` = 0).
@@ -579,7 +580,7 @@ remaining = bytes left of that turn / its rate over the last 10 s (initial)
 
 One contract holds every balance; immutable, no owner. The operator contract (§7.2) can set the
 bootstrap period (§6.3), uploader's share (§6.2), stake token parameters and conversion cap (§6.7), gas reward and grant (§6.6), the gas sale (§6.9), the license signer and
-licensed parameters, and revoke a license or clear a revoke (§6.8); nothing else. This section says what the ledger
+licensed parameters, and revoke a license or clear a revoke (§6.8); nothing else. A successor takes over all balances (§6.10). This section says what the ledger
 does; source: [`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol). Where the two differ,
 that is a fault to report, and this text is meant.
 
@@ -638,9 +639,9 @@ Then, in order:
    its hold only what is left above them ÷ 0.9; the missing rest is short like any other. Taken
    also comes out of the issuer's hold for this holder (§6.5). **`uploaderSharePct` (initial 50 %) of what is taken goes to the uploader**, into the holder's `received`; the rest
    is burned ([`docs/credit-ledger.md`](../docs/credit-ledger.md) §9). In the staged redeployment
-   contract (§7.1), receipts dated more than 1 day after the day the issuer first became `overdrawn`
-   (`overdrawnDay`) burn 100 % (`share = 0`) and earn no gas reward, preventing an overdrawn
-   account from evacuating remaining credits via self-payment.
+   contract (§7.1), a payment of an issuer `overdrawn` before burns 100 % (`share = 0`) and earns no gas reward when its `day` is
+   more than 1 day after the day the flag was set (`overdrawnDay`), or the chain's day is more than 2 after it: `day` is
+   the issuer's own word, back-dating does not help. Else an overdrawn account evacuates its credits via self-payment.
 2. **Mint.** If issuer is mature (§6.3) and not overdrawn, growth of `kib` is minted to holder's
    `earned`, up to what is left of the issuer's weekly limit and the pair limit (§6.3). Excess is
    lost.
@@ -702,7 +703,7 @@ Signing is free, so who may mint is the whole question. A receipt mints only if 
 | Age of a receipt at settlement | 7 days |
 
 - **Bootstrap.** `setBootstrapPeriod` (operator contract, after a vote; 0 to 3650 days from deployment) ends,
-  extends or restarts it. The limits below hold all the time. Contribution minted in it counts for
+  extends or restarts it. The limits above hold all the time. Contribution minted in it counts for
   maturity after it. `uploaderSharePct` is set the same way (`setUploaderShare`, 0 to 90: a payment to
   oneself is never cheaper than a transfer); it holds for payments settled from then on.
 - After the bootstrap period a new node downloads, earns, spends from day one; only receipts it *signs* do not mint yet. Its
@@ -806,9 +807,10 @@ function holdOf(address payer, address payee) external view returns (uint256 amo
 Gas has a fixed, very low price (§7.2), in a native coin otherwise useless. The contract mints
 that coin for useful work, via the chain's native minter:
 
-- per receipt in a `settle` that minted or took ≥ 1 credit, once per (issuer, holder, day): a
-  later receipt of the same pair and day earns nothing, in this call or a later one, so
-  splitting a delivery does not pay. Amount `gasReward` *(initial 150,000: what one settlement costs, §11)*, set by the operators
+- per (issuer, holder, day) at most twice: for the first receipt that minted ≥ 1 credit, and for the
+  first that took ≥ 1 credit, so a small mint settled first can't strip an uploader's payment of its
+  reward. A receipt that is both earns one. Any other receipt of the pair and day earns
+  nothing, in this call or a later one. (Live ledger, §7.1: one in total.) Amount `gasReward` *(initial 150,000: what one settlement costs, §11)*, set by the operators
   (§7.2) with `setGasReward`, at most 10¹⁸ wei, 0 = none;
 - 60 % to the caller, 40 % to the receipt's holder; all to the holder if it is the caller.
 
@@ -839,8 +841,11 @@ function gasGrant() external view returns (uint256 amount, uint32 daily, uint32 
 
 A receipt that changes less, a failed call, a transfer and a hold (`hold`, `holdFor`, `release`,
 `sweep`) earn nothing and cost gas. Settling own receipts gains a little coin each; other
-transactions use it up. The reward stays below twice the gas of the cheapest receipt that earns it (about 101,000), so made-up
-receipts pay for themselves at 1 wei only: who adds 1 wei per gas goes before them.
+transactions use it up. The reward stays below twice the gas of the cheapest receipt sent alone that earns it (about 101,000), so made-up
+receipts pay for themselves at 1 wei only: who adds 1 wei per gas goes before them. Mint and payment
+of one pair and day as two receipts of one call cost less per reward (the second about 16,000, plus the
+minter's 30,000), so that split gains coin: bounded, as each such pair and day needs ≥ 1 credit
+minted and ≥ 1 taken, part of it burned.
 
 ### 6.7 Stake token
 
@@ -866,7 +871,7 @@ function stakeToken() external view returns (address);
   **claim** of `value × stakeRate / 10⁶` stake units for `to`, ready at now + `stakeDelay`
   (licensed caller, §6.8: now + `licStakeDelay` instead), returns its `id`. Ids start at 1;
   `nextClaimId` = id of the next burn. Burn to `to` = 0 refused. Disabled while `inBootstrap()`
-  is true (`StakeOff`), preventing free bootstrap credits from minting permanent ED3K while leaving
+  is true (`StakeOff`; staged, §7.1), preventing free bootstrap credits from minting permanent ED3K while leaving
   credit collection and gas grants unrestricted. The 4-argument overload also refuses the burn if
   the computed stake units are below `minAmount` or the applied delay exceeds `maxDelay`.
 - **Rate and delay are fixed at the burn.** Later change of either does not touch a waiting claim.
@@ -900,7 +905,7 @@ ignored.
 
 **Who sets them.** Operator contract (§7.2), after a vote of two thirds of all current
 operators, calls `setStakeParams` (rate, delay), `setConvCap` and `setLicensedParams` (§6.8);
-no other account can. Values at deployment are constructor arguments: `constructor(operators, gasReward, stakeRate, stakeDelay, convCap, LicensedParams, grantAmount, grantDaily, grantPerSource, bootstrapPeriod, uploaderSharePct)`; the license signer starts at 0, set by vote. Each call is refused if its values together with the
+no other account can. Values at deployment are constructor arguments: `constructor(operators, gasReward, stakeRate, stakeDelay, convCap, LicensedParams, grantAmount, grantDaily, grantPerSource, bootstrapPeriod, uploaderSharePct, imports)` (`imports`: §6.10, staged contract only); the license signer starts at 0, set by vote. Each call is refused if its values together with the
 others' would break a bound of §6.8 (e.g. `stakeDelay` below `licStakeDelay`, `convCap` above
 `licConvCap`): a change in both goes in the order that keeps every bound.
 
@@ -1025,6 +1030,29 @@ function gasSaleLeft() external view returns (uint256);      // wei still sold t
 
 Gas *measured* 2026-11-30 on a local L1, minter included: `buyGas` 101,300, `buyGasFor` with a fee 147,500.
 
+### 6.10 Successor ledger
+
+The ledger cannot be changed; a new version is a new contract at a new address. In the staged
+contract (§7.1) it can start with the whole state of the one before.
+
+- Constructor argument `imports`: hash of the first import batch; 0 = starts empty. Fixes the content of all: each batch names
+  the hash of the next, `keccak256(calldata without selector)`. Operators cannot add or change anything after deployment.
+- `importState(next, accounts, counted, stakes, claims)`: sent by anyone, in order, each once. Until the last (`next` = 0)
+  everything that touches an account reverts `NotReady`, `claimStake` too.
+- Taken over: each account word by word (§6.1: balance, age, decay, grace, `overdrawn`, license, day of the last burn), issuers counted,
+  ED3K balances, open burns with id and `readyAt`. Operator values are arguments or voted again; bootstrap ends when it would have.
+- **Not taken over**: receipts not settled, holds, day and week counters (§6.3), allowances, nonces. License signatures
+  not activated (§6.8) name the old contract: seller signs anew.
+- Anyone can check it: snapshot made from the old ledger at a block, sums = its `totalSupply` and ED3K's, hash of the batches =
+  the argument, state after the last batch = snapshot.
+- Only one ledger is a native minter (§6.6): moved by a network upgrade on every validator, at a time set before.
+- Times, known to clients before: `switchAt`, `settleUntil` ≥ `switchAt`, minter moves at `settleUntil`, snapshot after it.
+  - From `switchAt`: a client signs, bids and reads at the new address only. It first settles what it holds for the old
+    one, spread over some min, for ≤ 1 h *(initial)*; what is settled there after the snapshot is lost.
+  - `settleUntil` − `switchAt` ≤ 4 days: receipts of the new domain wait until the contract is there, and settle for 7 days (§6.2).
+  - No code at the address = ledger not reachable (§7.3): receipts are kept, nothing is sold.
+  - A client that didn't change over: other EIP-712 domain, its receipts are refused (§3).
+
 ## 7. The chain and the RPC
 
 ### 7.1 Parameters of a network
@@ -1045,9 +1073,11 @@ endpoints; it sets `CREDIT` only when it has them. Test vectors use a test domai
 
 *Deployment note (2026-12-09):* The live ledger at `0x7dB47ff66ED4827F340C422dE2C13429DA50dB10` runs
 the initial deployment (`settle` returns nothing, `heldTotal` is private, `settled` returns 3
-fields, 2-arg `burnForStake` only). Post-deployment audit fixes are staged in
-[`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol) for operators to vote on and redeploy
-later after any further fixes; clients interacting with the initial deployment keep using its ABI
+fields, 2-arg `burnForStake` only; burning works during bootstrap, activity counts settled instead
+of minted `kib`, one gas reward per pair and day, no 100 % burn past `overdrawnDay`, self-holds
+allowed, a failed grant mint isn't rolled back). Post-deployment audit fixes are staged in
+[`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol) for operators to redeploy
+later with the state of the live one (§6.10), after any further fixes; clients interacting with the initial deployment keep using its ABI
 until redeployment.
 
 ### 7.2 The chain
@@ -1125,6 +1155,7 @@ function gasSaleDaily() external view returns (uint128);                        
 function gasSaleLeft() external view returns (uint256);                              // §6.9
 function licenseSigner() external view returns (address);                            // §6.8, 0 = none
 function serialUsed(uint64 serial) external view returns (bool);                     // §6.8
+function nonces(address owner) external view returns (uint256);                      // §6.9, shared by permit and buyGasFor
 
 struct AccountView {        // the account of §6.1 with decay applied as of now
     uint256 earned;
@@ -1165,7 +1196,7 @@ no root is mature by that rule; the call does not fail, `settle` goes on.
 | Downloader does not sign | uploader earns no credits | one tranche; local ranking (§3.1) |
 | Downloader stops paying in a turn | none | payment is one tranche ahead |
 | Uploader releases a hold, waits for the payer to hold the freed room elsewhere, settles | payer `overdrawn` | the payer's limit of §5.4 counts the unsettled payment |
-| Payer settles its own receipt first (large `kib`, no `spent`) to void the payments of that day | none on the payments; it takes 60 % of that pair-day's gas reward | counters independent (§6.2); the minted `kib` goes to the holder, within the limits |
+| Payer settles its own receipt first (large `kib`, no `spent`) to void the payments of that day | none on the payments; it takes 60 % of that pair-day's mint reward, not the payment reward (§6.6) | counters independent (§6.2); the minted `kib` goes to the holder, within the limits |
 | Downloader signs payments to many uploaders | each gives up to a tranche for nothing | `overdrawn`, for good (§6.4); fresh address costs a 10 % burn |
 | Uploader sends data failing verification | none: only verified blocks count in `kib` | downloader bans it after 2 bad blocks within 24 h (`Protocol.md` §12.3) |
 | Two keys of one person sign for each other | credits without upload | maturity, 10 GiB per pair and week, weekly limit (§6.3) |

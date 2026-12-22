@@ -1,6 +1,6 @@
 # Extension: room gateway (`gateway`)
 
-**Status:** draft 0.3 (2026-12-15: `since` as room.md's, clocks, §2, §3.1; 2026-12-04: `GwHold.admit`, §3.1; 0.2 of 2026-11-26, from proposal 0.2 of 2026-11-20). Implemented (packmule). Optional in wire version 1.
+**Status:** draft 0.3 (2026-12-22: delegations held per gateway, §3.1; 2026-12-15: `since` as room.md's, clocks, §2, §3.1; 2026-12-04: `GwHold.admit`, §3.1; 0.2 of 2026-11-26, from proposal 0.2 of 2026-11-20). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`room.md`](room.md) §2, §2.4, §4.1, §4.2, §4.5; [`Protocol.md`](../Protocol.md) §2, §5.1. § = this document unless a document is named.
 **Capability:** bit 22, `GATEWAY`. Message types 64 `GwRequest`, 65 `GwEvent` (first two-byte tags). Fields in `RoomItem`, `Presence`, `RoomJoin`, `RoomState`.
 **Test vectors:** [`tests/vectors-v1.md`](../tests/vectors-v1.md), *Room gateway*.
@@ -174,8 +174,9 @@ no admits yet: phone passes the member's admit in `GwHold.admit`, checked as a r
 §2); an `admit` whose body is no `Admit` of `delegation.member` = `MALFORMED`. Without it, and
 without room info held, gateway checks bans only and leaves the rest to its neighbours. A node
 holds the delegation of latest `issued` per member key (tie → lower canonical `GwDelegation`
-bytes), capped at 1,024 *(initial)* held delegations per room (evicting expired then
-oldest-`issued`, matching `Admit` cap): phone moving to another gateway voids the old one by
+bytes), capped at 1,024 *(initial)* held delegations per room and 64 *(initial)* of them per
+`gateway` key (evicting expired ones first, then those of members without a held presence, then
+oldest-`issued`; over the cap of one gateway: among its own): phone moving to another gateway voids the old one by
 renewing at the new one (a superseded delegation is dropped without fault, and a direct
 member-signed `Presence` with higher `issued` supersedes an older delegated presence). A ban of
 the member ends every delegation of it. Phone renews at every connect.
