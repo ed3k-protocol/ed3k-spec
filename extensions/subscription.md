@@ -525,7 +525,7 @@ message KeyAnswer {           // type 41
   SignedOffer offer = 3;      // if asked, or if its `issued` is above `offer_issued`
   KeyRefusal  refusal = 4;
   repeated EpochKey    tips = 5;    // tips of earlier seasons (§4.2), oldest first; at most 256
-  repeated SignedChain chains = 6;  // the season of `key`, of `released` and of each tip, and the tipless ones before them (§6.2)
+  repeated SignedChain chains = 6;  // the season of `key`, of `released` and of each tip, the tipless ones before them, and those up to the offer's (§6.2)
   SignedPass  pass = 7;       // to a request without `pass`: my own pass, when I hold a key of the scope
   PassProof   pass_proof = 8; // §5.2; with `pass`
   bytes       private_proof = 9;  // 16 B; to a valid `private_proof` only (below)

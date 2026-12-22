@@ -1986,7 +1986,7 @@ Signed       = 0a2708d0f5b6d6067a1f0a0d6a736f6e7270632f6574684031100118d00f20082
 
 ```
 signed       = "ed3k v1 svc account" ‖ provider node ID ‖ consumer node ID ‖ 00005103      (55 bytes)
-account_sig  = Signature{alg 1}, sig = 983c7fa4f75808e6ec2ec85186db71bd9dcc00741d199cebce7f61b4b294c001
+account_sigs = Signature{alg 1}, sig = 983c7fa4f75808e6ec2ec85186db71bd9dcc00741d199cebce7f61b4b294c001
                290e524cdd254f5ef742a2d873f7c9f52080842889be0b0562cea4d33e595004
 ```
 

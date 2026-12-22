@@ -1,6 +1,6 @@
 # Extension: routed services (`service`)
 
-**Status:** draft 0.6 (2026-12-22: `account_sig` is a `Signature`, §4.4, not compatible with 0.5; unpaid bodies, limit over all targets, missing `source`, §5.1; 2026-12-06). Implemented (packmule). Optional in wire version 1.
+**Status:** draft 0.6 (2026-12-22: `account_sigs` is a list of `Signature`, §4.4, not compatible with 0.5; unpaid bodies, limit over all targets, missing `source`, §5.1; 2026-12-06). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §4.1, §5.1, §5.2, §10.1, §10.3, §10.7, §11, §13.1, §13.2; [`credit.md`](credit.md) §3.1, §3.2, §4.1, §5.1, §5.2. § = this document unless a document is named.
 **Uses:** [`proxy.md`](proxy.md) §9 (record rules), [`gateway.md`](gateway.md) §1.1 (puzzle), [`subscription.md`](subscription.md) §3, §9 (sale URL, voucher), [`hops.md`](hops.md) §3, §4.3, [`friend.md`](friend.md), [`ip-diversity.md`](ip-diversity.md) §1, §2.4, §2.5.
 **Capability:** bit 24, `SERVICE`. Message types 68 `SvcRequest`, 69 `SvcEvent` (two-byte tags). Record kind 18 `SVC`; one field each in `Record`, `Store`, `KadAnswer`; `ed3k:svc` links.
@@ -130,7 +130,7 @@ message SvcOpen {
   uint32 pay = 5;             // 0 free, 1 CREDIT (§4.3), 2 BALANCE (§4.4); one the ad offers
   bytes  puzzle = 6;          // epoch(4) ‖ nonce(8), big-endian; free use when asked (§4.5)
   bytes  account = 7;         // pay = BALANCE: 32 B balance key (§4.4)
-  Signature account_sig = 8;  // by `account` (§4.4)
+  repeated Signature account_sigs = 8;  // by `account` (§4.4)
   bytes  voucher = 9;         // 16 B, a voucher to add to the balance (§4.4); empty = none
 }
 
@@ -331,10 +331,12 @@ offer's `price` in [`subscription.md`](subscription.md) §3.
   sale page ties to no node ID, address or Kad activity, and a hiding consumer keeps its balance
   when its anonymous key changes. One balance per provider, for one `svc` or all of the
   provider's (`offer` says).
-- **Proof:** `SvcOpen.account` + `account_sig` (`Signature`, [`Protocol.md`](../Protocol.md) §10.7) over
+- **Proof:** `SvcOpen.account` + `account_sigs` (`Signature`, each) over
   `"ed3k v1 svc account" ‖ provider node ID(16) ‖ consumer node ID(16) ‖ day(4)`; consumer node ID =
   the connection's, day = Unix time / 86,400 by the consumer's clock (its reading, [`hops.md`](hops.md) §1 **Clock**, under an anonymous key), provider accepts today ±1.
-  So a signature seen elsewhere spends nothing.
+  So a signature seen elsewhere spends nothing. List rules of [`Protocol.md`](../Protocol.md) §10.7: one per `alg`, none with
+  `alg` 0, Ed25519 required, every algorithm the provider knows MUST verify (all over the same day), unknown ones ignored;
+  all together ≤ 1 KiB *(initial)*. Else `DENIED`.
 - **Buying:** client opens `<pay_url>?svc=<svc>&acct=<balance key, base32>` (`&` instead of `?` if
   `pay_url` has a query; base32 as [`Protocol.md`](../Protocol.md) §13.2) in the browser. Page
   and money handling: up to the provider. Units show as `SvcState.balance` at the next

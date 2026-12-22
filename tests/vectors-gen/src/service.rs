@@ -84,7 +84,7 @@ Signed       = {}
 
 ```
 signed       = \"ed3k v1 svc account\" ‖ provider node ID ‖ consumer node ID ‖ {}      ({} bytes)
-account_sig  = Signature{{alg 1}}, sig = {}
+account_sigs = Signature{{alg 1}}, sig = {}
 ```
 
 **Free-use puzzle** (§4.5), at {} bits:

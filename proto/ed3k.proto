@@ -1670,7 +1670,7 @@ message SvcOpen {
   uint32    pay = 5;          // 0 free, 1 CREDIT, 2 BALANCE   service.md §4
   bytes     puzzle = 6;       // epoch(4) ‖ nonce(8), big-endian   service.md §4.5
   bytes     account = 7;      // pay = BALANCE: 32 B balance key   service.md §4.4
-  Signature account_sig = 8;  // by `account` over "ed3k v1 svc account" ‖ provider node ID ‖ consumer node ID ‖ day(4)
+  repeated Signature account_sigs = 8;  // ≤ 1 KiB together; by `account` over "ed3k v1 svc account" ‖ provider node ID ‖ consumer node ID ‖ day(4)
   bytes     voucher = 9;      // 16 B voucher to add to the balance; empty = none
 }
 
