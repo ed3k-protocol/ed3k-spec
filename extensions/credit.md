@@ -1038,7 +1038,9 @@ contract (§7.1) it can start with the whole state of the one before.
 - Constructor argument `imports`: hash of the first import batch; 0 = starts empty. Fixes the content of all: each batch names
   the hash of the next, `keccak256(calldata without selector)`. Operators cannot add or change anything after deployment.
 - `importState(next, accounts, counted, stakes, claims)`: sent by anyone, in order, each once. Until the last (`next` = 0)
-  everything that touches an account reverts `NotReady`, `claimStake` too.
+  everything that touches an account reverts `NotReady`, `claimStake` too. Exception: `revokeLicense` and `clearRevoke` (§6.8) don't
+  revert, but the account's batch overwrites them. Operators SHOULD NOT vote either between the snapshot and the last batch; one that
+  happened, on the old ledger too, is voted again after it.
 - Taken over: each account word by word (§6.1: balance, age, decay, grace, `overdrawn`, license, day of the last burn), issuers counted,
   ED3K balances, open burns with id and `readyAt`. Operator values are arguments or voted again; bootstrap ends when it would have.
 - **Not taken over**: receipts not settled, holds, day and week counters (§6.3), allowances, nonces. License signatures
