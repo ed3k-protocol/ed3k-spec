@@ -1,6 +1,6 @@
 # Extension: anonymous paths (`hops`)
 
-**Status:** draft 0.3 (2026-12-22: last hop checks for `MALFORMED` first, §4.1; unknown first frame closes path, §2.4; 2026-12-15: clock of the anonymous key, §1; 2026-12-10: 1,024 B chained wide-block authenticated cells replacing stream XOR + `k_ctrl`, §2.3–§2.4; 0.2 2026-12-09: 0-hop holds per virtual path, §2.6; `symmetric` leaves as middle hops, §2.5; friends as entry hops, §2.1; own traffic hidden from hop answers, §5; 2026-11-09: leaves as hops, §2.5; path built in one message, §2.2; deniable 0 hops, §2.6; 0.1 2026-10-12). Optional in wire version 1. **The key agreement and ciphers of §2.3 and §3.2 need review by professionals before anyone relies on them.**
+**Status:** draft 0.3 (2026-12-23: shared files MAY fall back to node key long after hiding went off, §1; 2026-12-22: last hop checks for `MALFORMED` first, §4.1; unknown first frame closes path, §2.4; 2026-12-15: clock of the anonymous key, §1; 2026-12-10: 1,024 B chained wide-block authenticated cells replacing stream XOR + `k_ctrl`, §2.3–§2.4; 0.2 2026-12-09: 0-hop holds per virtual path, §2.6; `symmetric` leaves as middle hops, §2.5; friends as entry hops, §2.1; own traffic hidden from hop answers, §5; 2026-11-09: leaves as hops, §2.5; path built in one message, §2.2; deniable 0 hops, §2.6; 0.1 2026-10-12). Optional in wire version 1. **The key agreement and ciphers of §2.3 and §3.2 need review by professionals before anyone relies on them.**
 **Extends:** [`Protocol.md`](../Protocol.md) §2, §5.1, §9.4, §9.5, §10.1, §10.3 and §10.7. § = this document unless a document is named.
 **Capability:** bit 14, `ANON`; bit 15, `HOP`. Message types 26, 27, 29 to 34 and 39 (28 unused). Record kinds 11 and 12. One field in `Record`, one in `Store`, one in `KadRequest`, one in `Relay`, four in `KadAnswer`.
 **Required of every `ROUTER`:** storing and returning the record kinds `ANON` and `GATE`, and accepting `signer` in a `Store` (§4). The rest is optional.
@@ -101,9 +101,14 @@ first hop (§6). A client turns `HOP` on by default while hiding is on and the n
   through a proxy the user named for the anonymous key alone, never directly
   ([`http-source.md`](http-source.md) §3.2).
 - Hiding off (no path): nothing under anonymous key is served or asked for; nothing falls back to
-  node key.
+  node key, except shared files as **Fallback** says.
 - A client MUST show its user which files are shared under which key, and MUST ask before moving
-  a file from one to the other.
+  a file from one to the other, except as **Fallback** says.
+- **Fallback.** A client MAY move complete shared files to node key once the user has had hiding
+  off for a long time: at least 14 days *(initial)* plus a random 0 to 7 days per file, so that
+  files don't change keys together. Time counts from switching off, hiding on again resets it; a
+  path that fails is not hiding off. User MUST be able to turn it off. Never moved so:
+  unfinished downloads, files of a set under anonymous key, rooms, channels.
 
 **How many hops.** User setting per direction: off, or 0 to 3. Off = ed3k as is, under node key.
 0 = no hop, but under anonymous key, node being its own last hop and gate (§2.6).
