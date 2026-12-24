@@ -299,6 +299,8 @@ message Presence {
   *(initial)* keys, earliest `expires` forgotten first.
 - Held presences = node's list of members in room. ≤ 4,096 *(initial)* per room, oldest
   dropped beyond.
+- Presence past its `expires` leaves the list, as if `left`; app is told. After a sleep, node MAY
+  wait one renewal before telling it.
 - Presence of a banned key, and in a closed or `moderated` room of a non-admitted key, is
   dropped, not passed on. So a moderated room lists only those who may post.
 - `gen` is 0 outside a closed room. Node ignores it there: room info that turned room
