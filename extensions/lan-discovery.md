@@ -134,6 +134,7 @@ A node that only shares never needs to ask; downloading nodes find it.
   while the **node-ID row** of §4.6 still applies.
 - A LAN peer waits in the upload queue like any downloader. A node MAY serve LAN peers outside
   its upload limit and slot count, since that data does not use the user's line; local policy.
+- Uploads between LAN peers earn no credits ([`credit.md`](credit.md) §4.1).
 - A bad file from a LAN peer is handled as from any source (§12.3).
 
 ---

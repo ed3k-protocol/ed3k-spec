@@ -1,6 +1,6 @@
 # Extension: credits (`credit`)
 
-**Status:** draft 0.3 (2026-11-29; 2026-12-01: settle waits, §6.2; 2026-12-15: anonymous credit key's clock, §9.1). Implemented in part (packmule: all but `buyGasFor`, §6.9, and the license badge, §6.8). Optional in wire version 1. **Ledger contract ([`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol)) compiles with solc 0.8.37 and passes unit, fuzz and invariant tests ([`tests/contracts`](../tests/contracts/README.md), 2026-10-18). Stake token of §6.7 ([`contracts/StakeToken.sol`](../contracts/StakeToken.sol)) and the ledger's burn pass their own unit, fuzz and invariant tests (2026-10-27). Neither audited; numbers not simulated against an attack model; chain of the public network deployed (§7.1). Licenses, conversion cap and gas grant (§6.6–§6.8) in the contract, unit- and fuzz-tested (`tests/contracts/test/License.t.sol`, 2026-11-29).**
+**Status:** draft 0.3 (2026-11-29; 2026-12-01: settle waits, §6.2; 2026-12-15: anonymous credit key's clock, §9.1; 2026-12-25: none in the local network, §4.1). Implemented in part (packmule: all but `buyGasFor`, §6.9, and the license badge, §6.8). Optional in wire version 1. **Ledger contract ([`contracts/CreditLedger.sol`](../contracts/CreditLedger.sol)) compiles with solc 0.8.37 and passes unit, fuzz and invariant tests ([`tests/contracts`](../tests/contracts/README.md), 2026-10-18). Stake token of §6.7 ([`contracts/StakeToken.sol`](../contracts/StakeToken.sol)) and the ledger's burn pass their own unit, fuzz and invariant tests (2026-10-27). Neither audited; numbers not simulated against an attack model; chain of the public network deployed (§7.1). Licenses, conversion cap and gas grant (§6.6–§6.8) in the contract, unit- and fuzz-tested (`tests/contracts/test/License.t.sol`, 2026-11-29).**
 **Extends:** [`Protocol.md`](../Protocol.md) §2, §5.1, §12.1 and §12.5. § = this document unless a document is named.
 **Capability:** bit 16, `CREDIT`. Message types 35 to 37. One field in `FileRequest`, one in `FileStatus`.
 **Needs:** JSON-RPC access to a credit-ledger node (§7). The ledger is its own chain, outside ed3k.
@@ -225,6 +225,12 @@ message CreditOffer {
 - Downloader sends `credit` only to a peer with `CREDIT`, only if willing to sign receipts; `payer` alone (no bid)
   says so. If sending `credit`, the stream's first `FileRequest` goes after reading the peer's
   `Hello`; peer answers nothing before that anyway (`Protocol.md` §5.5).
+- **No credits in the local network:** such data doesn't use the uploader's line. Peer is local if
+  its address on the connection is private (`Protocol.md` §8.2 (8)), or IPv6 in the /64 of an own
+  address. Downloader MUST NOT send `credit` to it or sign for its data; uploader answers none,
+  drops its receipts, and never counts bytes sent to it as delivered (§4.2). A `proxy` stream
+  still carries `credit` and is paid by `spent`, `kib` never grows by it, no late receipt
+  ([`proxy.md`](proxy.md) §6.2). Not in a named network (`Protocol.md` §4.3), nor over a path (no address).
 - Uploader answers with `credit` only if the `FileRequest` carried one. `payee` alone, no
   `floor` = I take receipts, sell no priority.
 - Uploader with a `floor` sends `challenge` with `payee`: random at queue-entry creation, same on
