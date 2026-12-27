@@ -51,7 +51,8 @@ Client tries in order, stops when its lookups work:
    age (§2 of this document), so it lasts as long as the release.
    Its nodes count as nodes of sources 1 to 5 below: a fetch follows only if the routing table
    still holds < 10 contacts at the next check.
-6. **Fetched node lists** (§2 to §4 of this document).
+6. **Fetched node lists** (§2 to §4 of this document), e.g. the public one of §3.1 of this
+   document.
 
 Client auto-fetches node lists only when its routing table holds < 10 *(initial)* verified `ROUTER`
 contacts after trying sources 1 to 5, at most once per 6 h *(initial)*. Judged once every candidate of those
@@ -168,6 +169,25 @@ of a node that ran, makes the shipped list of a release (source 5 of §1 above):
 A router (Protocol.md §9.2) writing such a file from its live table lists itself first, at the
 public endpoint of each family it is open in; a seed node's file thus names that seed.
 
+### 3.1 A public source
+
+One source for the public network is running, by the eMuleQt project; any client MAY ship or add it:
+
+```
+URL   https://emule-qt.org/pub/nodes.ed3knod
+key   davfofchnzlgiiosx4wofu7zdxhaquqqzmwrk5g6v3tz4bgrnn2a
+link  ed3k:nodes?url=https%3A%2F%2Femule-qt.org%2Fpub%2Fnodes.ed3knod&key=davfofchnzlgiiosx4wofu7zdxhaquqqzmwrk5g6v3tz4bgrnn2a
+```
+
+- One way in among those of §1 of this document, required by none. It counts as one source: a
+  client SHOULD still ship others, by other people (above).
+- *(Informative:)* the project's update manifest,
+  `https://emule-qt.org/pub/emuleqt-version.json`, names the same list in its JSON object
+  `ed3kNodes`: `link` (as above), `url`, `key`, `created` (ISO 8601), `nodes4` and `nodes6` (number
+  of nodes), `sha256` and `size` of the file. A client reading it learns of a moved list or a new
+  key without a release. But list and manifest come from one host: a key taken from the manifest
+  adds nothing to HTTPS, one shipped with the client does.
+
 ---
 
 ## 4. Using a list
@@ -278,7 +298,8 @@ uses a list received by hand, or a proxy.
 
 ## 8. Open points
 
-- Who runs the sources, and how a client decides which signers it ships. Until then the
+- Who runs further sources, and how a client decides which signers it ships. One is running (§3.1
+  of this document), too few for the two per first contact of §3. Until there are more, the
   shipped list (source 5 of §1 above) and eD2K peers (source 4 of §1 above) carry the first contact.
 - A second transport binding ([`docs/transport-bindings.md`](../docs/transport-bindings.md))
   needs a way to say which binding a listed node speaks. `NodeList` has no field yet;
