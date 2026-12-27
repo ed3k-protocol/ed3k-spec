@@ -1213,6 +1213,10 @@ earlier exchange left open.
   than waiting 60 min. If that second test also has `ok = true` and gets no `PROBE` (with no
   unasked connections since the first), it is no longer `open`; it then classifies itself from
   address reports and takes relays (§9.4).
+- A node not `open` whose test had `ok = true` and got no `PROBE` asks again at once, of a peer in
+  another site (one lost datagram is no verdict); after the second such miss in a row (also the one
+  that ended `open`) after 5 min *(initial)*; from the third on every 60 min. A `PROBE` or an
+  address change restarts the count.
 - An `open` node MAY skip a due test while holding unasked-connection evidence < 60 min
   *(initial)* old. A test after an address change is never skipped.
 
@@ -3402,7 +3406,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Unasked connections that show `open`: number, from hosts not sent to for, within | 2 from different sites, 60 min, 60 min |
 | Reach tests whose `PROBE`s show `open`: number, within | 2 asked of different sites, 60 min |
 | Reach tests: per asker address at A, per target address at B, per forwarder A at B, further probers A tries; A's wait for each B, asker's wait for A; `PROBE` awaited after answer, without answer | 1 per minute, 2 per minute, 4 per minute, 2; 3 s, 10 s; 5 s, 10 s |
-| Reach test: repeated every, retry after test without prober; second test after first miss while `open`; due test MAY be skipped on evidence from unasked connections less old than | 60 min, 30 s doubling up to 60 min; 5 min; 60 min |
+| Reach test: repeated every, retry after test without prober; second test after first miss while `open`, third after second miss in a row while not `open`; due test MAY be skipped on evidence from unasked connections less old than | 60 min, 30 s doubling up to 60 min; 5 min, 5 min; 60 min |
 | Reach test: tests without `PROBE` before `open` is dropped | 2 |
 | Relays per node that is not open in family, min | 2 |
 | Reservations router holds, min / recommended | 1 / 8 |
