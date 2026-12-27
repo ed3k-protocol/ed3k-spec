@@ -1206,8 +1206,9 @@ earlier exchange left open.
 
 - `ReachTest` every 60 min *(initial)* per family, and at once on local address or observed
   endpoint change; asked of peers in different sites in turn, so no single peer decides.
-- No prober asked (`ok` not set, or no answer): retry with another peer after 30 s *(initial)*,
-  doubling up to 60 min *(initial)*.
+- No prober asked (`ok` not set, or no answer): retry with another peer after 30 s *(initial)*
+  while a router askable as A (§9.3 step 1) is left that was not tried within 60 min *(initial)*;
+  none left: doubling up to 60 min *(initial)*. A new such router ends a longer wait.
 - An `open` node whose test had a prober asked (`ok = true`) and got no `PROBE` (and no unasked
   connection since) asks the second test after 5 min *(initial)* of a peer in another site, rather
   than waiting 60 min. If that second test also has `ok = true` and gets no `PROBE` (with no
@@ -1233,8 +1234,9 @@ message ReachTest {
 
 1. Asker sends `ReachTest{nonce}` to peer A on a connection the asker opened in the tested family.
    `nonce`: random, asker-chosen, to recognise the `PROBE`. Asker SHOULD NOT dial a routing-table
-   contact to ask it as A (its NAT may already map that host). A node starting as `unknown` SHOULD
-   run its initial `ReachTest`s before taking relays (§9.4) or running broad lookups in that family,
+   contact to ask it as A (its NAT may already map that host), unless no other untried router is
+   left and it sent to that host within 60 min anyway (as B it proves nothing, step 5).
+   A node starting as `unknown` SHOULD run its initial `ReachTest`s before taking relays (§9.4) or running broad lookups in that family,
    so it does not pre-contact routers that A could pick as B. A connection the asker already opened
    MAY serve as A, also to a table contact; step 5 judges the `PROBE`'s source host.
 2. A picks a `ROUTER` contact B of its routing table in that family, not the asker; forwards to B
@@ -3406,7 +3408,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Unasked connections that show `open`: number, from hosts not sent to for, within | 2 from different sites, 60 min, 60 min |
 | Reach tests whose `PROBE`s show `open`: number, within | 2 asked of different sites, 60 min |
 | Reach tests: per asker address at A, per target address at B, per forwarder A at B, further probers A tries; A's wait for each B, asker's wait for A; `PROBE` awaited after answer, without answer | 1 per minute, 2 per minute, 4 per minute, 2; 3 s, 10 s; 5 s, 10 s |
-| Reach test: repeated every, retry after test without prober; second test after first miss while `open`, third after second miss in a row while not `open`; due test MAY be skipped on evidence from unasked connections less old than | 60 min, 30 s doubling up to 60 min; 5 min, 5 min; 60 min |
+| Reach test: repeated every, retry after test without prober; second test after first miss while `open`, third after second miss in a row while not `open`; due test MAY be skipped on evidence from unasked connections less old than | 60 min, 30 s (no router left that was not tried within 60 min: doubling up to 60 min); 5 min, 5 min; 60 min |
 | Reach test: tests without `PROBE` before `open` is dropped | 2 |
 | Relays per node that is not open in family, min | 2 |
 | Reservations router holds, min / recommended | 1 / 8 |
