@@ -1365,7 +1365,7 @@ KeyAnswer   = { refusal = KEY_NO_PASS, pass, pass_proof, private_proof }
 
 ## Rooms (room.md §1.2, §2, §3 and §4)
 
-The room has the sample key as its room key, the `id` `sid1` and the sample secret. The
+The room has the sample key as its room key, the `id` `sid1` and `0x02 ‖ sample secret` as its secret. The
 joiner is the node of the second key, `017da93e9fc9e3079a462d8b461dfc9b`; the peer is the node of the sample key,
 `cf617f4479e97358c9d31741900a90ae`. The joiner's member key is the second key as well, so its member ID is its node ID.
 room.md §1.1 forbids a node key as a member key; the reuse is for the vectors only. The sample
@@ -1375,11 +1375,11 @@ time lies in hour 497736 (`0000000000079848`) and minute 29864160.
 
 ```
 room (public) = H("ed3k v1 room", key ‖ "sid1")[0..16) = f31316d1f93aad31317a8a3ac9631937
-k             = H("ed3k v1 room private", secret ‖ key ‖ "sid1") = 440df090be41e4f7d7ce61dac6d037317b7c7cfa861f60e9b266c9f24a2de3c6
-room          = H("ed3k v1 room private name", k)[0..16) = d867a3bb17dd844da2d0a0a09594560f
-target        = H("ed3k v1 room private target", k ‖ 0000000000079848)[0..16) = f64d6f59d4c068b5a598d0b8a5f419c4
-next hour     = H("ed3k v1 room private target", k ‖ 0000000000079849)[0..16) = 62a3b6a4c073ab2916811c35fcdc823e
-k_data        = H("ed3k v1 room private data", k) = d591cc5d4c0ac7b0f5d28d2272a50a218b640531f75c3bd201d3942f3c768e19
+k             = H("ed3k v1 room private 2", secret ‖ key ‖ "sid1") = 0043d38022b041510516f58a3e4977fbffb006b2cf2e376279e4d3dca997576f
+room          = H("ed3k v1 room private name", k)[0..16) = 2af1f4c03ec1cda924240543a7fcbfc0
+target        = H("ed3k v1 room private target", k ‖ 0000000000079848)[0..16) = 1df82aaee4b35ef85336b4cbade8b07e
+next hour     = H("ed3k v1 room private target", k ‖ 0000000000079849)[0..16) = 61fba048b185a16597ffa43b6135753a
+k_data        = H("ed3k v1 room private data 2", secret ‖ key ‖ "sid1") = 8c72ca7f89fea5b8d3516ee992d116fd946cb821628d0c6afa6b6794e09d8a63
 ```
 
 `room` of the private room is the one every item of the private and the closed room is signed
@@ -1388,18 +1388,18 @@ under below.
 **Secret proofs** (room.md §4.1). The joiner's node ID comes first:
 
 ```
-RoomJoin.proof  = H("ed3k v1 room join",   k ‖ joiner ‖ peer)[0..16) = eb8739ecaf97a3fd76bb45338a7006d9
-RoomState.proof = H("ed3k v1 room answer", k ‖ joiner ‖ peer)[0..16) = 695cd277ce63d75d74a67f8ca54f5d2d
+RoomJoin.proof  = H("ed3k v1 room join",   k ‖ joiner ‖ peer)[0..16) = 1c233d5879d45544f5e444d4421338a8
+RoomState.proof = H("ed3k v1 room answer", k ‖ joiner ‖ peer)[0..16) = 5fc44d4422afd5b45792e8f4be99fd48
 ```
 
 **Member proof** (room.md §4.2), sent by the joiner:
 
 ```
 signed      = "ed3k v1 room proof" ‖ room ‖ joiner ‖ peer ‖ 0000000001c7b0e0      (74 bytes)
-signature   = cf8a50f90dcc21af08f96d9a3ea7ae7ff628f05d7fbe85e7ba4c167160967146
-              98be25ee36c6c13b31b48ebb7590011d833a6fb3552ba16eaf92810a66db6b0f
-RoomProof   = 08e0e19e0e124408011240cf8a50f90dcc21af08f96d9a3ea7ae7ff628f05d7fbe85e7ba4c16716096714698be25ee36
-              c6c13b31b48ebb7590011d833a6fb3552ba16eaf92810a66db6b0f
+signature   = 987f0d9768efb08f45fd23d2685f845f3207af6a056a03a53eac1b1cbcadac59
+              3a7665d92d1b8f7f0f20849ba5b31c7965667bda3c11f03de4162548c3112204
+RoomProof   = 08e0e19e0e124408011240987f0d9768efb08f45fd23d2685f845f3207af6a056a03a53eac1b1cbcadac593a7665d92d
+              1b8f7f0f20849ba5b31c7965667bda3c11f03de4162548c3112204
               (75 bytes)
 ```
 
@@ -1409,14 +1409,14 @@ second key converted (Protocol.md §6.4):
 
 ```
 g           = 6b6a69686f6e6d6c63626160676665647b7a79787f7e7d7c7372717077767574
-key_id      = H("ed3k v1 room key id", k ‖ g)[0..16) = ffed21bf5081085b4774ad9db873d492
-k_post      = H("ed3k v1 room generation", k ‖ g) = cfa0e7848bd39539f75281840668b6aa7210cbacd62eeeb2859e5993b321084d
+key_id      = H("ed3k v1 room key id", k ‖ g)[0..16) = 78f42a93abb95c9ab43d1a380eb38b18
+k_post      = H("ed3k v1 room generation", k ‖ g) = 41941e8304975b2259953e57f28823f725dce8309b1568a283a6d55a1017db1b
 x member    = 25c704c594b88afc00a76b69d1ed2b984d7e22550f3ed0802d04fbcd07d38d47
 X25519      = X25519(x, x member) = a7d9a07bbadd1d7eca0e1b1bb7fb003f80ad4195bca2af0cad2eb93898538d36
 kw          = H("ed3k v1 room wrap", X25519 ‖ e ‖ member key ‖ 0000000000000001) = c46a57f293af1a975d7512c82498ebbeaf00cbc3b1d80e1dfec512e140c047c8
 wrap        = ChaCha20-Poly1305(kw, 000000000000000000000000, g) = 4a87ae909a215c5dbac2cc5d1b145f3e8005ed4f72c7dff8da82167f8a660350147896e5d08b03eaa8289c0729a90ae4
 KeyDrop     = { gen = 1, key_id, issued = time, e, wraps = member ID ‖ wrap }
-            = 08011210ffed21bf5081085b4774ad9db873d4921880e9b5d60622208520f0098930a754748b7ddcb43ef75a0dbf3a0d
+            = 0801121078f42a93abb95c9ab43d1a380eb38b181880e9b5d60622208520f0098930a754748b7ddcb43ef75a0dbf3a0d
               26381af4eba4a98eaa9b4e6a2a40017da93e9fc9e3079a462d8b461dfc9b4a87ae909a215c5dbac2cc5d1b145f3e8005
               ed4f72c7dff8da82167f8a660350147896e5d08b03eaa8289c0729a90ae4
               (126 bytes)
@@ -1428,45 +1428,45 @@ A member signs the item with its member key:
 
 ```
 RoomText    = 0a0a68656c6c6f20726f6f6d
-k_msg       = 42076c84406764ef476b03839252e923ea3ec960b2a1af4366f281609f748404      closed room, from k_post
-sealed      = 000102030405060708090a0b3ef2173add53aeccd87821fb      closed room, under k_msg
-k_msg       = f9d979aeb3640e7da2090ff8276355d751e09a862acf82c8510506ac02bbabbf      private room, from k_data
-sealed      = 000102030405060708090a0b8f888df9af3f121d8bc1626d      private room, under k_msg
+k_msg       = c9791e6d4617c422c15277766288eae3a53ce8c9d36636497e87e4541a12df6a      closed room, from k_post
+sealed      = 000102030405060708090a0bd38cae209731ce20d26088a1      closed room, under k_msg
+k_msg       = 6c90bc26e677b90699adf878384f39969b113ba790c61bbf42fbff0fb1275134      private room, from k_data
+sealed      = 000102030405060708090a0b0cc4e4de4bbcabfef1cf5be7      private room, under k_msg
 RoomPost    = { sent = time, sealed, gen = 1, key_id }
-            = 0880e9b5d6061a18000102030405060708090a0b3ef2173add53aeccd87821fb20012a10ffed21bf5081085b4774ad9d
-              b873d492
+            = 0880e9b5d6061a18000102030405060708090a0bd38cae209731ce20d26088a120012a1078f42a93abb95c9ab43d1a38
+              0eb38b18
 RoomBody    = { post } = 54 bytes
 signed      = "ed3k v1 room item" ‖ room ‖ RoomBody      (87 bytes)
-signature   = 50bbf69b9d112a4dcc7deba993b52832088f580f853c06a40c18b5471781b409
-              25541bf3053a77bc9e2af021946bb4a0649878da566f57ae703636066db4ec01
-RoomItem    = 0a362a340880e9b5d6061a18000102030405060708090a0b3ef2173add53aeccd87821fb20012a10ffed21bf5081085b
-              4774ad9db873d49212203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c1a4408011240
-              50bbf69b9d112a4dcc7deba993b52832088f580f853c06a40c18b5471781b40925541bf3053a77bc9e2af021946bb4a0
-              649878da566f57ae703636066db4ec01
+signature   = ebbed4fcef217bfed8a3fabbb099fb354386492379c88fbe78b83b504dbbabe7
+              1ad1d45b87c39d1c4f661806899b1de7eb12875b08ff6f064b070c0eef262307
+RoomItem    = 0a362a340880e9b5d6061a18000102030405060708090a0bd38cae209731ce20d26088a120012a1078f42a93abb95c9a
+              b43d1a380eb38b1812203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c1a4408011240
+              ebbed4fcef217bfed8a3fabbb099fb354386492379c88fbe78b83b504dbbabe71ad1d45b87c39d1c4f661806899b1de7
+              eb12875b08ff6f064b070c0eef262307
               (160 bytes)
-post id     = H("ed3k v1 room post", room ‖ member key ‖ RoomBody)[0..16) = 6dbd95626cac38667bc6939e4983d691
+post id     = H("ed3k v1 room post", room ‖ member key ‖ RoomBody)[0..16) = 2bd4de5ee8fbd3b07f07c990dfaec558
 ```
 
 **A private chat invite** (room.md §2.7), in the public room above, to the second key as member key; the
 author's member key is the sample key (for the vectors only: it's the room key too). `(x, e)` as above:
 
 ```
-RoomInvite  = { key = sample key, id = "sid1", secret = sample secret }
-            = 0a20d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a1204736964311a20373635343332
-              31303f3e3d3c3b3a393827262524232221202f2e2d2c2b2a2928
-              (74 bytes)
+RoomInvite  = { key = sample key, id = "sid1", secret = 02 ‖ sample secret }
+            = 0a20d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a1204736964311a21023736353433
+              3231303f3e3d3c3b3a393827262524232221202f2e2d2c2b2a2928
+              (75 bytes)
 kw          = H("ed3k v1 room invite", X25519 ‖ e ‖ member key ‖ author key ‖ room (public)) = e26547ff71df09a1121de6628cf1d0b86d7b599719dd5ee0b085b2ace17852c5
-invite      = 8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6afa884ed94d7afdad7b46199761818953
-              d5bd233b6ef19ac480fb07699fc62c3c29134219a32f3762dbd110c0e69eb35253e06a19de360cb06c128ab8a485c9c3
-              3ba5a1ffcb783f4d194ebeb10a4b889172dffb5c3728c8b6e3f3524ac18937d1742232b8b90d007b59f9ed33132878d0
+invite      = 8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6afa894ed94d7afdad7b46199761818953
+              d5bd233b6ef19ac480fb07699fc62c3c29134219a32f3762dbd110c1d39fb05354e16918d1370fb16b1389b9bb84cac2
+              3ca4a2fec4793c4c1e4fbdb0224b889172dffb5c3728c8b6e3f3524ac18937d1742232b8b90d007b59f9ed33132878d0
               b8fefdce91949704b8df088b4d4382ca31b80a4a5c502e61cb9997d78e7aba6d71b916f93dfcb51872a22d672766c934
               17f65e19a3e34733744d5a716f5c5489a83b1d15fcaa9d0632d04457c92078795b74e1f5f87526a9bff7f3e5f57beed7
               16d36be7cb29f4075c7a02b6c33c6e807726ddef53dbf1a483449ee875226b77beeae2da94a7482cbe238f004a8b9dac
               a40e32c18dfb7b9eff2960e30664c42fb043c18e2ffcadee7b7b658ed6d395ac44f8a8f462f1dd03649f04b04b6d6fae
-              6501be101465f851b6c9e68d78afe24cc6d305dd692a03be11c241f57cf1596e8e230789bedfbe77e30646bb06f9a53d
+              6501be101465f851b6c9e68d78afe24cc6d305dd692a03be11c241f57cf1596e231ce7f51933c7c3a72c66bdb234bcd1
               (384 bytes)
 RoomText    = { text = "Private chat invitation", invite }      (412 bytes)
-            H("ed3k v1 room post", RoomText)[0..16) = 9b5add08d0fc61e8a22134a501fa6095      checksum only
+            H("ed3k v1 room post", RoomText)[0..16) = d96f1932f869f9246d9ad5863d7f2cb8      checksum only
 ```
 
 ## Names (name.md §2, §3.2 and §4.2)
@@ -1856,12 +1856,12 @@ day 20739, epoch 691.
 signed       = "ed3k v1 room delegation" ‖ room ‖ member key ‖ gateway key ‖ issued ‖ not_after      (119 bytes)
 issued       = 000000006acd7480
 not_after    = 000000006ad6af00      issued + 7 d
-signature    = 5df5830f7062ebe04f554b993d84421eeaaf24449ca7d69d7677ad96f38acf7e
-               58fb24935b8239064f00dda5d594a90af7bfdc61542489ab90687378df92c303
-GwDelegation = 0a10d867a3bb17dd844da2d0a0a09594560f12203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f1
+signature    = 9ef2e220e1f93334238961bb521c4372bf40c910c381af2e42b2b531ac938da5
+               a461dfa79d00a27132f802b858de4415ee79503f2178bf5494a8ef3ecfc55503
+GwDelegation = 0a102af1f4c03ec1cda924240543a7fcbfc012203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f1
                2af4660c1a20d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a2080e9b5d6062880deda
-               d6063244080112405df5830f7062ebe04f554b993d84421eeaaf24449ca7d69d7677ad96f38acf7e58fb24935b823906
-               4f00dda5d594a90af7bfdc61542489ab90687378df92c303
+               d6063244080112409ef2e220e1f93334238961bb521c4372bf40c910c381af2e42b2b531ac938da5a461dfa79d00a271
+               32f802b858de4415ee79503f2178bf5494a8ef3ecfc55503
                (168 bytes)
 ```
 
@@ -1872,15 +1872,15 @@ nick "phone", member = member key }`, signed by the gateway's key; `key` is the 
 RoomBody     = 22350880e9b5d6061084f0b5d6061a0570686f6e653a203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0
                cd55f12af4660c
 signed       = "ed3k v1 room item" ‖ room ‖ RoomBody      (88 bytes)
-signature    = b5063fe2133e5588717908df400d709973ce0827ed5dd66c9b4a614676a36a61
-               1f5c135d6b36748148e32a5c46081e1682dcb9acd6635fa45767ba77563e4e0d
+signature    = 2c04c27686692c2134793bc9dedf2396cddc2035c6400344ba75aec0c907fe22
+               0b9956d2b4c0ce014e74157473e13c5120f1d5922b9f6fe37848bba767f14e0b
 RoomItem     = 0a3722350880e9b5d6061084f0b5d6061a0570686f6e653a203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec496
                8cc0cd55f12af4660c12203d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c1a44080112
-               40b5063fe2133e5588717908df400d709973ce0827ed5dd66c9b4a614676a36a611f5c135d6b36748148e32a5c46081e
-               1682dcb9acd6635fa45767ba77563e4e0d22a8010a10d867a3bb17dd844da2d0a0a09594560f12203d4017c3e843895a
+               402c04c27686692c2134793bc9dedf2396cddc2035c6400344ba75aec0c907fe220b9956d2b4c0ce014e74157473e13c
+               5120f1d5922b9f6fe37848bba767f14e0b22a8010a102af1f4c03ec1cda924240543a7fcbfc012203d4017c3e843895a
                92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c1a20d75a980182b10ab7d54bfed3c964073a0ee172f3daa6
-               2325af021a68f707511a2080e9b5d6062880dedad6063244080112405df5830f7062ebe04f554b993d84421eeaaf2444
-               9ca7d69d7677ad96f38acf7e58fb24935b8239064f00dda5d594a90af7bfdc61542489ab90687378df92c303
+               2325af021a68f707511a2080e9b5d6062880dedad6063244080112409ef2e220e1f93334238961bb521c4372bf40c910
+               c381af2e42b2b531ac938da5a461dfa79d00a27132f802b858de4415ee79503f2178bf5494a8ef3ecfc55503
                (332 bytes)
 ```
 
@@ -1889,10 +1889,10 @@ peer of the second key (`017da93e9fc9e3079a462d8b461dfc9b`) on behalf of `member
 
 ```
 signed       = "ed3k v1 room delegated proof" ‖ room ‖ member key ‖ gateway node ID ‖ peer node ID ‖ 0000000001c7b0e0      (116 bytes)
-signature    = 6b991f2d7d440cfb59e9ae7b3cc805d992a39f1fa5bfa338e94a72d78abacbd7
-               ae5ba5861c616c5901f50a5809a4a5e26bfb2ac0010c8afe0540c2b3685e5e07
-RoomProof    = 08e0e19e0e1244080112406b991f2d7d440cfb59e9ae7b3cc805d992a39f1fa5bfa338e94a72d78abacbd7ae5ba5861c
-               616c5901f50a5809a4a5e26bfb2ac0010c8afe0540c2b3685e5e07
+signature    = c9602e252780d72fd5ded687303fed51cd7f56e6839c6397bc94413863d24d1c
+               afd9e9afc56d2192ad690dfdbdda5cf6710db1dfd8c257daa961e6dc0037c101
+RoomProof    = 08e0e19e0e124408011240c9602e252780d72fd5ded687303fed51cd7f56e6839c6397bc94413863d24d1cafd9e9afc5
+               6d2192ad690dfdbdda5cf6710db1dfd8c257daa961e6dc0037c101
                (75 bytes)
 ```
 

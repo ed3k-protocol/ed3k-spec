@@ -896,7 +896,7 @@ message RoomText {
 message RoomInvite {          // sealed in RoomText.invite                     room.md §2.7
   bytes key = 1;              // 32 B room key of the private room
   bytes id = 2;               // 1 to 16 B
-  bytes secret = 3;           // 32 B
+  bytes secret = 3;           // 33 B: 0x02 ‖ 32 random bytes                 room.md §1.2
 }
 message RoomMedia {           // room.md §2.6; checked when used, never as content
   bytes  root = 1;            // 32 B, root of the file as transferred (sealed in a room with a secret)

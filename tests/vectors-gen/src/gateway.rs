@@ -15,8 +15,8 @@ const GW_PUZZLE_NONCE: u64 = 6569; // lowest valid nonce, found with PUZZLE_SEAR
 
 pub fn run(pk1: &[u8], seed1: &[u8], pk2: &[u8], seed2: &[u8]) {
     let sign = |seed: &[u8], m: &[u8]| { let sk = SigningKey::from_bytes(seed.try_into().unwrap()); let s = sk.sign(m); sk.verifying_key().verify_strict(m, &s).unwrap(); s.to_bytes().to_vec() };
-    let secret: Vec<u8> = (0..32u8).map(|i| 0x37 ^ i).collect();
-    let k = h("ed3k v1 room private", &cat(&[&secret, pk1, b"sid1"]));
+    let secret: Vec<u8> = std::iter::once(2).chain((0..32u8).map(|i| 0x37 ^ i)).collect();
+    let k = h("ed3k v1 room private 2", &cat(&[&secret, pk1, b"sid1"]));
     let room = h("ed3k v1 room private name", &k)[..16].to_vec();
     let gw_id = h("ed3k v1 node id", pk1)[..16].to_vec();
     let t: u64 = 1791849600;

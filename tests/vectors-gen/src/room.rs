@@ -6,7 +6,7 @@ fn sig2(s: &[u8]) -> String { format!("{}\n              {}", hx(&s[..32]), hx(&
 
 pub fn run(pk1: &[u8], pk2: &[u8], seed2: &[u8]) {
     let sign = |seed: &[u8], m: &[u8]| { let sk = SigningKey::from_bytes(seed.try_into().unwrap()); let s = sk.sign(m); sk.verifying_key().verify_strict(m, &s).unwrap(); s.to_bytes().to_vec() };
-    let secret: Vec<u8> = (0..32u8).map(|i| 0x37 ^ i).collect();
+    let secret: Vec<u8> = std::iter::once(2).chain((0..32u8).map(|i| 0x37 ^ i)).collect();
     let id = b"sid1";
     let peer = h("ed3k v1 node id", pk1)[..16].to_vec();
     let joiner = h("ed3k v1 node id", pk2)[..16].to_vec();
@@ -16,11 +16,11 @@ pub fn run(pk1: &[u8], pk2: &[u8], seed2: &[u8]) {
 
     // names (§1.2)
     let public = h("ed3k v1 room", &cat(&[pk1, id]))[..16].to_vec();
-    let k = h("ed3k v1 room private", &cat(&[&secret, pk1, id]));
+    let k = h("ed3k v1 room private 2", &cat(&[&secret, pk1, id]));
     let name = h("ed3k v1 room private name", &k)[..16].to_vec();
     let target = h("ed3k v1 room private target", &cat(&[&k, &hour]))[..16].to_vec();
     let target2 = h("ed3k v1 room private target", &cat(&[&k, &next]))[..16].to_vec();
-    let k_data = h("ed3k v1 room private data", &k);
+    let k_data = h("ed3k v1 room private data 2", &cat(&[&secret, pk1, id]));
 
     // secret proofs (§4.1)
     let pj = h("ed3k v1 room join", &cat(&[&k, &joiner, &peer]))[..16].to_vec();
@@ -76,7 +76,7 @@ pub fn run(pk1: &[u8], pk2: &[u8], seed2: &[u8]) {
     println!("
 ## Rooms (room.md §1.2, §2, §3 and §4)
 
-The room has the sample key as its room key, the `id` `sid1` and the sample secret. The
+The room has the sample key as its room key, the `id` `sid1` and `0x02 ‖ sample secret` as its secret. The
 joiner is the node of the second key, `{}`; the peer is the node of the sample key,
 `{}`. The joiner's member key is the second key as well, so its member ID is its node ID.
 room.md §1.1 forbids a node key as a member key; the reuse is for the vectors only. The sample
@@ -86,11 +86,11 @@ time lies in hour 497736 (`{}`) and minute 29864160.
 
 ```
 room (public) = H(\"ed3k v1 room\", key ‖ \"sid1\")[0..16) = {}
-k             = H(\"ed3k v1 room private\", secret ‖ key ‖ \"sid1\") = {}
+k             = H(\"ed3k v1 room private 2\", secret ‖ key ‖ \"sid1\") = {}
 room          = H(\"ed3k v1 room private name\", k)[0..16) = {}
 target        = H(\"ed3k v1 room private target\", k ‖ {})[0..16) = {}
 next hour     = H(\"ed3k v1 room private target\", k ‖ {})[0..16) = {}
-k_data        = H(\"ed3k v1 room private data\", k) = {}
+k_data        = H(\"ed3k v1 room private data 2\", secret ‖ key ‖ \"sid1\") = {}
 ```
 
 `room` of the private room is the one every item of the private and the closed room is signed
@@ -153,7 +153,7 @@ post id     = H(\"ed3k v1 room post\", room ‖ member key ‖ RoomBody)[0..16) 
 author's member key is the sample key (for the vectors only: it's the room key too). `(x, e)` as above:
 
 ```
-RoomInvite  = {{ key = sample key, id = \"sid1\", secret = sample secret }}
+RoomInvite  = {{ key = sample key, id = \"sid1\", secret = 02 ‖ sample secret }}
             = {}
               ({} bytes)
 kw          = H(\"ed3k v1 room invite\", X25519 ‖ e ‖ member key ‖ author key ‖ room (public)) = {}

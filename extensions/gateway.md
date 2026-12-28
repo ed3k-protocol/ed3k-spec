@@ -1,6 +1,6 @@
 # Extension: room gateway (`gateway`)
 
-**Status:** draft 0.3 (2026-12-22: delegations held per gateway, §3.1; 2026-12-15: `since` as room.md's, clocks, §2, §3.1; 2026-12-04: `GwHold.admit`, §3.1; 0.2 of 2026-11-26, from proposal 0.2 of 2026-11-20). Implemented (packmule). Optional in wire version 1.
+**Status:** draft 0.3 (2026-12-28: gateway can't read private rooms; 2026-12-22: delegations held per gateway, §3.1; 2026-12-15: `since` as room.md's, clocks, §2, §3.1; 2026-12-04: `GwHold.admit`, §3.1; 0.2 of 2026-11-26, from proposal 0.2 of 2026-11-20). Implemented (packmule). Optional in wire version 1.
 **Extends:** [`room.md`](room.md) §2, §2.4, §4.1, §4.2, §4.5; [`Protocol.md`](../Protocol.md) §2, §5.1. § = this document unless a document is named.
 **Capability:** bit 22, `GATEWAY`. Message types 64 `GwRequest`, 65 `GwEvent` (first two-byte tags). Fields in `RoomItem`, `Presence`, `RoomJoin`, `RoomState`.
 **Test vectors:** [`tests/vectors-v1.md`](../tests/vectors-v1.md), *Room gateway*.
@@ -17,7 +17,8 @@ phone keeps its keys:
   for that member key, nothing else. It can't post as the phone.
 - **Closed room:** gateway gets `k` (join proof, Kad target), not `g`; key drops stay wrapped to the
   member key. It passes on sealed posts it can't open.
-- **Private room:** `k_data` follows from `k`, so the gateway reads posts. Client tells its user.
+- **Private room:** gateway gets `k`, not the secret, and `k_data` doesn't follow from `k` (room.md §1.2).
+  It passes on sealed posts it can't open.
 - **Public room:** nothing to hide.
 
 ---
@@ -249,8 +250,8 @@ bool gw = 8;                  // in RoomJoin and in RoomState: I take delegated 
   whose `RoomJoin` did not set `gw` joins a gateway that holds only delegated memberships for that
   room, the gateway answers `ROOM_FULL` (or `ROOM_LEFT`) rather than sending `RoomState.delegation`.
 - Client marks a delegated presence "via gateway" (shown, not hidden).
-- Invites (room.md §2.7) are opened on the phone. A gateway holding the new private room reads it
-  like any private room; client tells its user.
+- Invites (room.md §2.7) are opened on the phone. A gateway holding the new private room can't read it,
+  as any private room.
 
 ## 4. Gateway duties
 

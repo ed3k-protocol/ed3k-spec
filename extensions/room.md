@@ -1,6 +1,6 @@
 # Extension: rooms (`room`)
 
-**Status:** draft 0.3 (2026-11-18: media, other small files, owner-set history, §2.6, §4.6; 2026-11-29: listed and recommended rooms, §5.1, §5.2; private chat invites, §2.7; 2026-12-01: edits and retractions, §2.8; 2026-12-14: a moderator's retractions, §2.8; 2026-12-15: member key clock, §1.1; older generation's window, §3.2). Optional in wire version 1.
+**Status:** draft 0.3 (2026-11-18: media, other small files, owner-set history, §2.6, §4.6; 2026-11-29: listed and recommended rooms, §5.1, §5.2; private chat invites, §2.7; 2026-12-01: edits and retractions, §2.8; 2026-12-14: a moderator's retractions, §2.8; 2026-12-15: member key clock, §1.1; older generation's window, §3.2; 2026-12-28: room secret, `k_data` closed to a gateway, §1.2). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.3 and §13, [`chat.md`](chat.md), [`pubsub.md`](pubsub.md) §2 and §5, [`live.md`](live.md) §10. § = this document unless a document is named.
 **Capability:** bit 19, `ROOM`. Message types 42, 43, 66 and 67. `ed3k:room` links. Room list file format (§5.1).
 **Required of every `ROUTER`:** nothing. Rooms use record kind `SUB` of [`pubsub.md`](pubsub.md) §5, which every `ROUTER` already stores.
@@ -85,28 +85,30 @@ public room:
 room    = H("ed3k v1 room", key ‖ id)[0..16)
 
 private and closed room:
-k       = H("ed3k v1 room private", secret ‖ key ‖ id)                    32 bytes
+k       = H("ed3k v1 room private 2", secret ‖ key ‖ id)                  32 bytes
 room    = H("ed3k v1 room private name", k)[0..16)
 target  = H("ed3k v1 room private target", k ‖ period(8))[0..16)          period = Unix time / 3600, rounded down, big-endian
-k_data  = H("ed3k v1 room private data", k)                               32 bytes, private room only (§3.1)
+k_data  = H("ed3k v1 room private data 2", secret ‖ key ‖ id)             32 bytes, private room only (§3.1)
 ```
 
 - `room` names room in every message and room signature (§2). A private room's `room`
   differs from the public room's with same key and `id`: knowing only key and `id`, a node can
   neither join nor read a private room.
-- `secret` = 32 random bytes.
+- `secret` = `0x02` ‖ 32 random bytes, 33 bytes in all.
+- `k_data` comes from `secret`, not from `k`: a room gateway ([`gateway.md`](gateway.md)) holds `k` alone and can't
+  read the posts.
 - Kad target: public room `room`; private or closed room `target`, changing hourly (§5).
 
 ### 1.3 Links
 
 ```
-ed3k:room?key=<room key, base32 lower case, no padding>&id=<id, base32>[&s=<secret, 32 bytes, base32>][&dn=<url-encoded name>]
+ed3k:room?key=<room key, base32 lower case, no padding>&id=<id, base32>[&s=<secret, 33 bytes, base32>][&dn=<url-encoded name>]
 ```
 
 - No `s` → public room; with `s` → private or closed, which one room info says (§2.1).
 - `key`, `id`, `s`: base32 per [`Protocol.md`](../Protocol.md) §13.2, written lower case w/o
   padding, read either way.
-- A link is invalid when `key` doesn't decode to 32 bytes, `id` to 1 to 16 bytes or `s` to 32 bytes, or
+- A link is invalid when `key` doesn't decode to 32 bytes, `id` to 1 to 16 bytes or `s` to 33 bytes of which the first is `0x02`, or
   when `key`, `id`, `s` or `dn` is missing where required or repeated. `key` and `id` required.
 - **A link with `s` is a credential.** A client MUST NOT write secret to a log or show it in
   an error message, and SHOULD mark such a link private wherever shown. In a closed room the
@@ -413,7 +415,7 @@ key**. Only B opens it; both then talk in the new room. Nothing else is new: no 
 message RoomInvite {
   bytes key = 1;              // 32 B room key of the new room
   bytes id = 2;               // 1 to 16 B
-  bytes secret = 3;           // 32 B
+  bytes secret = 3;           // 33 B (§1.2)
 }
 ```
 
