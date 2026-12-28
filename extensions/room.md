@@ -1,6 +1,6 @@
 # Extension: rooms (`room`)
 
-**Status:** draft 0.3 (2026-11-18: media, other small files, owner-set history, §2.6, §4.6; 2026-11-29: listed and recommended rooms, §5.1, §5.2; private chat invites, §2.7; 2026-12-01: edits and retractions, §2.8; 2026-12-14: a moderator's retractions, §2.8; 2026-12-15: member key clock, §1.1; older generation's window, §3.2; 2026-12-28: room secret, `k_data` closed to a gateway, §1.2). Optional in wire version 1.
+**Status:** draft 0.3 (2026-11-18: media, other small files, owner-set history, §2.6, §4.6; 2026-11-29: listed and recommended rooms, §5.1, §5.2; private chat invites, §2.7; 2026-12-01: edits and retractions, §2.8; 2026-12-14: a moderator's retractions, §2.8; 2026-12-15: member key clock, §1.1; older generation's window, §3.2; 2026-12-28: room secret, `k_data` closed to a gateway, §1.2; ban keeping posts, §2.3). Optional in wire version 1.
 **Extends:** [`Protocol.md`](../Protocol.md) §10.3 and §13, [`chat.md`](chat.md), [`pubsub.md`](pubsub.md) §2 and §5, [`live.md`](live.md) §10. § = this document unless a document is named.
 **Capability:** bit 19, `ROOM`. Message types 42, 43, 66 and 67. `ed3k:room` links. Room list file format (§5.1).
 **Required of every `ROUTER`:** nothing. Rooms use record kind `SUB` of [`pubsub.md`](pubsub.md) §5, which every `ROUTER` already stores.
@@ -26,7 +26,7 @@ between them. A **room** carries posts among many members.
 
 | Form | Link holds | Who joins | Posts are | Removing a member | Section |
 |---|---|---|---|---|---|
-| **Public** | room key, `id` | anyone with link | signed, inside transport only | a ban; member's posts dropped | 1.3 |
+| **Public** | room key, `id` | anyone with link | signed, inside transport only | a ban; member's posts dropped or kept | 1.3 |
 | **Private** | and a secret | anyone with link | sealed with a key from secret | a ban, as in public; it keeps secret | 3.1 |
 | **Closed** | and a secret | members a moderator admitted | sealed with a changing key | a ban and a new key; member reads no later post | 3.2 |
 
@@ -250,6 +250,7 @@ message Ban {
   bytes  member = 1;          // 32 B member key
   uint64 issued = 2;
   uint64 until = 3;           // Unix time in seconds; at most issued + 30 days (initial); until ≤ issued lifts the ban
+  bool   keep = 4;            // posts made before the ban stay
 }
 ```
 
@@ -274,6 +275,11 @@ message Ban {
   before the ban, and passes none on (§2.5). In a closed room it also closes exchange of a
   neighbour that showed that key (§4.2) and refuses it with `ROOM_BLOCKED` while the ban lasts;
   banning moderator starts a generation without it (§3.2).
+- **With `keep`** the ban that decides (above) spares posts with `sent` ≤ its `issued` + 300 s ([`hops.md`](hops.md) §1
+  **Clock** margin): held ones stay, are given out, served (§4.6) and judged (§2.5, §2.8) as if their author weren't banned.
+  Node takes one it doesn't hold only in a first answer (§4.3) or from its own store: `sent` is the author's claim, so a
+  pushed or catch-up post of that key is dropped, whatever its `sent`. All else as any ban. A later
+  ban without `keep` drops them; `RoomInfo.banned` always does. A node predating `keep` drops them too.
 - Node holds ≤ 4,096 *(initial)* bans and lifts per room, not counting those whose signer doesn't
   count (§2.1); beyond, drops those ending first, a lift ending 30 days after its `issued` for this.
 
@@ -468,7 +474,7 @@ An author MAY change the text of its own post, or take it back, with a further p
   is in `mods` of the room info held, target's author is the same or not in `mods`, `sent` ≥ the target's. Moderator signs
   `sent` = max(its reading, target's `sent`) (§1.1) and doesn't count it as its last: a target dated ahead mustn't drag its
   later posts ahead. Rest as above; an
-  edit of another's post never counts. Counts only while that holds: moderator dropped (§2.1) or banned (§2.3) → target shown
+  edit of another's post never counts. Counts only while that holds: moderator dropped (§2.1) or banned without `keep` (§2.3) → target shown
   again. Owner does it with its member key, listed in `mods`; for a moderator's post it drops that moderator first.
 - **Checked when used, never as content**: any other length of `edits`, and `retract` without `edits`, is
   ignored. **Target not held** (not arrived, or left history first): not shown, `media` neither fetched nor
@@ -516,7 +522,7 @@ sealed = nonce(12) ‖ ChaCha20(k_msg, nonce, serialised RoomText)              
 - Everyone with link reads every post, also ones from before it joined, while members hold
   them (§4.3).
 - **A private room cannot take a member's reading away**, like a private channel
-  ([`live.md`](live.md) §10.5). A ban drops the member's posts, nothing else: member keeps the
+  ([`live.md`](live.md) §10.5). A ban drops the member's posts (or, with `keep`, its later ones), nothing else: member keeps the
   secret, rejoins under a new member key and reads. A room that must remove members is closed.
 
 ### 3.2 Closed room: generations

@@ -865,6 +865,7 @@ message Ban {
   bytes  member = 1;          // 32 B member key                               room.md §2.3
   uint64 issued = 2;
   uint64 until = 3;           // at most issued + 30 days; until ≤ issued lifts the ban
+  bool   keep = 4;            // posts made before the ban stay
 }
 
 message Presence {
