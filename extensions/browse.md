@@ -37,7 +37,8 @@ message BrowseAnswer {
 - Directory names are what the answering node chooses to show, not necessarily its FS paths.
 - Whom to answer is local policy: everyone, friends only, or nobody. Nobody = capability off:
   node clears `BROWSE` and answers `Error{UNSUPPORTED}` (§2), also on a connection whose
-  `Hello` still showed `BROWSE`. Friends only: refused request → `Error{DENIED}`; node MAY set
+  `Hello` still showed `BROWSE`. Friends only: the asker's node ID is on the answering node's own
+  friend list, whether or not the asker lists it too; refused request → `Error{DENIED}`; node MAY set
   `BROWSE` only in the `Hello` of a connection to a friend. A change reaches a connected peer
   as §2 says.
 - Check order: `UNSUPPORTED` (no capability, or nobody answered), then `MALFORMED` (`dir`), then
@@ -66,6 +67,10 @@ message BrowseAnswer {
 ## 3. Privacy
 
 A browse list shows all a node shares to whoever asks, tied to its node ID. An implementation SHOULD leave the capability off by default, or limit it to friends.
+
+- Files shared under the anonymous key ([`hops.md`](hops.md) §1) SHOULD be left out unless the user
+  chooses otherwise: listing them ties them to the node ID.
+- Asking shows the asker's node ID and address too: while hiding, a node SHOULD ask friends only.
 
 ## 4. Open points
 
