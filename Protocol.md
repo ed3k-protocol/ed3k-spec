@@ -714,15 +714,17 @@ message FileInfo {
   string title = 13;
   string codec = 14;          // at most 32 B, e.g. `h264`, `mp3`
   string audio_langs = 15;    // languages of the audio tracks: BCP 47 tags separated by `,`, each once, at most 64 B, e.g. `fr,pt-BR`
+  string sub_langs = 16;      // languages of the subtitle tracks in the file, form and limit as `audio_langs`
 }
 ```
 
-Media tags (`duration`, `bitrate`, `artist` to `audio_langs`) are what the publisher read from the file,
+Media tags (`duration`, `bitrate`, `artist` to `sub_langs`) are what the publisher read from the file,
 a claim like the name: a client shows them, never checks them. Too long → record fails its size check
 (§10.7). Ones the publisher doesn't know stay out. `audio_langs`: what the tracks are marked with, as the
 shortest BCP 47 tag (`eng` → `en`; `und` stays out), never guessed from the file name, no subtitle
 languages; tags that don't fit are left out whole; a reader compares tags without case and skips one it
-doesn't know.
+doesn't know. `sub_langs`: same rules, for the subtitle tracks inside the file; subtitles in a file of their
+own don't count.
 
 Compact byte strings replace `repeated` sub-messages where a list is long with fixed-size
 elements: a compact IPv4 node is 22 bytes vs ~30 as a sub-message (eMule Kad: 25).
@@ -1705,6 +1707,7 @@ message Query {
   uint32 min_bitrate = 10;    // compared with FileInfo.bitrate; 0 = no limit
   string codec = 11;          // equals FileInfo.codec; normalised by the sender; empty = any
   string audio_langs = 12;    // BCP 47 tags separated by `,`, at most 128 B: any of them matches; empty = any (below)
+  string sub_langs = 13;      // subtitle languages, form, limit and match as `audio_langs`
 }
 
 message Store {
@@ -1976,7 +1979,8 @@ Rules:
   (unknown) fails a `min_duration` or `min_bitrate` above 0. `audio_langs`: matches when a tag of
   `FileInfo.audio_langs` equals a tag asked for or starts with it and a `-` (`pt` finds `pt-BR`, `pt-BR` not `pt`),
   ASCII case ignored; a record without languages fails. Over 128 B → `Error{MALFORMED}`; a searcher with
-  more leaves the field out and drops records itself. A node
+  more leaves the field out and drops records itself. `sub_langs`: all of this too, against
+  `FileInfo.sub_langs`; with both fields set, both must match. A node
   not knowing a field ignores it (§16), so a searcher MAY drop a record not matching its `Query`. A word in `all` or `none` matches a name
   when it
   equals one of the name's words; no substring match. So a term = one word as steps 1–3 give it: a
@@ -2295,7 +2299,7 @@ the day: `HIDDEN` ([`extensions/hidden-set.md`](extensions/hidden-set.md) §3).
 | Signature | valid under the connection's key, or under `signer` | valid under `keys[key]` |
 | `expires` | later than now, and at most the kind's lifetime plus 1 h *(initial)* ahead | later than now minus 1 h *(initial)* |
 | Content | `file` for `KEYWORD`, `note` for `NOTE`, and no other of `Record` fields 2–3; extension fields (4 and up, §13.1) and unknown fields allowed and ignored for these kinds | same |
-| Size | `file.name` 1 to 255 bytes UTF-8; `file.root` 32 bytes; `file.ed2k` empty or 16 bytes (§0); `file.artist`, `file.album`, `file.title` at most 128 bytes UTF-8 each, `file.codec` at most 32, `file.audio_langs` at most 64; `note.rating` 0 to 5, `note.text` at most 512 *(initial)* bytes UTF-8, `note.nick` at most 64 bytes UTF-8; `Signed` at most 1 KiB *(initial)* as measured above | same |
+| Size | `file.name` 1 to 255 bytes UTF-8; `file.root` 32 bytes; `file.ed2k` empty or 16 bytes (§0); `file.artist`, `file.album`, `file.title` at most 128 bytes UTF-8 each, `file.codec` at most 32, `file.audio_langs` and `file.sub_langs` at most 64 each; `note.rating` 0 to 5, `note.text` at most 512 *(initial)* bytes UTF-8, `note.nick` at most 64 bytes UTF-8; `Signed` at most 1 KiB *(initial)* as measured above | same |
 | Keyword | one keyword of `file.name` (§10.1) gives the request's target at its `level` | one keyword of `file.name` gives the searched target |
 | Count | one record per publisher and file under a keyword; one note per publisher and target (note carries no root: bound to `root[0..16)`, the target) | duplicates by publisher and file, or publisher and target for a note, merged |
 
@@ -3451,7 +3455,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | `ALIAS` of a deleted file ([`extensions/alias.md`](extensions/alias.md) §3): its name checked at least every; MAY end by age after | 7 days; 365 days |
 | Search answer: keyword records, notes, sources and anonymous sources together max; paging secret replaced every | 100, 100, 100; 24 h |
 | Keyword target: records kept per file, files per publisher key / per publisher site; notes per file target, in all / per publisher host / per publisher site | 3, 1,000 / 2,000; 64 / 4 / 8 |
-| Source record and `FileRequest`: relays per family max (used); records per file target (and per `LIVE` or `SUB` target) max; note text max, note nick max; media tag `artist`, `album`, `title` max, `codec` max, `audio_langs` max; `Query.audio_langs` max | 2; 10,000; 512 B, 64 B; 128 B, 32 B, 64 B; 128 B |
+| Source record and `FileRequest`: relays per family max (used); records per file target (and per `LIVE` or `SUB` target) max; note text max, note nick max; media tag `artist`, `album`, `title` max, `codec` max, `audio_langs`, `sub_langs` max each; `Query.audio_langs`, `Query.sub_langs` max each | 2; 10,000; 512 B, 64 B; 128 B, 32 B, 64 B; 128 B |
 | Keyword: files per target (level size), levels in use, highest level accepted **(wire)** | 100,000, 1, 15 |
 | Keyword: minimum length (protocol / suggested default), keywords published per file | 2 bytes / 3 bytes, 40 |
 | Signed record: maximum size, clock tolerance | 1 KiB, 1 h |
