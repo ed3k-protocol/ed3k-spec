@@ -69,7 +69,9 @@ message BrowseAnswer {
 A browse list shows all a node shares to whoever asks, tied to its node ID. An implementation SHOULD leave the capability off by default, or limit it to friends.
 
 - Files shared under the anonymous key ([`hops.md`](hops.md) §1) SHOULD be left out unless the user
-  chooses otherwise: listing them ties them to the node ID.
+  chooses otherwise: listing them ties them to the node ID. Listing is not offering: the file stays
+  offered under the anonymous key alone ([`hops.md`](hops.md) §1), a `FileRequest` for it to the node
+  key gets `Error{NOT_FOUND}`.
 - Asking shows the asker's node ID and address too: while hiding, a node SHOULD ask friends only.
 
 ## 4. Open points

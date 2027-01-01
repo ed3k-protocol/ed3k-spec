@@ -723,8 +723,8 @@ a claim like the name: a client shows them, never checks them. Too long → reco
 (§10.7). Ones the publisher doesn't know stay out. `audio_langs`: what the tracks are marked with, as the
 shortest BCP 47 tag (`eng` → `en`; `und` stays out), never guessed from the file name, no subtitle
 languages; tags that don't fit are left out whole; a reader compares tags without case and skips one it
-doesn't know. `sub_langs`: same rules, for the subtitle tracks inside the file; subtitles in a file of their
-own don't count.
+doesn't know. `sub_langs`: same rules, but for the subtitle tracks inside the file and without audio
+languages; subtitles in a file of their own don't count.
 
 Compact byte strings replace `repeated` sub-messages where a list is long with fixed-size
 elements: a compact IPv4 node is 22 bytes vs ~30 as a sub-message (eMule Kad: 25).
@@ -1978,7 +1978,8 @@ Rules:
   `min_bitrate` are inclusive (`min <= value <= max`). A record whose `duration` or `bitrate` is 0
   (unknown) fails a `min_duration` or `min_bitrate` above 0. `audio_langs`: matches when a tag of
   `FileInfo.audio_langs` equals a tag asked for or starts with it and a `-` (`pt` finds `pt-BR`, `pt-BR` not `pt`),
-  ASCII case ignored; a record without languages fails. Over 128 B → `Error{MALFORMED}`; a searcher with
+  ASCII case ignored; a record without languages fails. Empty tags are skipped; a list of nothing else (`,`)
+  reads as empty = any. Over 128 B → `Error{MALFORMED}`; a searcher with
   more leaves the field out and drops records itself. `sub_langs`: all of this too, against
   `FileInfo.sub_langs`; with both fields set, both must match. A node
   not knowing a field ignores it (§16), so a searcher MAY drop a record not matching its `Query`. A word in `all` or `none` matches a name
