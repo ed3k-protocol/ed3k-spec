@@ -13,12 +13,15 @@ shared-directories opcodes.
 message Browse {
   string dir = 1;             // empty = top level
   uint32 offset = 2;          // skip this many entries
+  bytes  preview = 3;         // 32 B root of a listed file: its images instead of a listing (§2 Preview images)
 }
 
 message BrowseAnswer {
   repeated string   dirs = 1;
   repeated FileInfo files = 2;
   bool   more = 3;            // further entries exist; ask again with `offset`
+  bool   previews = 4;        // this node answers `preview`; set in every answer
+  repeated bytes images = 5;  // answer to `preview`: JPEG or PNG
 }
 ```
 
@@ -41,8 +44,9 @@ message BrowseAnswer {
   friend list, whether or not the asker lists it too; refused request → `Error{DENIED}`; node MAY set
   `BROWSE` only in the `Hello` of a connection to a friend. A change reaches a connected peer
   as §2 says.
-- Check order: `UNSUPPORTED` (no capability, or nobody answered), then `MALFORMED` (`dir`), then
-  `DENIED` (friends only), then `BUSY`, then `NOT_FOUND`.
+- Check order: `UNSUPPORTED` (no capability, or nobody answered), then `MALFORMED` (`dir`, `preview`),
+  then `DENIED` (friends only), then `BUSY`, then `UNSUPPORTED` (`preview` to a node without previews),
+  then `NOT_FOUND`.
 - **Rate.** Per peer ≤ 1 `Browse` per second, bursts of 10 *(initial)*; beyond → `Error{BUSY}` with
   `retry_after`, whole seconds rounded up. Requester waits that long.
 - Answer is one frame, compressed as usual (§5.3); 1 MiB frame limit (§5.2) applies.
@@ -63,6 +67,20 @@ message BrowseAnswer {
 - Each page is its own exchange; no state kept between pages. If the directory changes in
   between, entries can be missed or seen twice; requester merges directories by name, files by
   `(root, name)` so identical-content files under different names stay distinct.
+
+**Preview images** (OPTIONAL)
+
+- `preview` set: answer carries `images` of that file, no entries. `dir` MUST be empty, `offset` 0,
+  `preview` 32 B, else `Error{MALFORMED}`.
+- Asked only of a node whose listing set `previews`. An older node ignores `preview` and lists its top
+  level: answer without `previews` = not supported.
+- Only files of the list shown, else `Error{NOT_FOUND}`: a file left out of it (§3) gives no image either.
+- Answer: at most 8 images, 512 KiB together *(initial)*; more → answer dropped. No image = nothing to show.
+- Counts as a `Browse` for the rate. Besides, at most one `preview` per peer at a time; answering node makes
+  images on demand, SHOULD bound work per asker and in all, and time per file; over it → `Error{BUSY}`
+  with `retry_after`. Requester waits 60 s *(initial)*.
+- Images are unverified bytes of a stranger: check dimensions before decoding. They prove nothing about the
+  file's content.
 
 ## 3. Privacy
 

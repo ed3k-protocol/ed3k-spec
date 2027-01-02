@@ -715,6 +715,7 @@ message FileInfo {
   string codec = 14;          // at most 32 B, e.g. `h264`, `mp3`
   string audio_langs = 15;    // languages of the audio tracks: BCP 47 tags separated by `,`, each once, at most 64 B, e.g. `fr,pt-BR`
   string sub_langs = 16;      // languages of the subtitle tracks in the file, form and limit as `audio_langs`
+  uint64 first_shared = 17;   // Unix time in seconds of the day the file was first shared; 0 = unknown (below)
 }
 ```
 
@@ -725,6 +726,24 @@ shortest BCP 47 tag (`eng` → `en`; `und` stays out), never guessed from the fi
 languages; tags that don't fit are left out whole; a reader compares tags without case and skips one it
 doesn't know. `sub_langs`: same rules, but for the subtitle tracks inside the file and without audio
 languages; subtitles in a file of their own don't count.
+
+`first_shared`: when the file was first shared, as far as the publisher knows; a claim like the media tags.
+
+- SHOULD be rounded down to the full day UTC (a multiple of 86,400): a finer time shows when a user was active
+  and ties files shared together to each other.
+- Set once, when the publisher first shares the file; kept over renewals, restarts and re-hashing. A publisher
+  that doesn't know it (file shared before it kept the day) sets the current day: readers count the earliest
+  value, so a later one of another publisher does no harm.
+- A publisher SHOULD send the earliest acceptable value it saw in others' records of the root, if earlier than
+  its own, so the day outlives the first publisher.
+- Belongs to the file, not to the key: sent under a hidden key too ([`extensions/hops.md`](extensions/hops.md)
+  §1), and kept when the file moves from one key to the other.
+- Reader: a value below 1,790,812,800 (2026-10-01, before ed3k) or more than 1 h *(initial)* ahead of its clock
+  reads as 0. No check of §10.7: the record stays valid, storing nodes keep the value as sent. Of several
+  records of one root the earliest acceptable value counts. Client shows the day only, as a claim; it MUST NOT
+  raise a file's trust or rank by it: anyone can sign an old day.
+- A storing node's own first sight of a file is no substitute: records aren't handed over when the closest
+  nodes change, so it only tells how long that node has been responsible.
 
 Compact byte strings replace `repeated` sub-messages where a list is long with fixed-size
 elements: a compact IPv4 node is 22 bytes vs ~30 as a sub-message (eMule Kad: 25).
@@ -3218,8 +3237,8 @@ paid subscription adds `paid` to `ed3k:live` and `ed3k:set`, defines `ed3k:pass`
 
 ### 13.3 Not carried over
 
-No ed3k equivalent: preview requests (file is played while downloading instead, §12.6),
-PeerCache, eD2K server message, comment packets separate from file status, separate packet type
+No ed3k equivalent: preview requests for any file (it is played while downloading instead, §12.6; images of
+a file in a browsed list: [`extensions/browse.md`](extensions/browse.md) §2), PeerCache, eD2K server message, comment packets separate from file status, separate packet type
 for compressed parts (a flag on `Block`, §12.3), Kad v1, every "version N of packet X".
 
 ---
@@ -3457,6 +3476,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Search answer: keyword records, notes, sources and anonymous sources together max; paging secret replaced every | 100, 100, 100; 24 h |
 | Keyword target: records kept per file, files per publisher key / per publisher site; notes per file target, in all / per publisher host / per publisher site | 3, 1,000 / 2,000; 64 / 4 / 8 |
 | Source record and `FileRequest`: relays per family max (used); records per file target (and per `LIVE` or `SUB` target) max; note text max, note nick max; media tag `artist`, `album`, `title` max, `codec` max, `audio_langs`, `sub_langs` max each; `Query.audio_langs`, `Query.sub_langs` max each | 2; 10,000; 512 B, 64 B; 128 B, 32 B, 64 B; 128 B |
+| `FileInfo.first_shared` (§5.4): rounded down to; read as unknown when before, or ahead of the clock by more than | 1 day; 2026-10-01, 1 h |
 | Keyword: files per target (level size), levels in use, highest level accepted **(wire)** | 100,000, 1, 15 |
 | Keyword: minimum length (protocol / suggested default), keywords published per file | 2 bytes / 3 bytes, 40 |
 | Signed record: maximum size, clock tolerance | 1 KiB, 1 h |
@@ -3499,6 +3519,7 @@ Rows marked **(wire)** are fixed in wire version 1 and are not tuning values (§
 | Anonymous paths: replay window for stream numbers of path and of session, PING on path link every | 1,024, 20 s |
 | Clock of a hidden key (anonymous, a key signed with under it, room member, mailbox other than node key, posting, hidden-set, visitor, filter-list author, anonymous credit key; [`extensions/hops.md`](extensions/hops.md) §1): rounded down to, shift per signing key; build `time` shift; margin taken from clock tolerances | 30 s, 30–270 s; new per build; 300 s |
 | Browse: entries per answer; pages and entries requester takes per directory, entries per node, max; requests per peer (burst) | 1,000; 100 and 10,000, 100,000; 1 per s (10) |
+| Browse, preview images: per answer max, together max; requests at a time per peer; requester waits | 8, 512 KiB; 1; 60 s |
 | Chat: message ids of sender remembered for, max; senders remembered max, of them per host address / site; resends after lost connection max, within | 10 min, 1,024; 256, 16 / 32 (friends apart); 3, 10 min |
 | Rooms, media and history: `media_max` read as at most; history read as (hours, posts); media slots at once (globally / per neighbour); media budget (global bucket / per neighbour per 10 min, refill); media requests per neighbour and minute; downloader asks again every, for | 16 MiB; 24–720, 1,000–10,000; 8 / 2; 64 MiB / 16 MiB, 180 KiB/s; 30; 60 s, 10 min |
 | Rooms: item max (room info, `KeyDrop`); clock tolerance; moderators, admits (active / expired retention), bans and lifts, presences per room; permanent bans; ban max; admit kept after `until`, lift kept for | 8 KiB (72 KiB); 1 h; 8, 1,024 / 4,096, 4,096, 4,096; 4,096; 30 days; 30 days, 30 days |

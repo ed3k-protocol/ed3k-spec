@@ -69,6 +69,7 @@ message FileInfo {
   string codec = 14;          // at most 32 B
   string audio_langs = 15;    // BCP 47 tags of the audio tracks, separated by `,`, at most 64 B
   string sub_langs = 16;      // likewise of the subtitle tracks in the file, at most 64 B
+  uint64 first_shared = 17;   // Unix time in seconds the file was first shared, SHOULD be a full day (multiple of 86,400); 0 = unknown   Protocol.md §5.4
 }
 
 // ---------------------------------------------------------------------------------------
@@ -354,12 +355,15 @@ message BadBlock {            // type 38, downloader → uploader, on the file s
 message Browse {              // type 14
   string dir = 1;             // empty = top level                             browse.md §1
   uint32 offset = 2;          // skip this many entries
+  bytes  preview = 3;         // 32 B root of a listed file: its images instead of a listing; `dir` empty, `offset` 0   browse.md §2
 }
 
 message BrowseAnswer {        // type 15
   repeated string   dirs = 1; // browse.md §1
   repeated FileInfo files = 2;
   bool   more = 3;            // further entries exist; ask again with `offset`
+  bool   previews = 4;        // this node answers `preview`                   browse.md §2
+  repeated bytes images = 5;  // answer to `preview`: JPEG or PNG, at most 8 and 512 KiB together; none = nothing to show
 }
 
 message Chat {                // type 16
